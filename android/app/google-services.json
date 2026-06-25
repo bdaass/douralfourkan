@@ -1,0 +1,50 @@
+{
+  "project_info": {
+    "project_number": "649887367442",
+    "firebase_url": "https://flutterdour-default-rtdb.europe-west1.firebasedatabase.app",
+    "project_id": "flutterdour",
+    "storage_bucket": "flutterdour.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:649887367442:android:44f8ff44f83272a1cef3cb",
+        "android_client_info": {
+          "package_name": "com.douralfourkan.firstapp"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBaapCuV_l3S69TRJmUmkSzbs-r3tYdH-s"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      },
+      "admob_app_id": "ca-app-pub-2254125561004831~1217950571"
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:649887367442:android:100f7cf2e051c5a3cef3cb",
+        "android_client_info": {
+          "package_name": "com.flutterdour.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBaapCuV_l3S69TRJmUmkSzbs-r3tYdH-s"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

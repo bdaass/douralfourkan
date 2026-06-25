@@ -1,0 +1,267 @@
+import 'package:flutter/material.dart';
+import 'package:connectivity_plus/connectivity_plus.dart';
+
+import '../common_functions.dart';
+import '../student_request_service.dart';
+import '../web.dart';
+
+class SupervisorPendingRequestsPage extends StatefulWidget {
+  final String supervisorName;
+  final String branch;
+
+  const SupervisorPendingRequestsPage({
+    super.key,
+    required this.supervisorName,
+    required this.branch,
+  });
+
+  @override
+  State<SupervisorPendingRequestsPage> createState() =>
+      _SupervisorPendingRequestsPageState();
+}
+
+class _SupervisorPendingRequestsPageState
+    extends State<SupervisorPendingRequestsPage> {
+  String? _processingId;
+
+  Future<void> _approve(String requestId) async {
+    final connectivity = await Connectivity().checkConnectivity();
+    if (connectivity == ConnectivityResult.none) {
+      showToast('يتطلب الاتصال بالإنترنت');
+      return;
+    }
+
+    setState(() => _processingId = requestId);
+    try {
+      await StudentRequestService.approveRequest(
+        branch: widget.branch,
+        requestId: requestId,
+        supervisorName: widget.supervisorName,
+      );
+      showToast('تمت الموافقة على الطلب');
+    } catch (e) {
+      showToast('خطأ: $e');
+    } finally {
+      if (mounted) setState(() => _processingId = null);
+    }
+  }
+
+  Future<void> _reject(String requestId, String studentName) async {
+    final reasonController = TextEditingController();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('رفض الطلب'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('رفض طلب "$studentName"؟'),
+            const SizedBox(height: 12),
+            TextField(
+              controller: reasonController,
+              textAlign: TextAlign.right,
+              decoration: const InputDecoration(
+                labelText: 'سبب الرفض (اختياري)',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('إلغاء'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('رفض'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true) {
+      reasonController.dispose();
+      return;
+    }
+
+    final connectivity = await Connectivity().checkConnectivity();
+    if (connectivity == ConnectivityResult.none) {
+      showToast('يتطلب الاتصال بالإنترنت');
+      reasonController.dispose();
+      return;
+    }
+
+    setState(() => _processingId = requestId);
+    try {
+      await StudentRequestService.rejectRequest(
+        branch: widget.branch,
+        requestId: requestId,
+        supervisorName: widget.supervisorName,
+        reason: reasonController.text.trim(),
+      );
+      showToast('تم رفض الطلب');
+    } catch (e) {
+      showToast('خطأ: $e');
+    } finally {
+      reasonController.dispose();
+      if (mounted) setState(() => _processingId = null);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ResponsiveScaffold(
+      body: Scaffold(
+        appBar: AppBar(
+          title: const Text('طلبات الطلاب'),
+          backgroundColor: const Color(0xFF00796B),
+          foregroundColor: Colors.white,
+        ),
+        body: StreamBuilder<List<Map<String, dynamic>>>(
+          stream: StudentRequestService.watchPendingRequests(widget.branch),
+          builder: (context, snapshot) {
+            if (snapshot.connectionState == ConnectionState.waiting) {
+              return const Center(child: CircularProgressIndicator());
+            }
+
+            if (snapshot.hasError) {
+              return Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Text(
+                    'تعذر تحميل الطلبات.\nقد تحتاج إلى إنشاء فهرس Firestore لهذا الاستعلام.',
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+              );
+            }
+
+            final requests = snapshot.data ?? [];
+            if (requests.isEmpty) {
+              return const Center(
+                child: Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Text(
+                    'لا توجد طلبات بانتظار الموافقة',
+                    style: TextStyle(fontSize: 18),
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+              );
+            }
+
+            return ListView.builder(
+              padding: const EdgeInsets.all(12),
+              itemCount: requests.length,
+              itemBuilder: (context, index) {
+                final request = requests[index];
+                return _buildRequestCard(request);
+              },
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _buildRequestCard(Map<String, dynamic> request) {
+    final requestId = request['id'] as String;
+    final isProcessing = _processingId == requestId;
+    final type = request['requestType']?.toString() ?? '';
+    final studentName = request['studentName']?.toString() ?? '';
+    final teacherName = request['teacherName']?.toString() ?? '';
+    final section = request['section']?.toString() ?? '';
+    final isAdd = type == 'add';
+
+    return Card(
+      elevation: 3,
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  isAdd ? Icons.person_add : Icons.person_remove,
+                  color: isAdd ? Colors.green : Colors.red,
+                  size: 32,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    StudentRequestService.requestTypeLabel(type),
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const Divider(),
+            _detailRow('الطالب', studentName),
+            _detailRow('الحلقة', section),
+            _detailRow('الأستاذ', teacherName),
+            if (isAdd) ...[
+              _detailRow('الهاتف', request['phone']?.toString() ?? ''),
+              _detailRow('تاريخ الميلاد', request['birthday']?.toString() ?? ''),
+              _detailRow('الجنس', request['gender']?.toString() ?? ''),
+            ],
+            const SizedBox(height: 16),
+            if (isProcessing)
+              const Center(child: CircularProgressIndicator())
+            else
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => _reject(requestId, studentName),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: Colors.red,
+                        side: const BorderSide(color: Colors.red),
+                      ),
+                      child: const Text('رفض'),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: ElevatedButton(
+                      onPressed: () => _approve(requestId),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF00796B),
+                        foregroundColor: Colors.white,
+                      ),
+                      child: const Text('موافقة'),
+                    ),
+                  ),
+                ],
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _detailRow(String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        children: [
+          Text(
+            '$label: ',
+            style: const TextStyle(fontWeight: FontWeight.bold),
+          ),
+          Expanded(
+            child: Text(
+              value,
+              textAlign: TextAlign.right,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

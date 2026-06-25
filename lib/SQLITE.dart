@@ -1,0 +1,951 @@
+
+import 'package:sqflite/sqflite.dart';
+import 'package:path/path.dart' as p;
+import 'dart:async';
+import 'dart:developer';
+import 'dart:io';
+import 'common_functions.dart';
+import 'static_classes.dart';
+
+import 'dart:convert';  // For JSON conversion
+import 'package:path_provider/path_provider.dart'; // To get file paths
+
+
+// SQLITE
+final sqlDatabaseHelper = SQLDatabaseHelper();
+
+class SQLDatabaseHelper {
+  static const _dbName = 'sql_database.db';
+  static const _dbVersion = 1;
+  static Database? _sqldatabase;
+
+  // Table names
+  static const String tableDirector = 'directors';
+  static const String tableSupervisor = 'supervisors';
+  static const String tableSection = 'sections';
+  static const String tableStudent = 'students';
+  static const String tablePart = 'parts';
+  static const String tablePage = 'pages';
+  static const String tableHomeworks = 'homeworks';
+  static const String tableRecap = 'recap';
+  static const String tableAttendances = 'attendance';
+  
+  // Database instance getter
+  Future<Database> get sqldatabase async {
+    if (_sqldatabase != null) return _sqldatabase!;
+    _sqldatabase = await _initDatabase();
+    return _sqldatabase!;
+  }
+
+  // Open the database
+  Future<Database> _initDatabase() async {
+    return await openDatabase(
+      p.join(await getDatabasesPath(), _dbName),
+      version: _dbVersion,
+      onCreate: (db, version) async {
+      // Create Director table
+      await db.execute('''
+        CREATE TABLE $tableDirector (
+          directorID TEXT PRIMARY KEY,  -- Unique identifier for the director
+          directorName TEXT NOT NULL            -- Director's name
+        )
+      ''');
+
+      // Create Supervisor table
+      await db.execute('''
+        CREATE TABLE $tableSupervisor (
+          supervisorID TEXT PRIMARY KEY,  -- Unique identifier for the supervisor
+          supervisorName TEXT NOT NULL,             -- Supervisor's name
+          branchName TEXT NOT NULL,
+          directorID TEXT NOT NULL,
+          FOREIGN KEY (directorID) REFERENCES $tableDirector(directorID) ON DELETE CASCADE
+        )
+      ''');
+
+      // Create Section table
+      await db.execute('''
+        CREATE TABLE $tableSection (
+          sectionName TEXT PRIMARY KEY,    -- Unique identifier for the section
+          teacherName TEXT NOT NULL,     -- Teacher's name
+          teacherGender TEXT,            -- Teacher's gender
+          supervisorID TEXT NOT NULL,    -- References supervisorID
+          FOREIGN KEY (supervisorID) REFERENCES $tableSupervisor (supervisorID) ON DELETE CASCADE
+        )
+      ''');
+
+      // Create Student table
+      await db.execute('''
+        CREATE TABLE $tableStudent (
+          studentID TEXT PRIMARY KEY,    -- Unique identifier for the student
+          studentName TEXT NOT NULL,            -- Student's name
+          birthday TEXT,                 -- Student's birthday
+          studentGender TEXT,                   -- Student's gender
+          sectionName TEXT NOT NULL,       -- References sectionID
+          teacherName TEXT NOT NULL,       -- References sectionID
+          studentPhone TEXT NOT NULL,       -- References sectionID
+
+          FOREIGN KEY (sectionName) REFERENCES $tableSection (sectionName) ON DELETE CASCADE
+        )
+      ''');
+      
+
+      // Create Part table
+      await db.execute('''
+        CREATE TABLE $tablePart (
+          partID TEXT NOT NULL,       -- Part number (1-30)
+          studentID TEXT NOT NULL,       -- References studentID
+          PRIMARY KEY (studentID, partID),   -- Composite primary key
+          FOREIGN KEY (studentID) REFERENCES $tableStudent (studentID) ON DELETE CASCADE
+        )
+      ''');
+      await db.execute('CREATE INDEX idx_studentID_parts ON $tablePart (studentID)');
+
+      // Create Page table
+      await db.execute('''
+        CREATE TABLE $tablePage (
+          pageID TEXT NOT NULL,       -- Page number (1-20)
+          partID TEXT NOT NULL,       -- References partID
+          studentID TEXT NOT NULL,       -- References studentID
+          lastData TEXT,                 -- Stores the last updated data
+          studyHistory TEXT,             -- Study history details
+          toAya TEXT,                    -- Aya details
+          pagenumber TEXT,                    -- Aya details
+          PRIMARY KEY (studentID, partID, pageID),  -- Composite primary key
+          FOREIGN KEY (partID) REFERENCES $tablePart (partID) ON DELETE CASCADE,
+          FOREIGN KEY (studentID) REFERENCES $tableStudent (studentID) ON DELETE CASCADE
+        );
+      ''');
+      await db.execute('CREATE INDEX idx_partID_pages ON $tablePage (partID)');
+
+      // Create indexes for efficient queries
+      await db.execute('CREATE INDEX idx_studentID_pages ON $tablePage (pageID)');
+
+      // Create homeworks table with an index on studentID
+        await db.execute('''
+          CREATE TABLE $tableHomeworks (
+            homeworkID TEXT NOT NULL,       -- Unique identifier for each homework
+            studentID TEXT NOT NULL,        -- References studentID (Firestore ID)
+            date TEXT NOT NULL,             -- Date of the homework in 'yyyy-MM-dd' format
+            homeworkText TEXT NOT NULL,     -- Homework description or text
+            FOREIGN KEY (studentID) REFERENCES $tableStudent (studentID) ON DELETE CASCADE
+          )
+        ''');
+
+        // Create index on studentID for efficient look-up of homework by student
+        await db.execute('CREATE INDEX idx_studentID_homeworks ON $tableHomeworks (studentID)');
+
+        // Create index on date for efficient querying by date
+        await db.execute('CREATE INDEX idx_date_homeworks ON $tableHomeworks (date)');
+
+        // Create attendance table with an index on studentID
+        await db.execute('''
+          CREATE TABLE $tableAttendances (
+            attendanceID TEXT NOT NULL,       
+            studentID TEXT NOT NULL,        -- References studentID (Firestore ID)
+            date TEXT NOT NULL,             -- Date of the homework in 'yyyy-MM-dd' format
+            attendanceText TEXT NOT NULL,     -- Homework description or text
+
+            PRIMARY KEY (attendanceID), -- Composite primary key to ensure unique homeworkID per date
+            FOREIGN KEY (studentID) REFERENCES $tableStudent (studentID) ON DELETE CASCADE
+          )
+        ''');
+
+        // Create index on studentID for efficient look-up of homework by student
+        await db.execute('CREATE INDEX idx_studentID_attendances ON $tableAttendances (studentID)');
+
+        // Create index on date for efficient querying by date
+        await db.execute('CREATE INDEX idx_date_attendance ON $tableAttendances (date)');
+
+        // Create recap table with an index on studentID
+        await db.execute('''
+          CREATE TABLE $tableRecap (
+            recapID TEXT NOT NULL,       -- Unique identifier for each homework
+            studentID TEXT NOT NULL,        -- References studentID (Firestore ID)
+            date TEXT NOT NULL,             -- Date of the homework in 'yyyy-MM-dd' format
+            recapText TEXT NOT NULL,     -- Homework description or text
+            PRIMARY KEY (recapID, date), -- Composite primary key to ensure unique homeworkID per date
+            FOREIGN KEY (studentID) REFERENCES $tableStudent (studentID) ON DELETE CASCADE
+          )
+        ''');
+
+        // Create index on studentID for efficient look-up of recap by student
+        await db.execute('CREATE INDEX idx_studentID_recap ON $tableRecap (studentID)');
+
+        // Create index on date for efficient querying by date
+        await db.execute('CREATE INDEX idx_date_recap ON $tableRecap (date)');
+        
+    },
+  );
+}
+
+  // Insert functions for student
+
+Future<int> insertDirector(Map<String, dynamic> directorData) async {
+  final db = await sqldatabase;
+  try {
+    return await db.insert(
+      tableDirector,
+      directorData,
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  } catch (e) {
+    showToast('خطأ في إدخال المدير في SQL: $e');
+    return -1;
+  }
+}
+
+Future<int> insertSupervisor(Map<String, dynamic> supervisorData) async {
+  final db = await sqldatabase;
+  try {
+    return await db.insert(
+      tableSupervisor,
+      supervisorData,
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  } catch (e) {
+    showToast('خطأ في إدخال المشرف في SQL: $e');
+    return -1;
+  }
+}
+Future<int> insertSection(Map<String, dynamic> sectionData) async {
+  final db = await sqldatabase;
+  try {
+    return await db.insert(
+      tableSection,
+      sectionData,
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  } catch (e) {
+showToast('خطأ في إدخال الحلقة في SQL: $e');
+    return -1;
+  }
+}
+Future<int> batchInsertSections(List<Map<String, dynamic>> sectionsData) async {
+  final db = await sqldatabase;
+
+  try {
+    // Start a transaction
+    return await db.transaction((txn) async {
+      int successCount = 0;
+
+      for (var sectionData in sectionsData) {
+
+        // Ensure the sectionData contains the required fields
+        if (!sectionData.containsKey('sectionName') ||
+            !sectionData.containsKey('teacherName') ||
+            !sectionData.containsKey('teacherGender') ||
+            !sectionData.containsKey('supervisorID')) {
+          throw Exception('Missing required fields in section data: $sectionData');
+        }
+
+        // Insert the data into the Section table
+        await txn.insert(
+          tableSection,
+          {
+            'sectionName': sectionData['sectionName'],
+            'teacherName': sectionData['teacherName'],
+            'teacherGender': sectionData['teacherGender'],
+            'supervisorID': sectionData['supervisorID'],
+          },
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+        successCount++;
+      }
+
+      return successCount; // Return the count of successful inserts
+    });
+  } catch (e) {
+    showToast('خطأ في إدخال الحلقات دفعة واحدة: $e');
+
+    return -1; // Return -1 to indicate failure
+  }
+}
+
+Future<int> insertStudent(Map<String, dynamic> studentData) async {
+  final db = await sqldatabase;
+  try {
+    return await db.insert(
+      tableStudent,
+      studentData,
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  } catch (e) {
+    showToast('خطأ في إدخال الطالب في SQL: $e');
+    return -1;
+  }
+}
+Future<int> insertPart(Map<String, dynamic> partData) async {
+  final db = await sqldatabase;
+  try {
+    return await db.insert(
+      tablePart,
+      partData,
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  } catch (e) {
+    showToast('خطأ في إدخال الجزء في SQL: $e');
+    return -1;
+  }
+}
+Future<int> insertPage(Map<String, dynamic> pageData) async {
+  final db = await sqldatabase;
+  try {
+    return await db.insert(
+      tablePage,
+      pageData,
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  } catch (e) {
+showToast('خطأ في إدخال الصفحة في SQL: $e');
+    return -1;
+  }
+}
+Future<void> batchInsertParts(List<Map<String, dynamic>> partsBatch) async {
+  final db = await sqldatabase;
+  try {
+    // Use a batch to insert multiple records
+    await db.transaction((txn) async {
+      for (var partData in partsBatch) {
+        await txn.insert(
+          tablePart,
+          partData,
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+    });
+  } catch (e) {
+showToast('خطأ في إدخال الجزء في SQL: $e');
+  }
+}
+Future<void> batchInsertRecap(List<Map<String, dynamic>> recapBatch) async {
+  final db = await sqldatabase;
+  try {
+    // Use a batch to insert multiple records
+    await db.transaction((txn) async {
+      for (var recapData in recapBatch) {
+        await txn.insert(
+          tableRecap,
+          recapData,
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+    });
+  } catch (e) {
+showToast('خطأ في إدخال الملخص في SQL: $e');
+  }
+}
+
+Future<void> batchInsertPages(List<Map<String, dynamic>> pagesBatch) async {
+  final db = await sqldatabase;
+  try {
+    // Use a batch to insert multiple records
+    await db.transaction((txn) async {
+      for (var pageData in pagesBatch) {
+        await txn.insert(
+          tablePage,
+          pageData,
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+    });
+  } catch (e) {
+    showToast('خطأ في إدخال الصفحات دفعة واحدة في SQL: $e');
+  }
+}
+// Bulk insert for parts using a batch
+Future<void> insertPartsBulk(List<Map<String, dynamic>> partsBatch) async {
+  final db = await sqldatabase;
+  try {
+    // Using a transaction to ensure atomicity for multiple inserts
+    await db.transaction((txn) async {
+      for (var partData in partsBatch) {
+        await txn.insert(
+          tablePart,
+          partData,
+          conflictAlgorithm: ConflictAlgorithm.replace, // Handle conflicts
+        );
+      }
+    });
+  } catch (e) {
+showToast('خطأ في إدخال الأجزاء دفعة واحدة في SQL: $e');
+  }
+}
+
+// Bulk insert for pages using a batch
+Future<void> insertPagesBulk(List<Map<String, dynamic>> pagesBatch) async {
+  final db = await sqldatabase;
+  try {
+    // Using a transaction to ensure atomicity for multiple inserts
+    await db.transaction((txn) async {
+      for (var pageData in pagesBatch) {
+        await txn.insert(
+          tablePage,
+          pageData,
+          conflictAlgorithm: ConflictAlgorithm.replace, // Handle conflicts
+        );
+      }
+    });
+  } catch (e) {
+    showToast('خطأ في إدخال الصفحات دفعة واحدة في SQL: $e');
+  }
+}
+
+Future<int> insertHomework(Map<String, dynamic> homeworkData) async {
+    final db = await sqldatabase;
+    try {
+      return await db.insert(
+        tableHomeworks,
+        homeworkData,
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    } catch (e) {
+      showToast('خطأ في إدخال الواجب في SQL: $e');
+      return -1;
+    }
+  }
+
+Future<void> clearAllHomeworks(String studentID) async {
+  final db = await sqldatabase;  // Obtenir l'instance de la base de données
+  try {
+    // Supprimer uniquement les devoirs associés au studentID
+    await db.delete(
+      tableHomeworks,
+      where: 'studentID = ?',
+      whereArgs: [studentID],
+    );
+  } catch (e) {
+    showToast('خطأ في مسح الواجبات في SQL: $e');
+  }
+}
+
+Future<int> insertAttendance(Map<String, dynamic> attendanceData) async {
+    final db = await sqldatabase;
+    try {
+      return await db.insert(
+        tableAttendances,
+        attendanceData,
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    } catch (e) {
+      showToast('خطأ في إدخال الواجب في SQL: $e');
+      return -1;
+    }
+  }
+Future<void> insertAttendanceBulk(List<Map<String, dynamic>> attendanceList) async {
+  final db = await sqldatabase; // Assure-toi que `database` est bien une instance ouverte de SQLite
+
+  await db.transaction((txn) async {
+    final batch = txn.batch();
+    
+    for (var attendance in attendanceList) {
+      batch.insert(
+        tableAttendances,
+        attendance,
+        conflictAlgorithm: ConflictAlgorithm.replace, // Évite les doublons
+      );
+    }
+
+    await batch.commit(noResult: true); // Améliore les performances en ne retournant pas les résultats
+  });
+}
+
+Future<int> insertRecap(Map<String, dynamic> recapData) async {
+    final db = await sqldatabase;
+    try {
+      return await db.insert(
+        tableRecap,
+        recapData,
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    } catch (e) {
+showToast('خطأ في إدخال الملخص في SQL: $e');
+      return -1;
+    }
+  }
+
+ Future<void> batchInsertStudents(List<Map<String, dynamic>> students) async {
+    // Use a batch to execute multiple inserts in one transaction
+      final db = await sqldatabase;
+
+    final batch = db.batch();
+
+    for (var student in students) {
+      batch.insert(
+        'students', // Replace with your table name
+        student,
+        conflictAlgorithm: ConflictAlgorithm.replace, // Adjust based on your needs
+      );
+    }
+
+    await batch.commit(noResult: true); // Set noResult to true for better performance
+  }
+  
+  Future<void> batchInsertTeachers(List<Map<String, dynamic>> teachers) async {
+  final db = await sqldatabase;
+
+  try {
+    await db.transaction((txn) async {
+      for (var teacher in teachers) {
+        await txn.insert(
+          tableSection,  // Replace with your actual table name if different
+          teacher,
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+    });
+  } catch (e) {
+showToast('خطأ في إدخال المعلمين دفعة واحدة في SQL: $e');
+
+  }
+}
+  Future<void> batchInsertSupervisors(List<Map<String, dynamic>> supervisors) async {
+    final db = await sqldatabase;
+
+    try {
+      await db.transaction((txn) async {
+        for (var supervisor in supervisors) {
+          await txn.insert(
+            tableSupervisor, 
+            supervisor,
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+        }
+      });
+    } catch (e) {
+showToast('خطأ في إدخال المشرفين دفعة واحدة في SQL: $e');
+
+    }
+  }
+
+  // Query functions for student
+  Future<List<Map<String, dynamic>>> getStudentInfoByName(String studentName) async {
+    final db = await sqldatabase;
+    try {
+      return await db.query(
+        tableStudent,
+        where: 'studentName = ?',
+        whereArgs: [studentName],
+      );
+    } catch (e) {
+showToast('خطأ في جلب معلومات الطالب حسب الاسم: $e');
+      return [];
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> getStudentParts(String studentID) async {
+    final db = await sqldatabase;
+    try {
+      return await db.query(
+        tablePart,
+        where: 'studentID = ?',
+        whereArgs: [studentID],
+      );
+    } catch (e) {
+showToast('خطأ في جلب الأجزاء لـ studentID $studentID: $e');
+      return [];
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> getPagesForStudentPart(String studentID, String partID) async {
+    final db = await sqldatabase;
+    try {
+      return await db.query(
+        tablePage,
+        where: 'studentID = ? AND partID = ?',
+        whereArgs: [studentID, partID],
+      );
+    } catch (e) {
+showToast('خطأ في جلب الصفحات لـ studentID $studentID و partID $partID: $e');
+      return [];
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> getSectionInfoByteacherName(String teacherName) async {
+    final db = await sqldatabase;
+    try {
+      return await db.query(
+        tableSection,
+        where: 'teacherName = ?',
+        whereArgs: [teacherName],
+      );
+    } catch (e) {
+showToast('خطأ في جلب معلومات المعلم حسب الاسم: $e');
+      return [];
+    }
+  }
+
+  Future<List<String>> getstudentsNAMES(String sectionName) async {
+    final db = await sqldatabase; // Assuming this is the SQLite database instance
+    try {
+      // Query the students table for the given sectionName
+      final result = await db.query(
+        tableStudent, // Table name
+        columns: ['studentName'], // Only fetch the studentName column
+        where: 'sectionName = ?', // SQL WHERE clause
+        whereArgs: [sectionName], // Arguments for the WHERE clause
+      );
+
+      // Extract the studentName field as a list of strings
+      return result.map((row) => row['studentName'] as String).toList();
+    } catch (e) {
+showToast('خطأ في جلب أسماء الطلاب حسب القسم: $e');
+      return [];
+    }
+  }
+
+  Future<List<Student>> getStudentsforteacher(String sectionName) async {
+  final db = await sqldatabase;
+
+  try {
+    // Fetch all students in the specified section
+    final List<Map<String, dynamic>> studentRecords = await db.query(
+      tableStudent,
+      where: 'sectionName = ?',
+      whereArgs: [sectionName],
+    );
+
+    // If no students are found, return an empty list
+    if (studentRecords.isEmpty) {
+    showToast('لم يتم العثور على طلاب في القسم $sectionName.');
+          return [];
+        }
+
+    // Prepare the list of students
+    List<Student> students = [];
+
+    // Loop through each student record
+    for (final studentInfo in studentRecords) {
+              final String studentID = studentInfo['studentID'];
+
+              // Fetch parts for the student
+              final List<Map<String, dynamic>> studentPartsRecords = await sqlDatabaseHelper.getStudentParts(studentID);         
+
+              Map<String, dynamic> studentPartsMap = {};
+
+              for (final part in studentPartsRecords) {
+                final String partID = part['partID'];
+
+                // Fetch pages for the part
+                final List<Map<String, dynamic>> pages =
+                    await sqlDatabaseHelper.getPagesForPart(studentID, partID);
+
+                Map<String, dynamic> pagesMap = {};
+                for (final page in pages) {
+                  final String pageID = page['pageID'] ?? 'Unknown';
+                  pagesMap[pageID] = {
+                    'pageID': pageID,
+                    'lastDate': page['lastDate'] ?? 'Unknown',
+                    'pagenumber': page['pagenumber'] ?? 'Unknown',
+                    'toAya': page['toAya'] ?? 'Unknown',
+                    ...page,
+                  };
+                }
+
+                // Add the part and its pages to the parts map
+                studentPartsMap[partID] = {
+                  'partID': partID,
+                  'pages': pagesMap,
+                };
+              }
+
+              // Fetch homework data
+              final List<Map<String, dynamic>> homeworkRecords = await getStudentHomeworks(studentID);
+              
+              final Map<String, dynamic> studentHomeworks = {};
+                    for (final record in homeworkRecords) {
+                      final String date = record['date'] ?? '';
+                      final String homeworkID = record['homeworkID'] ?? '';
+                      final String homeworkText = record['homeworkText'] ?? '';
+                      if (date.isEmpty || homeworkID.isEmpty || homeworkText.isEmpty) continue;
+
+                      studentHomeworks.putIfAbsent(date, () => {
+                        'date': date,
+                        'homeworks': <String, Map<String, dynamic>>{},
+                      });
+
+                      studentHomeworks[date]['homeworks'][homeworkID] = {
+                        'homeworkID': homeworkID,
+                        'homeworkText': homeworkText,
+                      };
+                    }
+
+              // Fetch attendance data
+              final List<Map<String, dynamic>> studentAttendancesRecords =
+                  await sqlDatabaseHelper.getStudentAttendances(studentID);
+
+              final Map<String, Map<String, dynamic>> studentAttendancesMap = {};
+              for (final attendanceRecord in studentAttendancesRecords) {
+                final String date = attendanceRecord['date']; // '$year-$date'
+                final String year = date.split('-')[0]; // Extract the year
+                final String monthDay = date.split('-').sublist(1).join('-'); // Extract "MM-DD"
+                final bool isPresent = attendanceRecord['attendanceText'] == 'true'; // Convert to boolean
+
+                // Ensure year is initialized
+                final Map<String, dynamic> attendancesForYear =
+                    studentAttendancesMap.putIfAbsent(year, () => {});
+
+                // Add the attendance status for the specific date, ensuring false if not present
+                attendancesForYear[monthDay] = isPresent ? true : false;
+              }
+
+             
+              // Create a Student object and add to the list
+              students.add(Student(
+                studentInfo: Map<String, dynamic>.from(studentInfo),
+                studentParts: Map<String, dynamic>.from(studentPartsMap),
+                studentAttendances: Map<String, dynamic>.from(studentAttendancesMap),
+                studentHomeworks: studentHomeworks,
+                studentRecap:{},
+              ));
+    }
+
+    return students;
+  } catch (e) {
+    showToast('خطأ في جلب الطلاب من SQL: $e');
+    return [];
+  }
+}
+
+  Future<List<Student>> getStudentsforsupervisor(String sectionName) async {
+  final db = await sqldatabase;
+
+  try {
+    // Fetch all students in the specified section
+    final List<Map<String, dynamic>> studentRecords = await db.query(
+      tableStudent,
+      where: 'sectionName = ?',
+      whereArgs: [sectionName],
+    );
+
+    // If no students are found, return an empty list
+    if (studentRecords.isEmpty) {
+      showToast('لم يتم العثور على طلاب في الحلقة $sectionName.');
+      return [];
+    }
+
+    // Prepare the list of students
+    List<Student> students = [];
+
+    // Loop through each student record
+    for (final studentInfo in studentRecords) {
+
+              final String studentID = studentInfo['studentID'];
+
+              // Fetch recap data
+              final List<Map<String, dynamic>> studentRecapRecords =
+                  await sqlDatabaseHelper.getStudentRecap(studentID);
+
+              final Map<String, Map<String, dynamic>> studentRecapMap = {};
+              for (final recapRecord in studentRecapRecords) {
+                final String date = recapRecord['date']; // '$year-$date'
+                final String year = date.split('-')[0]; // Extract the year
+                final String month = date.split('-')[1]; // Extract "MM-DD"
+                final String recapText = recapRecord['recapText'];
+
+                // Ensure year is initialized
+                final Map<String, dynamic> recapForYear =
+                    studentRecapMap.putIfAbsent(year, () => {});
+
+                // Add the attendance status for the specific date, ensuring false if not present
+                recapForYear[month] = recapText;
+              }
+
+              // Create a Student object and add to the list
+              students.add(Student(
+                studentInfo: Map<String, dynamic>.from(studentInfo),
+                studentParts: {},
+                studentAttendances: {},
+                studentHomeworks: {},
+                studentRecap:Map<String, dynamic>.from(studentRecapMap),
+              ));
+
+    }
+
+    return students;
+  } catch (e) {
+showToast('خطأ في جلب الطلاب من SQL: $e');
+
+    return [];
+  }
+}
+
+  Future<List<Map<String, dynamic>>> getPagesForPart(String studentID, String partID) async {
+    final db = await sqldatabase;
+    try {
+      return await db.query(
+        tablePage,
+        where: 'studentID = ? AND partID = ?',
+        whereArgs: [studentID, partID],
+      );
+    } catch (e) {
+      showToast('خطأ في SQL أثناء جلب الصفحات للجزء $partID: $e');
+      return [];
+    }
+  }
+  
+ Future<List<Map<String, dynamic>>> getStudentHomeworks(String studentID) async {
+  final db = await sqldatabase;
+  try {
+    List<Map<String, dynamic>> results = await db.query(
+      tableHomeworks,
+      where: 'studentID = ?',
+      whereArgs: [studentID],
+    );
+
+        
+
+    return results;
+  } catch (e) {
+    return [];
+  }
+}
+
+ 
+  
+  Future<List<Map<String, dynamic>>> getStudentAttendances(String studentID) async {
+    final db = await sqldatabase;
+    try {
+      return await db.query(
+        tableAttendances,
+        where: 'studentID = ?',
+        whereArgs: [studentID],
+      );
+    } catch (e) {
+      return [];
+    }
+  }
+   Future<List<Map<String, dynamic>>> getStudentRecap(String studentID) async {
+    final db = await sqldatabase;
+    try {
+      return await db.query(
+        tableRecap,
+        where: 'studentID = ?',
+        whereArgs: [studentID],
+      );
+    } catch (e) {
+      return [];
+    }
+  }
+ 
+ Future<List<Map<String, dynamic>>> getSupervisorInfo() async {
+  final db = await sqldatabase;
+  try {
+    return await db.query(
+      tableSupervisor, // Table containing supervisor data
+    );
+  } catch (e) {
+    showToast('خطأ في SQL أثناء جلب معلومات المشرف: $e');
+    return [];
+  }
+}
+Future<List<Map<String, dynamic>>> getSectionsBySupervisorID(String supervisorID) async {
+  final db = await sqldatabase;
+  try {
+    return await db.query(
+      tableSection, // Table containing section data
+      where: 'supervisorID = ?', // Filter by supervisor ID
+      whereArgs: [supervisorID], // Argument for the query
+    );
+  } catch (e) {
+showToast('خطأ في SQL أثناء جلب الأقسام للـ supervisorID $supervisorID: $e');
+    return [];
+  }
+}
+Future<List<Map<String, dynamic>>> getTeachersBySection(String sectionName) async {
+  final db = await sqldatabase;
+  try {
+    return await db.query(
+      tableSection, // Table containing teacher data
+      where: 'sectionName = ?', // Filter by section name
+      whereArgs: [sectionName], // Argument for the query
+    );
+  } catch (e) {
+    showToast('خطأ في SQL أثناء جلب المعلمين للقسم $sectionName: $e');
+    return [];
+  }
+}
+
+ Future<List<Map<String, dynamic>>> getDirectorInfo() async {
+  final db = await sqldatabase;
+  try {
+    return await db.query(
+      tableDirector, // Table containing supervisor data
+    );
+  } catch (e) {
+    showToast('خطأ في SQL أثناء جلب معلومات المدير: $e');
+    return [];
+  }
+}
+Future<List<Map<String, dynamic>>> getSupervisorsByDirectorID(String directorID) async {
+  final Database db = await sqldatabase;
+  
+  return await db.query(
+    'supervisors',  // Table name (adjust if needed)
+    where: 'directorID = ?', 
+    whereArgs: [directorID],
+  );
+}
+
+  // Reset the database reference after deletion
+  void resetDatabaseReference() {
+    _sqldatabase = null;
+  }
+
+
+
+
+}
+
+/*
+Future<void> exportDatabaseAsJson() async {
+  try {
+    Database? sqldatabase;
+
+    final db = await sqldatabase; // Get database reference
+
+    // Fetch data from all tables
+    Map<String, dynamic> databaseMap = {};
+
+    // List of tables to export
+    List<String> tables = [
+      'directors', 'supervisors', 'sections', 'students', 'parts', 
+      'pages', 'homeworks', 'recap', 'attendance'
+    ];
+
+    for (String table in tables) {
+      List<Map<String, dynamic>> tableData = await db!.query(table);
+      databaseMap[table] = tableData; // Store table data in the map
+    }
+
+    // Convert map to JSON string
+    String jsonString = jsonEncode(databaseMap);
+
+    // Print JSON to console (for debugging)
+    //print(jsonString);
+
+    // Save JSON to a file (optional)
+    await saveJsonToFile(jsonString);
+    
+  } catch (e) {
+    //print("Error exporting database: $e");
+  }
+}
+Future<void> saveJsonToFile(String jsonString) async {
+  try {
+    // Get the app's document directory
+    Directory directory = await getApplicationDocumentsDirectory();
+    String filePath = '${directory.path}/database_export.json';
+
+    // Write JSON to the file
+    File file = File(filePath);
+    await file.writeAsString(jsonString);
+
+    //print("Database exported to: $filePath");
+  } catch (e) {
+    //print("Error saving JSON file: $e");
+  }
+}
+*/
+
+
+

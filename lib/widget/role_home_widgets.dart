@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../app_theme.dart';
+import '../responsive_layout.dart';
 
 class RoleHomeHeader extends StatelessWidget {
   final String name;
@@ -18,9 +19,10 @@ class RoleHomeHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final r = context.responsive;
     return Container(
-      margin: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-      padding: const EdgeInsets.all(20),
+      margin: EdgeInsets.fromLTRB(r.horizontalPadding, 8, r.horizontalPadding, 0),
+      padding: EdgeInsets.all(r.sp(20, desktop: 24)),
       decoration: BoxDecoration(
         gradient: const LinearGradient(
           colors: [AppColors.primaryDarker, AppColors.primaryDark, AppColors.primary],
@@ -47,7 +49,11 @@ class RoleHomeHeader extends StatelessWidget {
                   color: Colors.white.withValues(alpha: 0.18),
                   borderRadius: BorderRadius.circular(14),
                 ),
-                child: const Icon(Icons.account_circle, color: Colors.white, size: 36),
+                child: Icon(
+                  Icons.account_circle,
+                  color: Colors.white,
+                  size: r.sp(36, desktop: 42),
+                ),
               ),
               const SizedBox(width: 14),
               Expanded(
@@ -56,9 +62,9 @@ class RoleHomeHeader extends StatelessWidget {
                   children: [
                     Text(
                       name,
-                      style: const TextStyle(
+                      style: TextStyle(
                         color: Colors.white,
-                        fontSize: 22,
+                        fontSize: r.sp(22, tablet: 24, desktop: 26),
                         fontWeight: FontWeight.bold,
                       ),
                     ),
@@ -67,7 +73,7 @@ class RoleHomeHeader extends StatelessWidget {
                       roleLabel,
                       style: TextStyle(
                         color: Colors.white.withValues(alpha: 0.9),
-                        fontSize: 14,
+                        fontSize: r.sp(14, desktop: 16),
                         fontWeight: FontWeight.w600,
                       ),
                     ),
@@ -154,6 +160,7 @@ class RoleSyncBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final r = context.responsive;
     final statusText = isRecapSyncing
         ? 'جاري تحميل الإحصائيات...'
         : isLoading
@@ -161,8 +168,11 @@ class RoleSyncBar extends StatelessWidget {
             : 'آخر تحديث: $lastUpdateText · اسحب للأسفل للتحديث';
 
     return Container(
-      margin: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      margin: EdgeInsets.fromLTRB(r.horizontalPadding, 16, r.horizontalPadding, 0),
+      padding: EdgeInsets.symmetric(
+        horizontal: r.sp(14, desktop: 16),
+        vertical: r.sp(10, desktop: 12),
+      ),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(14),
@@ -196,7 +206,7 @@ class RoleSyncBar extends StatelessWidget {
               style: TextStyle(
                 color: Colors.grey.shade800,
                 fontWeight: FontWeight.w500,
-                fontSize: 13,
+                fontSize: r.sp(13, desktop: 15),
               ),
             ),
           ),
@@ -224,6 +234,7 @@ class RoleActionTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final r = context.responsive;
     return Material(
       color: Colors.white,
       borderRadius: BorderRadius.circular(18),
@@ -257,15 +268,15 @@ class RoleActionTile extends StatelessWidget {
                         color: color.withValues(alpha: 0.12),
                         borderRadius: BorderRadius.circular(16),
                       ),
-                      child: Icon(icon, color: color, size: 32),
+                      child: Icon(icon, color: color, size: r.sp(32, desktop: 36)),
                     ),
                     const SizedBox(height: 14),
                     Text(
                       label,
                       textAlign: TextAlign.center,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontWeight: FontWeight.bold,
-                        fontSize: 15,
+                        fontSize: r.sp(15, desktop: 17),
                         color: AppColors.primaryDark,
                         height: 1.3,
                       ),

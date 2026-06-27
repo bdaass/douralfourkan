@@ -232,11 +232,6 @@ class MessagingService {
     String? section,
   }) {
     return _announcements
-        .where(
-          'expiresAt',
-          isGreaterThan: firestore.Timestamp.fromDate(DateTime.now()),
-        )
-        .orderBy('expiresAt')
         .orderBy('createdAt', descending: true)
         .limit(250)
         .snapshots()
@@ -251,8 +246,7 @@ class MessagingService {
                   section: section,
                 ),
               )
-              .toList()
-            ..sort((a, b) => b.createdAt.compareTo(a.createdAt)),
+              .toList(),
         );
   }
 

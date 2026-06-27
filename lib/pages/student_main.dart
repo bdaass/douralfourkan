@@ -17,6 +17,7 @@ import '../notification_service.dart';
 import '../student_session_cache.dart';
 import '../widget/student_topmenu.dart';
 import '../widget/student_home_widgets.dart';
+import '../responsive_layout.dart';
 import '../widget/role_home_widgets.dart';
 
 class StudentPage extends StatefulWidget {
@@ -387,7 +388,7 @@ class StudentPageState extends State<StudentPage> {
                               child: LayoutBuilder(
                                 builder: (context, constraints) {
                                   final crossAxisCount =
-                                      constraints.maxWidth > 520 ? 3 : 2;
+                                      context.responsive.gridColumns;
                                   return StreamBuilder<Set<String>>(
                                     stream: MessagingService.watchReadIds(userKey),
                                     builder: (context, readSnap) {

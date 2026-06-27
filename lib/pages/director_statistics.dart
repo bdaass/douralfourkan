@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../common_functions.dart';
 import '../static_classes.dart';
 import '../web.dart';
+import '../widget/responsive_form_widgets.dart';
 import 'package:excel/excel.dart' as xls;
 import 'package:path_provider/path_provider.dart';
 import 'modify_password.dart';
@@ -236,101 +237,76 @@ Widget build(BuildContext context) {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        // Dropdown for branch names
-                        Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.symmetric(horizontal: 15.0),
-                          decoration: BoxDecoration(
-                            color: Colors.grey[200],
-                            borderRadius: BorderRadius.circular(8.0),
-                            border: Border.all(color: Colors.grey[400]!),
-                          ),
-                          child: DropdownButtonHideUnderline(
-                            child: DropdownButton<String>(
+                        ResponsiveFilterRow(
+                          children: [
+                            ResponsiveInlineDropdown<String>(
                               value: selectedBranch,
                               items: [
-                                DropdownMenuItem<String>(
-                                  value: "All",
-                                  child: Text("كل الفروع", style: TextStyle(fontSize: 16)),
+                                const DropdownMenuItem<String>(
+                                  value: 'All',
+                                  child: Text('كل الفروع'),
                                 ),
-                                ...branchNames.map((branch) {
-                                  return DropdownMenuItem<String>(
+                                ...branchNames.map(
+                                  (branch) => DropdownMenuItem<String>(
                                     value: branch,
-                                    child: Text(branch, style: TextStyle(fontSize: 16)),
-                                  );
-                                }),
+                                    child: Text(branch),
+                                  ),
+                                ),
                               ],
                               onChanged: (value) {
-                                if (value != null) {
-                                  setState(() {
-                                    selectedBranch = value;
-
-                                    // Reset selectedSection if it's not in the new section list
-                                    List<String> availableSections = (selectedBranch == "All")
-                                        ? sectionNames.values.expand((sections) => sections).toSet().toList()
-                                        : (sectionNames[selectedBranch] ?? []);
-
-                                    if (!availableSections.contains(selectedSection)) {
-                                      selectedSection = "All"; // Reset to "All" when switching branches
-                                    }
-                                        _showAllDataNumbers(selectedBranch, selectedSection);
-
-                                  });
-                                }
+                                if (value == null) return;
+                                setState(() {
+                                  selectedBranch = value;
+                                  final availableSections = selectedBranch == 'All'
+                                      ? sectionNames.values
+                                          .expand((sections) => sections)
+                                          .toSet()
+                                          .toList()
+                                      : (sectionNames[selectedBranch] ?? []);
+                                  if (!availableSections.contains(selectedSection)) {
+                                    selectedSection = 'All';
+                                  }
+                                  _showAllDataNumbers(selectedBranch, selectedSection);
+                                });
                               },
                             ),
-                          ),
-                        ),
-
-                        SizedBox(height: 10),
-                        
-                      
-
-                        // Dropdown for section names
-                        Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.symmetric(horizontal: 15.0),
-                          decoration: BoxDecoration(
-                            color: Colors.grey[200],
-                            borderRadius: BorderRadius.circular(8.0),
-                            border: Border.all(color: Colors.grey[400]!),
-                          ),
-                          child: DropdownButtonHideUnderline(
-                            child: DropdownButton<String>(
+                            ResponsiveInlineDropdown<String>(
                               value: selectedSection,
                               items: [
-                                DropdownMenuItem<String>(
-                                  value: "All",
-                                  child: Text("كل الحلقات", style: TextStyle(fontSize: 16)),
+                                const DropdownMenuItem<String>(
+                                  value: 'All',
+                                  child: Text('كل الحلقات'),
                                 ),
-                                if (selectedBranch == "All")
-                                  ...sectionNames.values.expand((sections) => sections).toSet().map((section) {
-                                    return DropdownMenuItem<String>(
+                                if (selectedBranch == 'All')
+                                  ...sectionNames.values
+                                      .expand((sections) => sections)
+                                      .toSet()
+                                      .map(
+                                        (section) => DropdownMenuItem<String>(
+                                          value: section,
+                                          child: Text(section),
+                                        ),
+                                      )
+                                else if (selectedBranch != null &&
+                                    sectionNames.containsKey(selectedBranch))
+                                  ...sectionNames[selectedBranch]!.map(
+                                    (section) => DropdownMenuItem<String>(
                                       value: section,
-                                      child: Text(section, style: TextStyle(fontSize: 16)),
-                                    );
-                                  })
-                                else if (selectedBranch != null && sectionNames.containsKey(selectedBranch))
-                                  ...sectionNames[selectedBranch]!.map((section) {
-                                    return DropdownMenuItem<String>(
-                                      value: section,
-                                      child: Text(section, style: TextStyle(fontSize: 16)),
-                                    );
-                                  }),
+                                      child: Text(section),
+                                    ),
+                                  ),
                               ],
                               onChanged: (value) {
-                                if (value != null) {
-                                  setState(() {
-                                    selectedSection = value;
-                                        _showAllDataNumbers(selectedBranch, selectedSection);
-
-                                  });
-                                }
+                                if (value == null) return;
+                                setState(() {
+                                  selectedSection = value;
+                                  _showAllDataNumbers(selectedBranch, selectedSection);
+                                });
                               },
                             ),
-                          ),
+                          ],
                         ),
-                        
+
                         // Total number of sections
                         Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 15.0, vertical: 15.0),

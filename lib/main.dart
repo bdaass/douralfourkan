@@ -2,10 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'dart:async';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'firebase_options.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'app_theme.dart';
+import 'responsive_layout.dart';
 import 'common_functions.dart';
 import 'static_classes.dart';
 import 'messaging_service.dart';
@@ -23,10 +25,12 @@ void main() async {
   unawaited(MessagingService.purgeExpired());
   unawaited(NotificationService.init());
 
-  await SystemChrome.setPreferredOrientations([
-    DeviceOrientation.portraitUp,
-    DeviceOrientation.portraitDown,
-  ]);
+  if (!kIsWeb) {
+    await SystemChrome.setPreferredOrientations([
+      DeviceOrientation.portraitUp,
+      DeviceOrientation.portraitDown,
+    ]);
+  }
   runApp(const MainApp());
 }
 
@@ -49,6 +53,18 @@ class MainApp extends StatelessWidget {
         GlobalCupertinoLocalizations.delegate,
       ],
       theme: AppTheme.light,
+      builder: (context, child) {
+        final r = AppResponsive.of(context);
+        return MediaQuery(
+          data: MediaQuery.of(context).copyWith(
+            textScaler: TextScaler.linear(r.textScale),
+          ),
+          child: Theme(
+            data: AppTheme.lightFor(context),
+            child: child ?? const SizedBox.shrink(),
+          ),
+        );
+      },
       home: const DashboardPage(),
     );
   }

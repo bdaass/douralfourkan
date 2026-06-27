@@ -4,6 +4,7 @@ import 'package:intl/intl.dart' hide TextDirection;
 import '../app_theme.dart';
 import '../common_functions.dart';
 import '../messaging_service.dart';
+import '../widget/responsive_form_widgets.dart';
 
 void openMessagesPage(
   BuildContext context, {
@@ -52,6 +53,9 @@ class _MessagesPageState extends State<MessagesPage>
   late TabController _tabs;
   List<String> _branches = [];
   String? _composeBranch;
+  late final Stream<List<Announcement>> _inboxStream;
+  late final Stream<Set<String>> _readIdsStream;
+  late final Stream<List<Announcement>> _sentStream;
 
   String get _userKey => MessagingService.userKey(
         role: widget.userRole,
@@ -71,16 +75,23 @@ class _MessagesPageState extends State<MessagesPage>
     super.initState();
     final tabCount = _isDirector ? 1 : (_canSend ? 2 : 1);
     _tabs = TabController(length: tabCount, vsync: this);
-    MessagingService.purgeExpired();
+    _inboxStream = MessagingService.watchInbox(
+      role: widget.userRole,
+      branch: widget.branch,
+      section: widget.section,
+    );
+    _readIdsStream = MessagingService.watchReadIds(_userKey);
+    _sentStream = MessagingService.watchSent(
+      role: widget.userRole,
+      senderName: widget.userName,
+    );
     _loadBranches();
   }
 
   Future<void> _loadBranches() async {
     if (widget.branches != null && widget.branches!.isNotEmpty) {
-      setState(() {
-        _branches = widget.branches!;
-        _composeBranch = _branches.first;
-      });
+      _branches = widget.branches!;
+      _composeBranch = _branches.first;
       return;
     }
     if (widget.userRole == 'director') {
@@ -91,10 +102,8 @@ class _MessagesPageState extends State<MessagesPage>
         if (_branches.isNotEmpty) _composeBranch = _branches.first;
       });
     } else if (widget.branch.isNotEmpty) {
-      setState(() {
-        _branches = [widget.branch];
-        _composeBranch = widget.branch;
-      });
+      _branches = [widget.branch];
+      _composeBranch = widget.branch;
     }
   }
 
@@ -135,6 +144,7 @@ class _MessagesPageState extends State<MessagesPage>
                 section: widget.section,
                 branches: _branches,
                 selectedBranch: _composeBranch,
+                sentStream: _sentStream,
                 onBranchChanged: (b) => setState(() => _composeBranch = b),
               )
             : _canSend
@@ -142,10 +152,9 @@ class _MessagesPageState extends State<MessagesPage>
                 controller: _tabs,
                 children: [
                   _InboxTab(
+                    inboxStream: _inboxStream,
+                    readIdsStream: _readIdsStream,
                     userKey: _userKey,
-                    userRole: widget.userRole,
-                    branch: widget.branch,
-                    section: widget.section,
                   ),
                   _ComposeTab(
                     userRole: widget.userRole,
@@ -154,15 +163,15 @@ class _MessagesPageState extends State<MessagesPage>
                     section: widget.section,
                     branches: _branches,
                     selectedBranch: _composeBranch,
+                    sentStream: _sentStream,
                     onBranchChanged: (b) => setState(() => _composeBranch = b),
                   ),
                 ],
               )
             : _InboxTab(
+                inboxStream: _inboxStream,
+                readIdsStream: _readIdsStream,
                 userKey: _userKey,
-                userRole: widget.userRole,
-                branch: widget.branch,
-                section: widget.section,
               ),
       ),
     );
@@ -170,31 +179,37 @@ class _MessagesPageState extends State<MessagesPage>
 }
 
 class _InboxTab extends StatelessWidget {
+  final Stream<List<Announcement>> inboxStream;
+  final Stream<Set<String>> readIdsStream;
   final String userKey;
-  final String userRole;
-  final String branch;
-  final String? section;
 
   const _InboxTab({
+    required this.inboxStream,
+    required this.readIdsStream,
     required this.userKey,
-    required this.userRole,
-    required this.branch,
-    this.section,
   });
 
   @override
   Widget build(BuildContext context) {
     return StreamBuilder<Set<String>>(
-      stream: MessagingService.watchReadIds(userKey),
+      stream: readIdsStream,
       builder: (context, readSnap) {
         final readIds = readSnap.data ?? {};
         return StreamBuilder<List<Announcement>>(
-          stream: MessagingService.watchInbox(
-            role: userRole,
-            branch: branch,
-            section: section,
-          ),
+          stream: inboxStream,
           builder: (context, snapshot) {
+            if (snapshot.hasError) {
+              return Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Text(
+                    'تعذر تحميل الرسائل.\n${snapshot.error}',
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+              );
+            }
+
             if (snapshot.connectionState == ConnectionState.waiting &&
                 !snapshot.hasData) {
               return const Center(
@@ -478,6 +493,7 @@ class _ComposeTab extends StatefulWidget {
   final String? section;
   final List<String> branches;
   final String? selectedBranch;
+  final Stream<List<Announcement>> sentStream;
   final ValueChanged<String?> onBranchChanged;
 
   const _ComposeTab({
@@ -487,6 +503,7 @@ class _ComposeTab extends StatefulWidget {
     this.section,
     required this.branches,
     required this.selectedBranch,
+    required this.sentStream,
     required this.onBranchChanged,
   });
 
@@ -628,7 +645,7 @@ class _ComposeTabState extends State<_ComposeTab> {
           ),
           if (selectedOption?.needsBranch == true && widget.branches.isNotEmpty) ...[
             const SizedBox(height: 16),
-            DropdownButtonFormField<String>(
+            ResponsiveDropdownField<String>(
               value: widget.branches.contains(widget.selectedBranch)
                   ? widget.selectedBranch
                   : widget.branches.first,
@@ -699,7 +716,7 @@ class _ComposeTabState extends State<_ComposeTab> {
             ),
           ),
           const SizedBox(height: 16),
-          const _SentHistorySection(),
+          _SentHistorySection(sentStream: widget.sentStream),
         ],
       ),
     );
@@ -707,13 +724,12 @@ class _ComposeTabState extends State<_ComposeTab> {
 }
 
 class _SentHistorySection extends StatelessWidget {
-  const _SentHistorySection();
+  final Stream<List<Announcement>> sentStream;
+
+  const _SentHistorySection({required this.sentStream});
 
   @override
   Widget build(BuildContext context) {
-    final state = context.findAncestorStateOfType<_MessagesPageState>();
-    if (state == null) return const SizedBox.shrink();
-
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -723,11 +739,15 @@ class _SentHistorySection extends StatelessWidget {
         ),
         const SizedBox(height: 10),
         StreamBuilder<List<Announcement>>(
-          stream: MessagingService.watchSent(
-            role: state.widget.userRole,
-            senderName: state.widget.userName,
-          ),
+          stream: sentStream,
           builder: (context, snapshot) {
+            if (snapshot.hasError) {
+              return Text(
+                'تعذر تحميل الرسائل المرسلة',
+                style: TextStyle(color: Colors.grey.shade600),
+              );
+            }
+
             final sent = snapshot.data ?? [];
             if (sent.isEmpty) {
               return Text(

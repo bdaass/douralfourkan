@@ -15,6 +15,7 @@ import 'director_section.dart';
 import 'modify_password.dart';
 import '../director_session_cache.dart';
 import '../widget/supervisor_topmenu.dart';
+import '../responsive_layout.dart';
 import '../widget/role_home_widgets.dart';
 import 'messages_page.dart';
 import '../notification_service.dart';
@@ -460,7 +461,7 @@ Future<Director> _getDirectorDataFromLocalDatabase() async {
                             child: LayoutBuilder(
                               builder: (context, constraints) {
                                 final crossAxisCount =
-                                    constraints.maxWidth > 520 ? 3 : 2;
+                                    context.responsive.gridColumns;
                                 return GridView.count(
                                   shrinkWrap: true,
                                   physics: const NeverScrollableScrollPhysics(),

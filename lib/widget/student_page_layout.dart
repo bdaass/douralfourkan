@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../responsive_layout.dart';
 import '../static_classes.dart';
 
 /// Responsive spacing and height helpers for student / teacher student-detail pages.
@@ -11,6 +12,7 @@ class StudentPageLayout {
     required this.topInset,
     required this.isWide,
     required this.isCompact,
+    required this.responsive,
   });
 
   final double horizontalPadding;
@@ -19,60 +21,49 @@ class StudentPageLayout {
   final double topInset;
   final bool isWide;
   final bool isCompact;
+  final AppResponsive responsive;
 
   factory StudentPageLayout.of(
     BuildContext context, {
     bool hasTeacherAction = false,
   }) {
+    final r = AppResponsive.of(context);
     final media = MediaQuery.of(context);
-    final width = media.size.width;
     final height = media.size.height;
-    final isWide = width >= 900;
-    final isCompact = width < 600;
 
-    final topMenu = media.padding.top + kToolbarHeight;
+    final topMenu = media.padding.top + r.sp(56, desktop: 64);
     var reservedTop = topMenu + 6;
     if (hasTeacherAction && globalcurrentusertype == 'teacher') {
-      reservedTop += 50;
+      reservedTop += r.sp(50, desktop: 56);
     }
 
-    var reservedBottom = media.padding.bottom;
-
-    final available = (height - reservedTop - reservedBottom).clamp(240.0, height);
-
-    final hPad = width >= 1200
-        ? 40.0
-        : width >= 900
-            ? 28.0
-            : width >= 600
-                ? 16.0
-                : 12.0;
-
-    final maxW = width >= 1200
-        ? 1000.0
-        : width >= 900
-            ? 880.0
-            : width;
+    final reservedBottom = media.padding.bottom;
+    final available =
+        (height - reservedTop - reservedBottom).clamp(280.0, height);
 
     return StudentPageLayout._(
-      horizontalPadding: hPad,
-      maxContentWidth: maxW,
+      horizontalPadding: r.horizontalPadding,
+      maxContentWidth: r.isPhone ? media.size.width : r.shellMaxWidth,
       contentHeight: available,
       topInset: topMenu,
-      isWide: isWide,
-      isCompact: isCompact,
+      isWide: r.isDesktop,
+      isCompact: r.isPhone,
+      responsive: r,
     );
   }
 
-  double titleFontSize({double normal = 18, double compact = 16}) =>
-      isCompact ? compact : normal;
+  double titleFontSize({double normal = 18, double compact = 16}) {
+    if (isCompact) return compact;
+    return responsive.sp(normal, tablet: normal + 1, desktop: normal + 3);
+  }
 
-  double bodyFontSize({double normal = 16, double compact = 14}) =>
-      isCompact ? compact : normal;
+  double bodyFontSize({double normal = 16, double compact = 14}) {
+    if (isCompact) return compact;
+    return responsive.sp(normal, tablet: normal + 1, desktop: normal + 2);
+  }
 
-  /// Height for the main scroll panel below the mode switch / legend.
   double mainPanelHeight({double headerReserve = 92}) =>
-      (contentHeight - headerReserve).clamp(280.0, 720.0);
+      (contentHeight - headerReserve).clamp(280.0, 820.0);
 
   double subPanelHeight({
     required double panelHeight,
@@ -82,7 +73,6 @@ class StudentPageLayout {
   }) =>
       (panelHeight * ratio).clamp(min, max);
 
-  /// Centers page content on wide screens.
   Widget constrainContent(Widget child) {
     return Align(
       alignment: Alignment.topCenter,

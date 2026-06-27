@@ -15,6 +15,7 @@ import 'modify_password.dart';
 import '../student_request_service.dart';
 import '../supervisor_session_cache.dart';
 import '../widget/supervisor_topmenu.dart';
+import '../responsive_layout.dart';
 import '../widget/role_home_widgets.dart';
 import 'messages_page.dart';
 import '../messaging_service.dart';
@@ -492,7 +493,7 @@ class _SupervisorPageState extends State<SupervisorPage> {
                             child: LayoutBuilder(
                               builder: (context, constraints) {
                                 final crossAxisCount =
-                                    constraints.maxWidth > 520 ? 3 : 2;
+                                    context.responsive.gridColumns;
                                 return StreamBuilder<List<Map<String, dynamic>>>(
                                   stream: StudentRequestService
                                       .watchPendingRequests(widget.branch),

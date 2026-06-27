@@ -6,8 +6,10 @@ import 'dart:async';
 import '../app_theme.dart';
 import '../common_functions.dart';
 import '../firebase_lookup.dart';
+import '../responsive_layout.dart';
 import '../static_classes.dart';
 import '../web.dart';
+import '../widget/login_page_layout.dart';
 import 'dashboard.dart';
 import 'student_main.dart';
 import 'teacher_main.dart';
@@ -118,9 +120,44 @@ class _LoginLayoutState extends State<LoginLayout> {
     );
   }
 
+  Widget _buildFormCard() {
+    return LoginFormCard(
+      selectedUserType: selectedUserType,
+      userTypes: _userTypes,
+      userTypeIcon: _userTypeIcon,
+      onUserTypeSelected: (type) {
+        setState(() {
+          selectedUserType = type;
+          errorText = '';
+        });
+      },
+      needsBranch: _needsBranch,
+      loadingBranches: _loadingBranches,
+      branchesList: branchesList,
+      selectedBranch: selectedBranch,
+      onBranchChanged: (value) {
+        setState(() {
+          selectedBranch = value;
+          errorText = '';
+        });
+      },
+      usernameController: usernameController,
+      passwordController: passwordController,
+      isPasswordVisible: _isPasswordVisible,
+      onTogglePassword: () {
+        setState(() => _isPasswordVisible = !_isPasswordVisible);
+      },
+      errorText: errorText,
+      isLoading: _isLoading,
+      onSubmit: validateInputs,
+      fieldDecoration: _fieldDecoration,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final isWide = MediaQuery.sizeOf(context).width > 600;
+    final r = context.responsive;
+    final formCard = _buildFormCard();
 
     return Directionality(
       textDirection: TextDirection.rtl,
@@ -132,344 +169,12 @@ class _LoginLayoutState extends State<LoginLayout> {
         child: Stack(
           children: [
             ResponsiveScaffold(
+              constrainWidth: false,
               body: Scaffold(
                 resizeToAvoidBottomInset: true,
-                body: Container(
-                  width: double.infinity,
-                  decoration: const BoxDecoration(
-                    gradient: LinearGradient(
-                      colors: [
-                        AppColors.primaryDarker,
-                        AppColors.primaryDark,
-                        AppColors.primary,
-                      ],
-                      begin: Alignment.topRight,
-                      end: Alignment.bottomLeft,
-                    ),
-                  ),
-                  child: SafeArea(
-                    child: Center(
-                      child: SingleChildScrollView(
-                        padding: EdgeInsets.symmetric(
-                          horizontal: isWide ? 32 : 20,
-                          vertical: 16,
-                        ),
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 480),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              Align(
-                                alignment: Alignment.centerRight,
-                                child: TextButton.icon(
-                                  onPressed: _goHome,
-                                  icon: const Icon(
-                                    Icons.home_rounded,
-                                    color: Colors.white,
-                                    size: 22,
-                                  ),
-                                  label: const Text(
-                                    'الصفحة الرئيسية',
-                                    style: TextStyle(
-                                      color: Colors.white,
-                                      fontWeight: FontWeight.w600,
-                                      fontSize: 15,
-                                    ),
-                                  ),
-                                  style: TextButton.styleFrom(
-                                    backgroundColor: Colors.white.withValues(alpha: 0.15),
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 16,
-                                      vertical: 10,
-                                    ),
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(24),
-                                      side: const BorderSide(color: Colors.white24),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(height: 8),
-                              Center(
-                                child: Container(
-                                  padding: const EdgeInsets.all(14),
-                                  decoration: BoxDecoration(
-                                    color: Colors.white,
-                                    shape: BoxShape.circle,
-                                    boxShadow: [
-                                      BoxShadow(
-                                        color: Colors.black.withValues(alpha: 0.15),
-                                        blurRadius: 24,
-                                        offset: const Offset(0, 8),
-                                      ),
-                                    ],
-                                  ),
-                                  child: Image.asset(
-                                    AppAssets.logo,
-                                    height: 72,
-                                    width: 72,
-                                    fit: BoxFit.contain,
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(height: 20),
-                              const Text(
-                                'مرحبًا بك',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 28,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                              const SizedBox(height: 6),
-                              Text(
-                                'سجّل دخولك لمتابعة الحفظ والتلاوة',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  color: Colors.white.withValues(alpha: 0.9),
-                                  fontSize: 15,
-                                  height: 1.5,
-                                ),
-                              ),
-                              const SizedBox(height: 28),
-                              Container(
-                                padding: const EdgeInsets.fromLTRB(24, 28, 24, 24),
-                                decoration: BoxDecoration(
-                                  color: Colors.white,
-                                  borderRadius: BorderRadius.circular(24),
-                                  boxShadow: [
-                                    BoxShadow(
-                                      color: Colors.black.withValues(alpha: 0.12),
-                                      blurRadius: 32,
-                                      offset: const Offset(0, 12),
-                                    ),
-                                  ],
-                                ),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                                  children: [
-                                    const Text(
-                                      'نوع المستخدم',
-                                      style: TextStyle(
-                                        fontWeight: FontWeight.bold,
-                                        fontSize: 15,
-                                        color: AppColors.primaryDark,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 12),
-                                    Wrap(
-                                      spacing: 8,
-                                      runSpacing: 8,
-                                      alignment: WrapAlignment.center,
-                                      children: _userTypes.map((type) {
-                                        final selected = selectedUserType == type;
-                                        return FilterChip(
-                                          label: Text(type),
-                                          avatar: Icon(
-                                            _userTypeIcon(type),
-                                            size: 18,
-                                            color: selected
-                                                ? Colors.white
-                                                : AppColors.primary,
-                                          ),
-                                          selected: selected,
-                                          onSelected: (_) {
-                                            setState(() {
-                                              selectedUserType = type;
-                                              errorText = '';
-                                            });
-                                          },
-                                          selectedColor: AppColors.primary,
-                                          checkmarkColor: Colors.white,
-                                          labelStyle: TextStyle(
-                                            color: selected
-                                                ? Colors.white
-                                                : AppColors.primaryDark,
-                                            fontWeight: FontWeight.w600,
-                                          ),
-                                          side: BorderSide(
-                                            color: selected
-                                                ? AppColors.primary
-                                                : Colors.grey.shade300,
-                                          ),
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 4,
-                                            vertical: 2,
-                                          ),
-                                        );
-                                      }).toList(),
-                                    ),
-                                    if (_needsBranch) ...[
-                                      const SizedBox(height: 20),
-                                      _loadingBranches
-                                          ? InputDecorator(
-                                              decoration: _fieldDecoration(
-                                                label: 'الفرع',
-                                                icon: Icons.location_city_outlined,
-                                              ),
-                                              child: const Row(
-                                                children: [
-                                                  SizedBox(
-                                                    width: 18,
-                                                    height: 18,
-                                                    child: CircularProgressIndicator(
-                                                      strokeWidth: 2,
-                                                      color: AppColors.primary,
-                                                    ),
-                                                  ),
-                                                  SizedBox(width: 12),
-                                                  Text('جاري تحميل الفروع...'),
-                                                ],
-                                              ),
-                                            )
-                                          : DropdownButtonFormField<String>(
-                                              value: selectedBranch,
-                                              decoration: _fieldDecoration(
-                                                label: 'الفرع',
-                                                icon: Icons.location_city_outlined,
-                                              ),
-                                              items: branchesList
-                                                  .map(
-                                                    (branch) => DropdownMenuItem(
-                                                      value: branch,
-                                                      child: Text(branch),
-                                                    ),
-                                                  )
-                                                  .toList(),
-                                              onChanged: (value) {
-                                                setState(() {
-                                                  selectedBranch = value;
-                                                  errorText = '';
-                                                });
-                                              },
-                                            ),
-                                    ],
-                                    const SizedBox(height: 20),
-                                    TextField(
-                                      controller: usernameController,
-                                      textAlign: TextAlign.right,
-                                      textInputAction: TextInputAction.next,
-                                      decoration: _fieldDecoration(
-                                        label: 'اسم المستخدم',
-                                        icon: Icons.person_outline,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 16),
-                                    TextField(
-                                      controller: passwordController,
-                                      obscureText: !_isPasswordVisible,
-                                      textAlign: TextAlign.right,
-                                      textInputAction: TextInputAction.done,
-                                      onSubmitted: (_) => validateInputs(),
-                                      decoration: _fieldDecoration(
-                                        label: 'كلمة المرور',
-                                        icon: Icons.lock_outline,
-                                        suffix: IconButton(
-                                          icon: Icon(
-                                            _isPasswordVisible
-                                                ? Icons.visibility_off_outlined
-                                                : Icons.visibility_outlined,
-                                            color: AppColors.primary,
-                                          ),
-                                          onPressed: () {
-                                            setState(() {
-                                              _isPasswordVisible =
-                                                  !_isPasswordVisible;
-                                            });
-                                          },
-                                        ),
-                                      ),
-                                    ),
-                                    if (errorText.isNotEmpty) ...[
-                                      const SizedBox(height: 16),
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 14,
-                                          vertical: 12,
-                                        ),
-                                        decoration: BoxDecoration(
-                                          color: Colors.red.shade50,
-                                          borderRadius: BorderRadius.circular(12),
-                                          border: Border.all(
-                                            color: Colors.red.shade200,
-                                          ),
-                                        ),
-                                        child: Row(
-                                          children: [
-                                            Icon(
-                                              Icons.error_outline,
-                                              color: Colors.red.shade700,
-                                              size: 20,
-                                            ),
-                                            const SizedBox(width: 10),
-                                            Expanded(
-                                              child: Text(
-                                                errorText,
-                                                style: TextStyle(
-                                                  color: Colors.red.shade800,
-                                                  fontWeight: FontWeight.w500,
-                                                ),
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ],
-                                    const SizedBox(height: 24),
-                                    SizedBox(
-                                      height: 52,
-                                      child: DecoratedBox(
-                                        decoration: BoxDecoration(
-                                          borderRadius: BorderRadius.circular(16),
-                                          gradient: const LinearGradient(
-                                            colors: [
-                                              AppColors.primaryDark,
-                                              AppColors.primary,
-                                            ],
-                                          ),
-                                          boxShadow: [
-                                            BoxShadow(
-                                              color: AppColors.primary
-                                                  .withValues(alpha: 0.35),
-                                              blurRadius: 16,
-                                              offset: const Offset(0, 6),
-                                            ),
-                                          ],
-                                        ),
-                                        child: ElevatedButton(
-                                          onPressed:
-                                              _isLoading ? null : validateInputs,
-                                          style: ElevatedButton.styleFrom(
-                                            backgroundColor: Colors.transparent,
-                                            shadowColor: Colors.transparent,
-                                            shape: RoundedRectangleBorder(
-                                              borderRadius:
-                                                  BorderRadius.circular(16),
-                                            ),
-                                          ),
-                                          child: const Text(
-                                            'تسجيل الدخول',
-                                            style: TextStyle(
-                                              color: Colors.white,
-                                              fontSize: 17,
-                                              fontWeight: FontWeight.bold,
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(height: 24),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
+                body: r.isPhone
+                    ? LoginMobileLayout(onHome: _goHome, formCard: formCard)
+                    : LoginDesktopLayout(onHome: _goHome, formCard: formCard),
               ),
             ),
             if (_isLoading)

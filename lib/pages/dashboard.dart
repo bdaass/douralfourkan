@@ -7,8 +7,10 @@ import '../app_theme.dart';
 import '../dashboard_content_service.dart';
 import '../common_functions.dart';
 import '../static_classes.dart';
+import '../responsive_layout.dart';
 import '../web.dart';
 import '../widget/dashboard_content_editor.dart';
+import '../widget/dashboard_page_layout.dart';
 import 'login.dart';
 
 class DashboardPage extends StatefulWidget {
@@ -134,18 +136,21 @@ class _DashboardPageState extends State<DashboardPage> {
 
   @override
   Widget build(BuildContext context) {
-    final isWide = ResponsiveLayout.isWideScreen(context);
+    final r = context.responsive;
 
     return ResponsiveScaffold(
-      body: WillPopScope(
-        onWillPop: () async {
-          SystemNavigator.pop();
-          return false;
+      constrainWidth: false,
+      body: PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) SystemNavigator.pop();
         },
         child: Directionality(
           textDirection: TextDirection.rtl,
           child: Scaffold(
-            backgroundColor: const Color(0xFFF5F7FA),
+            backgroundColor: r.isPhone
+                ? const Color(0xFFF5F7FA)
+                : const Color(0xFFF0F4F8),
             body: FutureBuilder<DashboardContent>(
               future: _contentFuture,
               builder: (context, snapshot) {
@@ -165,48 +170,25 @@ class _DashboardPageState extends State<DashboardPage> {
 
                 return CustomScrollView(
                   slivers: [
-                    _buildAppBar(context),
+                    DashboardSiteHeader(
+                      isContentAdmin: _isContentAdmin,
+                      adminName: globalcurrentusername,
+                      onLogin: _openLogin,
+                      onLogout: _adminLogout,
+                    ),
                     if (_isContentAdmin)
-                      SliverToBoxAdapter(child: _buildAdminBanner()),
+                      SliverToBoxAdapter(child: _buildAdminBanner(context)),
                     SliverToBoxAdapter(
                       child: Center(
                         child: ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 1200),
+                          constraints: BoxConstraints(maxWidth: r.shellMaxWidth),
                           child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 20),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                _buildHero(context, content.about),
-                                const SizedBox(height: 32),
-                                _buildHuffazSection(
-                                  context,
-                                  content.huffaz,
-                                  content.branches,
-                                  isWide,
-                                ),
-                                const SizedBox(height: 32),
-                                if (isWide)
-                                  Row(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Expanded(
-                                        child: _buildNewsSection(content.news),
-                                      ),
-                                      const SizedBox(width: 24),
-                                      Expanded(child: _buildBranchesSection(content.branches)),
-                                    ],
-                                  )
-                                else ...[
-                                  _buildNewsSection(content.news),
-                                  const SizedBox(height: 32),
-                                  _buildBranchesSection(content.branches),
-                                ],
-                                const SizedBox(height: 32),
-                                _buildAboutSection(content.about),
-                                const SizedBox(height: 40),
-                              ],
+                            padding: EdgeInsets.symmetric(
+                              horizontal: r.horizontalPadding,
                             ),
+                            child: r.isPhone
+                                ? _buildMobileContent(context, content)
+                                : _buildDesktopContent(context, content),
                           ),
                         ),
                       ),
@@ -221,183 +203,98 @@ class _DashboardPageState extends State<DashboardPage> {
     );
   }
 
-  Widget _buildAdminBanner() {
-    return Container(
-      margin: const EdgeInsets.fromLTRB(20, 12, 20, 0),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      decoration: BoxDecoration(
-        color: AppColors.primary.withOpacity(0.1),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppColors.primary.withOpacity(0.3)),
-      ),
-      child: Row(
-        children: [
-          const Icon(Icons.admin_panel_settings, color: AppColors.primary),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              'وضع الإدارة — يمكنك تعديل الأخبار وقائمة الحفاظ',
-              style: TextStyle(color: Colors.grey.shade800, fontWeight: FontWeight.w600),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildAppBar(BuildContext context) {
-    return SliverAppBar(
-      pinned: true,
-      elevation: 0,
-      backgroundColor: AppColors.primaryDark,
-      foregroundColor: Colors.white,
-      title: Row(
-        children: [
-          Image.asset(AppAssets.logo, height: 36),
-          const SizedBox(width: 12),
-          const Expanded(
-            child: Text(
-              'دور الفرقان',
-              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
-            ),
-          ),
-        ],
-      ),
-      actions: [
-        if (_isContentAdmin)
-          Padding(
-            padding: const EdgeInsets.only(left: 8),
-            child: Center(
-              child: Text(
-                globalcurrentusername,
-                style: const TextStyle(fontSize: 14),
-              ),
-            ),
-          ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          child: FilledButton.icon(
-            onPressed: _isContentAdmin ? _adminLogout : _openLogin,
-            icon: Icon(_isContentAdmin ? Icons.logout : Icons.login, size: 20),
-            label: Text(_isContentAdmin ? 'تسجيل الخروج' : 'تسجيل الدخول'),
-            style: FilledButton.styleFrom(
-              backgroundColor: Colors.white,
-              foregroundColor: AppColors.primaryDark,
-            ),
-          ),
-        ),
+  Widget _buildMobileContent(BuildContext context, DashboardContent content) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        DashboardHeroSection(about: content.about),
+        SizedBox(height: context.responsive.sp(28, tablet: 32)),
+        _buildHuffazSection(context, content.huffaz, content.branches),
+        const SizedBox(height: 28),
+        _buildNewsSection(context, content.news),
+        const SizedBox(height: 28),
+        _buildBranchesSection(context, content.branches),
+        const SizedBox(height: 28),
+        _buildAboutSection(context, content.about),
+        const SizedBox(height: 40),
       ],
     );
   }
 
-  Widget _buildHero(BuildContext context, AboutInfo about) {
-    return Container(
-      margin: const EdgeInsets.only(top: 24),
-      padding: const EdgeInsets.all(28),
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          colors: [AppColors.primaryDarker, AppColors.primaryDark, AppColors.primary],
-          begin: Alignment.topRight,
-          end: Alignment.bottomLeft,
+  Widget _buildDesktopContent(BuildContext context, DashboardContent content) {
+    final r = context.responsive;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        DashboardHeroSection(about: content.about),
+        SizedBox(height: r.sp(36, desktop: 48)),
+        _buildHuffazSection(context, content.huffaz, content.branches),
+        SizedBox(height: r.sp(36, desktop: 48)),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              flex: 2,
+              child: _buildNewsSection(context, content.news),
+            ),
+            SizedBox(width: r.sp(24, desktop: 32)),
+            Expanded(
+              child: _buildBranchesSection(context, content.branches),
+            ),
+          ],
         ),
-        borderRadius: BorderRadius.circular(20),
-        boxShadow: [
-          BoxShadow(
-            color: AppColors.primary.withOpacity(0.25),
-            blurRadius: 20,
-            offset: const Offset(0, 8),
+        SizedBox(height: r.sp(36, desktop: 48)),
+        _buildAboutSection(context, content.about),
+        SizedBox(height: r.sp(48, desktop: 64)),
+      ],
+    );
+  }
+
+  Widget _buildAdminBanner(BuildContext context) {
+    final r = context.responsive;
+
+    return Center(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: r.shellMaxWidth),
+        child: Container(
+          margin: EdgeInsets.fromLTRB(
+            r.horizontalPadding,
+            12,
+            r.horizontalPadding,
+            0,
           ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            about.title,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 26,
-              fontWeight: FontWeight.bold,
-            ),
+          padding: EdgeInsets.symmetric(
+            horizontal: r.sp(16, desktop: 20),
+            vertical: r.sp(12, desktop: 14),
           ),
-          const SizedBox(height: 12),
-          Text(
-            'حفظ وتلاوة القرآن الكريم في عكار - لبنان',
-            style: TextStyle(
-              color: Colors.white.withOpacity(0.9),
-              fontSize: 16,
-            ),
+          decoration: BoxDecoration(
+            color: AppColors.primary.withValues(alpha: 0.1),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: AppColors.primary.withValues(alpha: 0.3)),
           ),
-          const SizedBox(height: 24),
-          Wrap(
-            spacing: 12,
-            runSpacing: 12,
+          child: Row(
             children: [
-              _heroStat('15+', 'فرعًا'),
-              _heroStat('1500+', 'طالب وطالبة'),
-              _heroStat('25', 'حافظًا سنويًا'),
+              Icon(
+                Icons.admin_panel_settings,
+                color: AppColors.primary,
+                size: r.sp(22, desktop: 24),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'وضع الإدارة — يمكنك تعديل الأخبار وقائمة الحفاظ',
+                  style: TextStyle(
+                    color: Colors.grey.shade800,
+                    fontWeight: FontWeight.w600,
+                    fontSize: r.sp(14, desktop: 15),
+                  ),
+                ),
+              ),
             ],
           ),
-        ],
-      ),
-    );
-  }
-
-  Widget _heroStat(String value, String label) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-      decoration: BoxDecoration(
-        color: Colors.white.withOpacity(0.15),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.white24),
-      ),
-      child: Column(
-        children: [
-          Text(
-            value,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 22,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-          Text(
-            label,
-            style: TextStyle(color: Colors.white.withOpacity(0.85), fontSize: 13),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildSectionTitle(
-    String title,
-    IconData icon, {
-    Widget? trailing,
-  }) {
-    return Row(
-      children: [
-        Container(
-          padding: const EdgeInsets.all(10),
-          decoration: BoxDecoration(
-            color: AppColors.primary.withOpacity(0.12),
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Icon(icon, color: AppColors.primary, size: 24),
         ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Text(
-            title,
-            style: const TextStyle(
-              fontSize: 22,
-              fontWeight: FontWeight.bold,
-              color: AppColors.primaryDark,
-            ),
-          ),
-        ),
-        if (trailing != null) trailing,
-      ],
+      ),
     );
   }
 
@@ -405,62 +302,77 @@ class _DashboardPageState extends State<DashboardPage> {
     BuildContext context,
     List<HuffazEntry> huffaz,
     List<String> branches,
-    bool isWide,
   ) {
+    final r = context.responsive;
+    final cardHeight = r.sp(150, desktop: 168);
+    final cardWidth = r.sp(220, desktop: 240);
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _buildSectionTitle(
-          'من أتمّوا الحفظ',
-          Icons.workspace_premium,
+        DashboardSectionTitle(
+          title: 'من أتمّوا الحفظ',
+          icon: Icons.workspace_premium,
           trailing: _isContentAdmin
               ? IconButton(
                   tooltip: 'إضافة حافظ',
                   onPressed: () => _addHuffaz(branches),
-                  icon: const Icon(Icons.add_circle_outline, color: AppColors.primary),
+                  icon: const Icon(
+                    Icons.add_circle_outline,
+                    color: AppColors.primary,
+                  ),
                 )
               : null,
         ),
         const SizedBox(height: 8),
         Text(
           'قائمة بحفاظ وحافظات الدور الذين أتموا حفظ القرآن الكريم',
-          style: TextStyle(color: Colors.grey.shade600, fontSize: 14),
+          style: TextStyle(
+            color: Colors.grey.shade600,
+            fontSize: r.sp(14, desktop: 15),
+          ),
         ),
-        const SizedBox(height: 16),
+        SizedBox(height: r.sp(16, desktop: 20)),
         if (huffaz.isEmpty)
-          _emptyCard('لا توجد بيانات حالياً')
-        else if (isWide)
-          Wrap(
-            spacing: 12,
-            runSpacing: 12,
-            children: huffaz
-                .map(
-                  (e) => SizedBox(
-                    width: 220,
-                    height: _isContentAdmin && e.id != null ? 170 : 150,
-                    child: _huffazCard(e, branches),
-                  ),
-                )
-                .toList(),
-          )
-        else
+          _emptyCard(context, 'لا توجد بيانات حالياً')
+        else if (r.isPhone)
           SizedBox(
-            height: 150,
+            height: cardHeight,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               itemCount: huffaz.length,
               separatorBuilder: (_, __) => const SizedBox(width: 12),
               itemBuilder: (context, index) => SizedBox(
-                width: 220,
-                child: _huffazCard(huffaz[index], branches),
+                width: cardWidth,
+                child: _huffazCard(context, huffaz[index], branches),
               ),
             ),
+          )
+        else
+          GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: r.gridColumns,
+              mainAxisSpacing: 14,
+              crossAxisSpacing: 14,
+              childAspectRatio: r.isWide ? 1.45 : 1.35,
+            ),
+            itemCount: huffaz.length,
+            itemBuilder: (context, index) =>
+                _huffazCard(context, huffaz[index], branches),
           ),
       ],
     );
   }
 
-  Widget _huffazCard(HuffazEntry entry, List<String> branches) {
+  Widget _huffazCard(
+    BuildContext context,
+    HuffazEntry entry,
+    List<String> branches,
+  ) {
+    final r = context.responsive;
+
     return Card(
       elevation: 0,
       shape: RoundedRectangleBorder(
@@ -468,23 +380,28 @@ class _DashboardPageState extends State<DashboardPage> {
         side: BorderSide(color: Colors.grey.shade200),
       ),
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: EdgeInsets.all(r.sp(16, desktop: 18)),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               children: [
                 CircleAvatar(
-                  backgroundColor: AppColors.primary.withOpacity(0.15),
-                  child: const Icon(Icons.person, color: AppColors.primary),
+                  radius: r.sp(20, desktop: 22),
+                  backgroundColor: AppColors.primary.withValues(alpha: 0.15),
+                  child: Icon(
+                    Icons.person,
+                    color: AppColors.primary,
+                    size: r.sp(22, desktop: 24),
+                  ),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
                     entry.name,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontWeight: FontWeight.bold,
-                      fontSize: 16,
+                      fontSize: r.sp(16, desktop: 17),
                     ),
                   ),
                 ),
@@ -500,7 +417,11 @@ class _DashboardPageState extends State<DashboardPage> {
                     visualDensity: VisualDensity.compact,
                     padding: EdgeInsets.zero,
                     constraints: const BoxConstraints(),
-                    icon: const Icon(Icons.delete_outline, size: 18, color: Colors.red),
+                    icon: const Icon(
+                      Icons.delete_outline,
+                      size: 18,
+                      color: Colors.red,
+                    ),
                     onPressed: () => _deleteHuffaz(entry),
                   ),
                 ],
@@ -509,12 +430,19 @@ class _DashboardPageState extends State<DashboardPage> {
             const Spacer(),
             Row(
               children: [
-                Icon(Icons.location_on_outlined, size: 16, color: Colors.grey.shade600),
+                Icon(
+                  Icons.location_on_outlined,
+                  size: 16,
+                  color: Colors.grey.shade600,
+                ),
                 const SizedBox(width: 4),
                 Expanded(
                   child: Text(
                     entry.branch,
-                    style: TextStyle(color: Colors.grey.shade700, fontSize: 13),
+                    style: TextStyle(
+                      color: Colors.grey.shade700,
+                      fontSize: r.sp(13, desktop: 14),
+                    ),
                   ),
                 ),
               ],
@@ -522,11 +450,18 @@ class _DashboardPageState extends State<DashboardPage> {
             const SizedBox(height: 4),
             Row(
               children: [
-                Icon(Icons.calendar_today_outlined, size: 16, color: Colors.grey.shade600),
+                Icon(
+                  Icons.calendar_today_outlined,
+                  size: 16,
+                  color: Colors.grey.shade600,
+                ),
                 const SizedBox(width: 4),
                 Text(
                   'عام ${entry.year}',
-                  style: TextStyle(color: Colors.grey.shade700, fontSize: 13),
+                  style: TextStyle(
+                    color: Colors.grey.shade700,
+                    fontSize: r.sp(13, desktop: 14),
+                  ),
                 ),
               ],
             ),
@@ -536,40 +471,47 @@ class _DashboardPageState extends State<DashboardPage> {
     );
   }
 
-  Widget _buildNewsSection(List<NewsItem> news) {
+  Widget _buildNewsSection(BuildContext context, List<NewsItem> news) {
+    final r = context.responsive;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _buildSectionTitle(
-          'الأخبار والنشاطات',
-          Icons.campaign_outlined,
+        DashboardSectionTitle(
+          title: 'الأخبار والنشاطات',
+          icon: Icons.campaign_outlined,
           trailing: _isContentAdmin
               ? IconButton(
                   tooltip: 'إضافة خبر',
                   onPressed: _addNews,
-                  icon: const Icon(Icons.add_circle_outline, color: AppColors.primary),
+                  icon: const Icon(
+                    Icons.add_circle_outline,
+                    color: AppColors.primary,
+                  ),
                 )
               : null,
         ),
-        const SizedBox(height: 16),
+        SizedBox(height: r.sp(16, desktop: 20)),
         if (news.isEmpty)
-          _emptyCard('لا توجد أخبار حالياً')
+          _emptyCard(context, 'لا توجد أخبار حالياً')
         else
-          ...news.map(_newsCard),
+          ...news.map((item) => _newsCard(context, item)),
       ],
     );
   }
 
-  Widget _newsCard(NewsItem item) {
+  Widget _newsCard(BuildContext context, NewsItem item) {
+    final r = context.responsive;
+
     return Card(
       elevation: 0,
-      margin: const EdgeInsets.only(bottom: 12),
+      margin: EdgeInsets.only(bottom: r.sp(12, desktop: 14)),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),
         side: BorderSide(color: Colors.grey.shade200),
       ),
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: EdgeInsets.all(r.sp(16, desktop: 20)),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -578,22 +520,28 @@ class _DashboardPageState extends State<DashboardPage> {
                 Expanded(
                   child: Text(
                     item.title,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontWeight: FontWeight.bold,
-                      fontSize: 16,
+                      fontSize: r.sp(16, desktop: 18),
                       color: AppColors.primaryDark,
                     ),
                   ),
                 ),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
                   decoration: BoxDecoration(
-                    color: AppColors.primary.withOpacity(0.1),
+                    color: AppColors.primary.withValues(alpha: 0.1),
                     borderRadius: BorderRadius.circular(20),
                   ),
                   child: Text(
                     item.date,
-                    style: const TextStyle(fontSize: 12, color: AppColors.primary),
+                    style: TextStyle(
+                      fontSize: r.sp(12, desktop: 13),
+                      color: AppColors.primary,
+                    ),
                   ),
                 ),
                 if (_isContentAdmin && item.id != null) ...[
@@ -604,7 +552,11 @@ class _DashboardPageState extends State<DashboardPage> {
                   ),
                   IconButton(
                     visualDensity: VisualDensity.compact,
-                    icon: const Icon(Icons.delete_outline, size: 18, color: Colors.red),
+                    icon: const Icon(
+                      Icons.delete_outline,
+                      size: 18,
+                      color: Colors.red,
+                    ),
                     onPressed: () => _deleteNews(item),
                   ),
                 ],
@@ -613,7 +565,11 @@ class _DashboardPageState extends State<DashboardPage> {
             const SizedBox(height: 8),
             Text(
               item.body,
-              style: TextStyle(color: Colors.grey.shade700, height: 1.5),
+              style: TextStyle(
+                color: Colors.grey.shade700,
+                height: 1.6,
+                fontSize: r.sp(14, desktop: 15),
+              ),
             ),
           ],
         ),
@@ -621,12 +577,17 @@ class _DashboardPageState extends State<DashboardPage> {
     );
   }
 
-  Widget _buildBranchesSection(List<String> branches) {
+  Widget _buildBranchesSection(BuildContext context, List<String> branches) {
+    final r = context.responsive;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _buildSectionTitle('فروع الدور', Icons.location_city),
-        const SizedBox(height: 16),
+        const DashboardSectionTitle(
+          title: 'فروع الدور',
+          icon: Icons.location_city,
+        ),
+        SizedBox(height: r.sp(16, desktop: 20)),
         Card(
           elevation: 0,
           shape: RoundedRectangleBorder(
@@ -639,22 +600,33 @@ class _DashboardPageState extends State<DashboardPage> {
             children: [
               Image.asset(
                 AppAssets.branchesMap,
-                height: 180,
+                height: r.sp(180, desktop: 220),
                 fit: BoxFit.cover,
               ),
               Padding(
-                padding: const EdgeInsets.all(16),
+                padding: EdgeInsets.all(r.sp(16, desktop: 20)),
                 child: branches.isEmpty
-                    ? const Text('جاري تحميل الفروع...')
+                    ? Text(
+                        'جاري تحميل الفروع...',
+                        style: TextStyle(fontSize: r.sp(14, desktop: 15)),
+                      )
                     : Wrap(
                         spacing: 8,
                         runSpacing: 8,
                         children: branches
                             .map(
                               (branch) => Chip(
-                                label: Text(branch),
-                                backgroundColor: AppColors.primary.withOpacity(0.1),
-                                side: BorderSide(color: AppColors.primary.withOpacity(0.3)),
+                                label: Text(
+                                  branch,
+                                  style: TextStyle(
+                                    fontSize: r.sp(13, desktop: 14),
+                                  ),
+                                ),
+                                backgroundColor:
+                                    AppColors.primary.withValues(alpha: 0.1),
+                                side: BorderSide(
+                                  color: AppColors.primary.withValues(alpha: 0.3),
+                                ),
                               ),
                             )
                             .toList(),
@@ -667,79 +639,136 @@ class _DashboardPageState extends State<DashboardPage> {
     );
   }
 
-  Widget _buildAboutSection(AboutInfo about) {
+  Widget _buildAboutSection(BuildContext context, AboutInfo about) {
+    final r = context.responsive;
+
+    final aboutContent = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          about.description,
+          style: TextStyle(
+            color: Colors.grey.shade800,
+            height: 1.7,
+            fontSize: r.sp(15, desktop: 16),
+          ),
+        ),
+        SizedBox(height: r.sp(24, desktop: 28)),
+        const Divider(),
+        SizedBox(height: r.sp(16, desktop: 20)),
+        Row(
+          children: [
+            Icon(Icons.contact_mail_outlined, color: AppColors.primary),
+            const SizedBox(width: 8),
+            Text(
+              'تواصل معنا',
+              style: TextStyle(
+                fontWeight: FontWeight.bold,
+                fontSize: r.sp(18, desktop: 20),
+              ),
+            ),
+          ],
+        ),
+        SizedBox(height: r.sp(16, desktop: 20)),
+        _contactTile(
+          context,
+          icon: Icons.email_outlined,
+          label: about.email,
+          onTap: () => _launchEmail(about.email),
+        ),
+        const SizedBox(height: 8),
+        _contactTile(
+          context,
+          icon: Icons.phone_outlined,
+          label: about.phone,
+          onTap: () => _launchPhone(about.phone),
+        ),
+      ],
+    );
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _buildSectionTitle('من نحن', Icons.info_outline),
-        const SizedBox(height: 16),
-        Card(
-          elevation: 0,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-            side: BorderSide(color: Colors.grey.shade200),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  about.description,
-                  style: TextStyle(color: Colors.grey.shade800, height: 1.7, fontSize: 15),
-                ),
-                const SizedBox(height: 24),
-                const Divider(),
-                const SizedBox(height: 16),
-                Row(
-                  children: [
-                    Icon(Icons.contact_mail_outlined, color: AppColors.primary),
-                    const SizedBox(width: 8),
-                    const Text(
-                      'تواصل معنا',
-                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
+        const DashboardSectionTitle(
+          title: 'من نحن',
+          icon: Icons.info_outline,
+        ),
+        SizedBox(height: r.sp(16, desktop: 20)),
+        if (r.isPhone)
+          Card(
+            elevation: 0,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+              side: BorderSide(color: Colors.grey.shade200),
+            ),
+            child: Padding(
+              padding: EdgeInsets.all(r.sp(20, desktop: 24)),
+              child: aboutContent,
+            ),
+          )
+        else
+          Card(
+            elevation: 0,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+              side: BorderSide(color: Colors.grey.shade200),
+            ),
+            child: Padding(
+              padding: EdgeInsets.all(r.sp(28, desktop: 32)),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(flex: 3, child: aboutContent),
+                  SizedBox(width: r.sp(32, desktop: 48)),
+                  Expanded(
+                    flex: 2,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(16),
+                      child: Image.asset(
+                        AppAssets.logo,
+                        fit: BoxFit.contain,
+                        height: r.sp(160, desktop: 200),
+                      ),
                     ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                _contactTile(
-                  icon: Icons.email_outlined,
-                  label: about.email,
-                  onTap: () => _launchEmail(about.email),
-                ),
-                const SizedBox(height: 8),
-                _contactTile(
-                  icon: Icons.phone_outlined,
-                  label: about.phone,
-                  onTap: () => _launchPhone(about.phone),
-                ),
-              ],
+                  ),
+                ],
+              ),
             ),
           ),
-        ),
       ],
     );
   }
 
-  Widget _contactTile({
+  Widget _contactTile(
+    BuildContext context, {
     required IconData icon,
     required String label,
     required VoidCallback onTap,
   }) {
+    final r = context.responsive;
+
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(12),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+        padding: EdgeInsets.symmetric(
+          horizontal: r.sp(12, desktop: 16),
+          vertical: r.sp(12, desktop: 14),
+        ),
         decoration: BoxDecoration(
           color: const Color(0xFFF5F7FA),
           borderRadius: BorderRadius.circular(12),
         ),
         child: Row(
           children: [
-            Icon(icon, color: AppColors.primary, size: 22),
+            Icon(icon, color: AppColors.primary, size: r.sp(22, desktop: 24)),
             const SizedBox(width: 12),
-            Expanded(child: Text(label, style: const TextStyle(fontSize: 15))),
+            Expanded(
+              child: Text(
+                label,
+                style: TextStyle(fontSize: r.sp(15, desktop: 16)),
+              ),
+            ),
             const Icon(Icons.arrow_back_ios_new, size: 14, color: Colors.grey),
           ],
         ),
@@ -747,7 +776,9 @@ class _DashboardPageState extends State<DashboardPage> {
     );
   }
 
-  Widget _emptyCard(String message) {
+  Widget _emptyCard(BuildContext context, String message) {
+    final r = context.responsive;
+
     return Card(
       elevation: 0,
       shape: RoundedRectangleBorder(
@@ -755,9 +786,15 @@ class _DashboardPageState extends State<DashboardPage> {
         side: BorderSide(color: Colors.grey.shade200),
       ),
       child: Padding(
-        padding: const EdgeInsets.all(24),
+        padding: EdgeInsets.all(r.sp(24, desktop: 28)),
         child: Center(
-          child: Text(message, style: TextStyle(color: Colors.grey.shade600)),
+          child: Text(
+            message,
+            style: TextStyle(
+              color: Colors.grey.shade600,
+              fontSize: r.sp(14, desktop: 15),
+            ),
+          ),
         ),
       ),
     );

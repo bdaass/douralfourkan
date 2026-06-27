@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutterdour/static_classes.dart';
+import '../pages/messages_page.dart';
 
 class TopMenuTeacher extends StatelessWidget {
   final String usertype;
@@ -104,7 +105,6 @@ class TopMenuTeacher extends StatelessWidget {
       transitionDuration: const Duration(milliseconds: 300),
       pageBuilder: (_, __, ___) => const SizedBox.shrink(),
       transitionBuilder: (context, animation, _, __) {
-        final curvedValue = Curves.easeInOut.transform(animation.value);
         return SlideTransition(
           position: Tween<Offset>(
             begin: const Offset(1, 0),
@@ -208,6 +208,23 @@ class TopMenuTeacher extends StatelessWidget {
   Widget _buildMenuItems(BuildContext context, ThemeData theme) {
     return Column(
       children: [
+        _buildMenuItem(
+          context,
+          icon: Icons.mail_outline,
+          label: 'الرسائل',
+          onTap: () {
+            Navigator.pop(context);
+            openMessagesPage(
+              context,
+              userRole: 'teacher',
+              userName: teacherName,
+              branch: globalcurrentuserbranch,
+              section: section,
+            );
+          },
+          theme: theme,
+        ),
+        const SizedBox(height: 12),
         _buildMenuItem(
           context,
           icon: Icons.lock,

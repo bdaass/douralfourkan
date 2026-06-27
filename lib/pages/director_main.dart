@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:async';
 import 'dart:developer';
 import 'package:flutter/foundation.dart';
+import '../app_theme.dart';
 import '../common_functions.dart';
 import '../static_classes.dart';
 import '../SQLITE.dart';
@@ -11,10 +12,12 @@ import '../web.dart';
 import 'director_statistics.dart';
 import 'director_toplist.dart';
 import 'director_section.dart';
-import 'director_badlist.dart';
 import 'modify_password.dart';
+import '../director_session_cache.dart';
 import '../widget/supervisor_topmenu.dart';
-import '../widget/supervisor_card.dart';
+import '../widget/role_home_widgets.dart';
+import 'messages_page.dart';
+import '../notification_service.dart';
 
 class DirectorPage extends StatefulWidget {
   final String directorName;
@@ -43,7 +46,8 @@ class _DirectorPageState extends State<DirectorPage> {
 
   late Director _director = Director(directorInfo: {}, supervisorsList: []);
 
-  bool _isLoading = false; // To track loading sta
+  bool _isLoading = false;
+  bool _isRecapSyncing = false;
 
 
   @override
@@ -51,9 +55,13 @@ class _DirectorPageState extends State<DirectorPage> {
     super.initState();
     globalcurrentusertype = "director";
     globalcurrentusername = widget.directorName;
-        _initializeLastUpdate(); // LASTUPDATE
-    enableOfflinePersistence();
+        _initializeLastUpdate();
     _initializeDirectorData();
+    unawaited(NotificationService.bindUser(
+      role: 'director',
+      name: widget.directorName,
+      branch: 'all',
+    ));
   }
 
 
@@ -66,41 +74,156 @@ class _DirectorPageState extends State<DirectorPage> {
 
   Future<void> _initializeDirectorData() async {
     try {
-      Director director = Director(supervisorsList: supervisorsList, directorInfo: directorInfo);
-      if (!kIsWeb){
-       director = await _getDirectorDataFromLocalDatabase();
+      final cached = DirectorSessionCache.read(widget.directorName);
+      if (cached != null && cached.supervisorsList.isNotEmpty) {
+        setState(() => _director = cached);
+        unawaited(_backgroundLightSync());
+        _backgroundRecapSyncIfNeeded();
+        return;
       }
 
-      if (director.supervisorsList == [] || director.supervisorsList.isEmpty) {
-          setState(() {
-            _isLoading = true; // Show loading spinner
-          });
-          director = await downloadDirectorDatabase();
-          if ( director.supervisorsList.isEmpty) {
-            showToast("حدث خطأ");
-            Navigator.pop(context);
-            setState(() {
-            _isLoading = false; // Show loading spinner
-          });
-            return;
-          }
-          _refreshAndRestartTimer();
-
+      Director director =
+          Director(supervisorsList: supervisorsList, directorInfo: directorInfo);
+      if (!kIsWeb) {
+        director = await _getDirectorDataFromLocalDatabase();
       }
-      
 
-      // Update state with retrieved data
-      setState(() {
-        _director = director;         
-      });
-      
-      
+      if (director.supervisorsList.isNotEmpty) {
+        DirectorSessionCache.write(widget.directorName, director);
+        setState(() => _director = director);
+        unawaited(_backgroundLightSync());
+        _backgroundRecapSyncIfNeeded();
+        return;
+      }
+
+      setState(() => _isLoading = true);
+
+      director = await downloadDirectorDatabase(
+        mode: DirectorSyncMode.light,
+        clearLocal: !kIsWeb,
+        showCompletionToast: false,
+      );
+
+      if (director.supervisorsList.isEmpty) {
+        showToast("حدث خطأ");
+        if (mounted) Navigator.pop(context);
+        return;
+      }
+
+      DirectorSessionCache.write(widget.directorName, director);
+      setState(() => _director = director);
+      await _refreshAndRestartTimer();
+      _backgroundRecapSyncIfNeeded();
     } catch (e) {
       showToast("خطأ في تحديث البيانات: $e");
-    }finally {
-      setState(() {
-        _isLoading = false; // Hide loading spinner
-      });
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  Future<void> _backgroundLightSync() async {
+    if (_isLoading) return;
+    try {
+      if (!await hasNetworkConnection()) return;
+      final director = await downloadDirectorDatabase(
+        mode: DirectorSyncMode.light,
+        existingSupervisors: _director.supervisorsList,
+        existingDirectorInfo: _director.directorInfo,
+        clearLocal: false,
+        showCompletionToast: false,
+      );
+      DirectorSessionCache.write(widget.directorName, director);
+      if (!mounted) return;
+      setState(() => _director = director);
+      await _refreshAndRestartTimer();
+      _backgroundRecapSyncIfNeeded();
+    } catch (_) {}
+  }
+
+  void _reloadFromCache() {
+    final cached = DirectorSessionCache.read(widget.directorName);
+    if (cached == null || !mounted) return;
+    if (cached.supervisorsList.isEmpty) return;
+    setState(() => _director = cached);
+  }
+
+  /// Pull: reload cache instantly; network sync only when data is stale.
+  Future<void> _pullToRefresh() async {
+    _reloadFromCache();
+    if (!isSyncStale(lastUpdateTime)) return;
+    if (!await hasNetworkConnection()) return;
+    await _syncFromServer(showSuccessToast: false, refreshRecapAfter: false);
+  }
+
+  Future<void> _syncFromServer({
+    DirectorSyncMode mode = DirectorSyncMode.light,
+    bool showSuccessToast = true,
+    bool refreshRecapAfter = true,
+  }) async {
+    if (_isLoading) return;
+    setState(() => _isLoading = true);
+    try {
+      final director = await downloadDirectorDatabase(
+        mode: mode,
+        existingSupervisors: _director.supervisorsList,
+        existingDirectorInfo: _director.directorInfo,
+        clearLocal: false,
+        showCompletionToast: showSuccessToast,
+      );
+
+      DirectorSessionCache.write(widget.directorName, director);
+
+      if (!mounted) return;
+      setState(() => _director = director);
+      await _refreshAndRestartTimer();
+      if (showSuccessToast) showToast("تم تحديث البيانات");
+      if (refreshRecapAfter && mode == DirectorSyncMode.light) {
+        _backgroundRecapSyncIfNeeded();
+      }
+    } catch (e) {
+      showToast("هناك خطأ: $e");
+      log("هناك خطأ: $e");
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  bool _directorNeedsRecap(List<Supervisor> supervisors) {
+    for (final supervisor in supervisors) {
+      for (final teacher in supervisor.teachersList) {
+        for (final student in teacher.studentsList) {
+          if (student.studentRecap.isEmpty) return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  Future<void> _backgroundRecapSyncIfNeeded({bool force = false}) async {
+    if (_isRecapSyncing) return;
+    if (!force && !_directorNeedsRecap(_director.supervisorsList)) return;
+
+    _isRecapSyncing = true;
+    if (mounted) setState(() {});
+
+    try {
+      final director = await downloadDirectorDatabase(
+        mode: DirectorSyncMode.recapOnly,
+        existingSupervisors: _director.supervisorsList,
+        existingDirectorInfo: _director.directorInfo,
+        showCompletionToast: false,
+        forceRecapRefresh: force,
+      );
+
+      DirectorSessionCache.write(widget.directorName, director);
+
+      if (!mounted) return;
+      setState(() => _director = director);
+    } catch (_) {
+      // Keep roster visible even if recap sync fails.
+    } finally {
+      _isRecapSyncing = false;
+      if (mounted) setState(() {});
     }
   }
 
@@ -228,231 +351,200 @@ Future<Director> _getDirectorDataFromLocalDatabase() async {
   }
 }
 
+  int get _branchCount {
+    final branches = <String>{};
+    for (final supervisor in _director.supervisorsList) {
+      final branch = supervisor.supervisorInfo['branchName']?.toString() ?? '';
+      if (branch.isNotEmpty) branches.add(branch);
+    }
+    return branches.length;
+  }
+
+  int get _sectionCount => _director.supervisorsList.fold<int>(
+        0,
+        (sum, supervisor) => sum + supervisor.teachersList.length,
+      );
+
+  int get _studentCount => _director.supervisorsList.fold<int>(0, (sum, supervisor) {
+        return sum +
+            supervisor.teachersList.fold<int>(
+              0,
+              (tSum, teacher) => tSum + teacher.studentsList.length,
+            );
+      });
+
     @override
   Widget build(BuildContext context) {
-    double widgetWidth = 130;
-    double widgetHeight = 130;
+    final directorName = widget.directorName.isNotEmpty
+        ? widget.directorName
+        : 'مدير';
 
-    return  ResponsiveScaffold(
-      body:  WillPopScope(
+    return ResponsiveScaffold(
+      body: WillPopScope(
       onWillPop: () async {
         return await showLogoutConfirmation("studentid") ?? false;
       },
-      child: Scaffold(
-        body: Stack(
-          children: [
-          
-                   // Top menu
-                    Column(
-                      children: [
-                        CustomToolbar(
-                          supervisorName: widget.directorName,
-                          usertype: "director",
-                          modifyPassword: ( supervisorName) {
-                            modifyPassword(context,  widget.directorName, "section");
-                          },
-                          logout: (directorID) {
-                            logout(directorID);
-                          },
-                          showBackArrow: false, // Set to true if you want the back arrow
-                          onBackPressed: () {
-                            Navigator.of(context).pop(); // Navigate back to the previous screen
-                          },
-                          showMenu: true, // Set to true if you want the menu
-                        ),
-                        const SizedBox(height: 10), // Space for card overlap
-                      ],
-                    ), 
-                    // director Card
-                    SupervisorCard(
-                            supervisorName: "",
-                            directorName: widget.directorName,
-                            userType: globalcurrentusertype, // "supervisor" or "director"
-                            currentUserBranch: globalcurrentuserbranch, // Branch of the supervisor
-                          ),        
-           
-            // Page Content
-            Padding(
-              padding: const EdgeInsets.only(top: 210),
-              child: Column(
+      child: Directionality(
+        textDirection: TextDirection.rtl,
+        child: Scaffold(
+          backgroundColor: AppColors.background,
+          body: Stack(
+            children: [
+              Column(
                 children: [
-                      // Update Button Row
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    IconButton(
-                      icon: const Icon(
-                        Icons.sync,
-                        size: 40.0,
-                        color: Colors.blue,
-                      ),
-                      onPressed: () async {
-                        try {
-                          showLoadingDialog(context);
-
-                          Director directorInformation = await downloadDirectorDatabase();
-                          
-                          log("$directorInformation");
-                          
-                          setState(() {
-                            _director = directorInformation;
-                          });
-                                   // Show success message after data update
-                          Navigator.pop(context);
-                          _refreshAndRestartTimer();
-
-                          showToast("تم تحديث البيانات");
-                        } catch (e) {
-                        showToast("هناك خطأ: $e");
-                        log("هناك خطأ: $e");
-                        Navigator.pop(context);
-
-
-                        }
-                      },
-                    ),
-                    Padding(
-                      padding: EdgeInsets.only(top: 5.0),
-                      child: Text(
-                      "آخر تحديث : $lastUpdateString", // Replace this with the dynamic text as needed
-                        style: TextStyle(
-                          color: Colors.black,
-                          fontSize: 15.0,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-             
-                  // First Row of Buttons
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 15.0, vertical: 10.0),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        buildCardButton(
-                          context,
-                          icon: const Icon(Icons.bar_chart, color: Colors.teal, size: 50),
-                          label: "إحصائيات عامة",
-                          width: widgetWidth,
-                          height: widgetHeight,
-                          iconSize: 50,
-                          onPressed: () {
-                          //showToast("KL = ${_director.directorInfo}");
-
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (context) => DirStatisticsPage(
-                                directorName: widget.directorName.isNotEmpty
-                              ? widget.directorName
-                              : "No name available",
-                                director : _director, // Available in the widget
-                              ),
-                            ),
-                          );
-                          
-                          },
-                        ),
-                        const SizedBox(width: 10),
-                        buildCardButton(
-                          context,
-                          icon: const Icon(Icons.workspace_premium, color: Color.fromARGB(255, 255, 208, 0), size: 50),
-                          label: "الأوائل",
-                          width: widgetWidth,
-                          height: widgetHeight,
-                          iconSize: 50,
-                          onPressed: () {
-                            Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (context) => DirTOPPage(
-                                directorName: widget.directorName.isNotEmpty
-                              ? widget.directorName
-                              : "No name available",
-                                director : _director, // Available in the widget
-                              ),
-                            ),
-                          );
-                          },
-                        ),
-                      ],
-                    ),
+                  CustomToolbar(
+                    supervisorName: widget.directorName,
+                    usertype: "director",
+                    modifyPassword: (supervisorName) {
+                      modifyPassword(context, widget.directorName, "section");
+                    },
+                    logout: (directorID) {
+                      logout(directorID);
+                    },
+                    showBackArrow: false,
+                    onBackPressed: () {
+                      Navigator.of(context).pop();
+                    },
+                    showMenu: true,
                   ),
-                  // Second Row of Buttons
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 15.0, vertical: 10.0),
-                    child : Center(
-                      child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        buildCardButton(
-                          context,
-                          icon: const Icon(Icons.people, color: Color.fromARGB(255, 21, 171, 230), size: 50),
-                          label: "الحلقات",
-                          width: widgetWidth,
-                          height: widgetHeight,
-                          iconSize: 50,
-                          onPressed: () {
-                               Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (context) => DirSectionsPage(
-                                directorName: widget.directorName.isNotEmpty
-                              ? widget.directorName
-                              : "No name available",
-                                director : _director, // Available in the widget
+                  Expanded(
+                    child: RefreshIndicator(
+                      color: AppColors.primary,
+                      onRefresh: _pullToRefresh,
+                      child: SingleChildScrollView(
+                        physics: const AlwaysScrollableScrollPhysics(),
+                        padding: const EdgeInsets.only(bottom: 32),
+                        child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          RoleHomeHeader(
+                            name: directorName,
+                            roleLabel: 'مدير الدور',
+                            subtitle: 'دور الفرقان للحفظ والتلاوة',
+                            stats: [
+                              RoleStatChip(
+                                icon: Icons.location_city_outlined,
+                                label: 'فرع',
+                                value: '$_branchCount',
                               ),
-                            ),
-                          );
-                          },
-                        ),
-                        const SizedBox(width: 10),
-                        buildCardButton(
-                          context,
-                          icon: const Icon(Icons.warning, color: Color.fromARGB(255, 248, 0, 0), size: 50),
-                          label: "الغياب والتقصير",
-                          width: widgetWidth,
-                          height: widgetHeight,
-                          iconSize: 50,
-                          onPressed: () {
-                            
-                            Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (context) => DirBadlistPage(
-                                    directorName : widget.directorName, // Available in the widget
-                                    director : _director,
-                                  ),
-                                ),
-                              );
-                              
-                          },
-                        ),
-                      ],
-                    ),
-                    ),
-                  
-                  ),
-                   
-            
-                ],
-              ),
-            ),
-          
-                // Loading               
-                  if (_isLoading)
-                          Container(
-                            color: Colors.black.withOpacity(0.5), // Semi-transparent background
-                            child: Center(
-                              child: CircularProgressIndicator(
-                                valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+                              RoleStatChip(
+                                icon: Icons.groups_outlined,
+                                label: 'حلقة',
+                                value: '$_sectionCount',
+                              ),
+                              RoleStatChip(
+                                icon: Icons.school_outlined,
+                                label: 'طالب',
+                                value: '$_studentCount',
+                              ),
+                            ],
+                          ),
+                          RoleSyncBar(
+                            isLoading: _isLoading,
+                            isRecapSyncing: _isRecapSyncing,
+                            lastUpdateText: lastUpdateString,
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 20, 16, 0),
+                            child: Text(
+                              'الخدمات',
+                              style: TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.bold,
+                                color: Colors.grey.shade800,
                               ),
                             ),
                           ),
-
-],
+                          Padding(
+                            padding: const EdgeInsets.all(16),
+                            child: LayoutBuilder(
+                              builder: (context, constraints) {
+                                final crossAxisCount =
+                                    constraints.maxWidth > 520 ? 3 : 2;
+                                return GridView.count(
+                                  shrinkWrap: true,
+                                  physics: const NeverScrollableScrollPhysics(),
+                                  crossAxisCount: crossAxisCount,
+                                  mainAxisSpacing: 12,
+                                  crossAxisSpacing: 12,
+                                  childAspectRatio: 0.92,
+                                  children: [
+                                    RoleActionTile(
+                                      icon: Icons.bar_chart_rounded,
+                                      label: 'إحصائيات عامة',
+                                      color: AppColors.primary,
+                                      onTap: () {
+                                        Navigator.push(
+                                          context,
+                                          MaterialPageRoute(
+                                            builder: (context) =>
+                                                DirStatisticsPage(
+                                              directorName: directorName,
+                                              director: _director,
+                                            ),
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                    RoleActionTile(
+                                      icon: Icons.workspace_premium_rounded,
+                                      label: 'الأوائل',
+                                      color: const Color(0xFFFFB300),
+                                      onTap: () {
+                                        Navigator.push(
+                                          context,
+                                          MaterialPageRoute(
+                                            builder: (context) => DirTOPPage(
+                                              directorName: directorName,
+                                              director: _director,
+                                            ),
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                    RoleActionTile(
+                                      icon: Icons.people_alt_rounded,
+                                      label: 'الحلقات',
+                                      color: const Color(0xFF29B6F6),
+                                      onTap: () {
+                                        Navigator.push(
+                                          context,
+                                          MaterialPageRoute(
+                                            builder: (context) =>
+                                                DirSectionsPage(
+                                              directorName: directorName,
+                                              director: _director,
+                                            ),
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                    RoleActionTile(
+                                      icon: Icons.mail_rounded,
+                                      label: 'الرسائل',
+                                      color: const Color(0xFF7E57C2),
+                                      onTap: () => openMessagesPage(
+                                        context,
+                                        userRole: 'director',
+                                        userName: directorName,
+                                        branch: 'all',
+                                      ),
+                                    ),
+                                  ],
+                                );
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  ),
+                ],
+              ),
+              if (_isLoading) const RoleLoadingOverlay(),
+            ],
+          ),
         ),
       ),
     ),

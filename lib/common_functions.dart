@@ -1,27 +1,126 @@
 import 'package:flutter/material.dart';
 import 'package:fluttertoast/fluttertoast.dart';
+import 'app_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:cloud_firestore/cloud_firestore.dart' as firestore;
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:path/path.dart' as p;
 import 'dart:async';
-import 'dart:developer';
 import 'package:firebase_database/firebase_database.dart' as realtimedatabase;
 import 'package:flutter/foundation.dart';
 import 'dart:math' as math;
 import 'package:url_launcher/url_launcher.dart';
 import 'static_classes.dart';
 import 'SQLITE.dart';
-import 'pages/login.dart';
+import 'firebase_lookup.dart';
+import 'teacher_session_cache.dart';
+import 'supervisor_session_cache.dart';
+import 'student_session_cache.dart';
+import 'director_session_cache.dart';
+import 'notification_service.dart';
+import 'pages/dashboard.dart';
 import 'pages/student_grade.dart';
 
 
 
 final firestore.FirebaseFirestore firestore1 = firestore.FirebaseFirestore.instance;
 
+List<String>? _branchesCache;
+DateTime? _branchesCacheAt;
+const Duration _branchesCacheTtl = Duration(hours: 6);
+bool _offlinePersistenceEnabled = false;
+bool _branchesServerRefreshInFlight = false;
 
-// Calculate time difference in a human-readable format
+List<String> _parseBranchNames(firestore.QuerySnapshot snapshot) {
+  final names = <String>[];
+  for (final doc in snapshot.docs) {
+    final data = doc.data() as Map<String, dynamic>;
+    final name = data['name'];
+    if (name != null) names.add(name.toString());
+  }
+  return names;
+}
+
+Future<void> _refreshBranchesFromServer() async {
+  if (_branchesServerRefreshInFlight) return;
+  _branchesServerRefreshInFlight = true;
+  try {
+    final snapshot = await firestore.FirebaseFirestore.instance
+        .collection('brancheslist')
+        .get(const firestore.GetOptions(source: firestore.Source.server));
+    final names = _parseBranchNames(snapshot);
+    if (names.isNotEmpty) {
+      _branchesCache = names;
+      _branchesCacheAt = DateTime.now();
+    }
+  } catch (e) {
+    debugPrint('Background branch refresh failed: $e');
+  } finally {
+    _branchesServerRefreshInFlight = false;
+  }
+}
+
+/// Minimum interval before pull-to-refresh triggers a network sync again.
+const Duration syncRefreshCooldown = Duration(minutes: 5);
+
+bool isSyncStale(
+  DateTime? lastUpdate, {
+  Duration cooldown = syncRefreshCooldown,
+}) {
+  if (lastUpdate == null) return true;
+  return DateTime.now().difference(lastUpdate) >= cooldown;
+}
+
+Future<bool> hasNetworkConnection() async {
+  final result = await Connectivity().checkConnectivity();
+  return result != ConnectivityResult.none;
+}
+
+Future<List<String>> fetchBranchesData({bool forceRefresh = false}) async {
+  if (!forceRefresh &&
+      _branchesCache != null &&
+      _branchesCacheAt != null &&
+      DateTime.now().difference(_branchesCacheAt!) < _branchesCacheTtl) {
+    return List<String>.from(_branchesCache!);
+  }
+
+  if (!forceRefresh) {
+    try {
+      final cachedSnapshot = await firestore.FirebaseFirestore.instance
+          .collection('brancheslist')
+          .get(const firestore.GetOptions(source: firestore.Source.cache));
+      final cachedNames = _parseBranchNames(cachedSnapshot);
+      if (cachedNames.isNotEmpty) {
+        _branchesCache = cachedNames;
+        _branchesCacheAt = DateTime.now();
+        unawaited(_refreshBranchesFromServer());
+        return List<String>.from(cachedNames);
+      }
+    } catch (_) {}
+  }
+
+  List<String> fetchedBranches = [];
+  try {
+    final querySnapshot = await firestore.FirebaseFirestore.instance
+        .collection('brancheslist')
+        .get(const firestore.GetOptions(source: firestore.Source.server));
+
+    fetchedBranches = _parseBranchNames(querySnapshot);
+    _branchesCache = fetchedBranches;
+    _branchesCacheAt = DateTime.now();
+  } catch (e) {
+    debugPrint('Error fetching branches: $e');
+    if (_branchesCache != null) return List<String>.from(_branchesCache!);
+  }
+
+  return fetchedBranches;
+}
+
+/// Warm branch list cache early (e.g. from dashboard).
+void prefetchBranchesData() {
+  unawaited(fetchBranchesData());
+}
 String getTimeDifference(DateTime lastUpdate) {
   final now = DateTime.now();
   final difference = now.difference(lastUpdate);
@@ -47,38 +146,13 @@ void showToast(String message) {
   );
 }
 
-Future<List<String>> fetchBranchesData() async {
-  List<String> fetchedBranches = [];
-  try {
-    // Fetch all documents in the 'brancheslist' collection
-    final querySnapshot = await firestore.FirebaseFirestore.instance
-        .collection('brancheslist')  // Collection name 'brancheslist'
-        .get();                      // Get all documents in the collection
-
-    // Loop through the documents in the collection
-    for (var docSnapshot in querySnapshot.docs) {
-      if (docSnapshot.exists) {
-        final data = docSnapshot.data();
-        if (data['name'] != null) {
-          // Add the 'name' field from each document to the list
-          fetchedBranches.add(data['name'].toString());
-        }
-      }
-    }
-  } catch (e) {
-    debugPrint('Error fetching؛×؛×  branches: $e');
-  }
-
-  return fetchedBranches;
-}
-
 int calculateAge(String birthDateStr) {
   List<String> parts;
   parts = birthDateStr.replaceAll('/', '-').split('-');
   int day = int.parse(parts[2]);
   int month = int.parse(parts[1]);
   int year = int.parse(parts[0]);
-  DateTime birthDate = DateTime(year, month, day); // Renamed the variable to avoid conflict
+  DateTime birthDate = DateTime(year, month, day);
 
   DateTime currentDate = DateTime.now();
   int age = currentDate.year - birthDate.year;
@@ -90,12 +164,25 @@ int calculateAge(String birthDateStr) {
 }
 
 // Offline login logout
-Future<void> saveAccountCredentials(String username, String password, String userType, String userBranch) async {
+Future<void> saveAccountCredentials(
+  String username,
+  String password,
+  String userType,
+  String userBranch, {
+  String? section,
+  String? docId,
+}) async {
   final SharedPreferences prefs = await SharedPreferences.getInstance();
   await prefs.setString('username', username);
   await prefs.setString('password', password);
   await prefs.setString('userType', userType);
   await prefs.setString('userBranch', userBranch);
+  if (section != null && section.isNotEmpty) {
+    await prefs.setString('userSection', section);
+  }
+  if (docId != null && docId.isNotEmpty) {
+    await prefs.setString('userDocId', docId);
+  }
 }
 Future<void> removeAccountCredentials() async {
   final SharedPreferences prefs = await SharedPreferences.getInstance();
@@ -103,7 +190,19 @@ Future<void> removeAccountCredentials() async {
   await prefs.remove('password');
   await prefs.remove('userType');
   await prefs.remove('userBranch');
+  await prefs.remove('userSection');
+  await prefs.remove('userDocId');
   await prefs.remove('lastupdate');
+}
+
+Future<String?> getCachedUserSection() async {
+  final prefs = await SharedPreferences.getInstance();
+  return prefs.getString('userSection');
+}
+
+Future<String?> getCachedStudentDocId() async {
+  final prefs = await SharedPreferences.getInstance();
+  return prefs.getString('userDocId');
 }
 
 Future<void> deleteLocalDatabase() async {
@@ -122,37 +221,28 @@ Future<void> deleteLocalDatabase() async {
 }
 
 Future<String?> getSection({
-  required String username, 
+  required String username,
 }) async {
-    try {
-      final sectionsSnapshot = await firestore.FirebaseFirestore.instance
-          .collection('branches')
-          .doc(globalcurrentuserbranch)
-          .collection('sections')
-          .get();
-
-    final collectionName = globalcurrentusertype == 'student' ? 'students' : 'teachers';
-      for (var sectionDoc in sectionsSnapshot.docs) {
-        final studentsSnapshot = await firestore.FirebaseFirestore.instance
-            .collection('branches')
-            .doc(globalcurrentuserbranch)
-            .collection('sections')
-            .doc(sectionDoc.id)
-            .collection(collectionName)
-            .where('name', isEqualTo: username)
-            .get();
-
-        if (studentsSnapshot.docs.isNotEmpty) {
-          return sectionDoc.id;
-        }
-      }
-
-      showToast("الطالب غير موجود في أي حلقة.");
-    } catch (e) {
-        showToast("خطأ في جلب حلقة الطالب: $e");
+  try {
+    if (globalcurrentusername == username) {
+      final cached = await getCachedUserSection();
+      if (cached != null && cached.isNotEmpty) return cached;
     }
-    return null;
+
+    final collection =
+        globalcurrentusertype == 'student' ? 'students' : 'teachers';
+    final record = await findUserInBranch(
+      branch: globalcurrentuserbranch,
+      username: username,
+      collection: collection,
+    );
+    if (record != null) return record.section;
+    showToast('الطالب غير موجود في أي حلقة.');
+  } catch (e) {
+    showToast('خطأ في جلب حلقة الطالب: $e');
   }
+  return null;
+}
 
 ///////////////////////////////////// Sup/Dir statistics numbers
 bool filterByAge(Map<String, dynamic> studentInfo, String ageFilter) {
@@ -341,6 +431,103 @@ List<int> recap2absence(
   // Return the totals as a list [totalA, totalA+P, percentageFlag]
   return [totalA, totalAPlusP, percentageFlag];
 }
+
+/// Counts absent/total days from per-day attendance records (day-month keys).
+List<int> absenceStatsFromAttendances(
+  Map<String, dynamic> attendance, {
+  String? selectedYear,
+  String? selectedMonth,
+}) {
+  int present = 0;
+  int total = 0;
+
+  final selectedMonthNumber = selectedMonth != null && selectedMonth != 'كل الأشهر'
+      ? _arabicMonthNameToNumber[selectedMonth]
+      : null;
+
+  attendance.forEach((year, monthDayValue) {
+    if (selectedYear != null && selectedYear != 'كل السنوات' && year != selectedYear) {
+      return;
+    }
+    if (monthDayValue is! Map) return;
+
+    monthDayValue.forEach((dayMonth, isPresent) {
+      final parts = dayMonth.toString().split('-');
+      if (parts.length != 2) return;
+      final recordMonth = parts[1].padLeft(2, '0');
+      if (selectedMonthNumber != null && recordMonth != selectedMonthNumber) {
+        return;
+      }
+      total++;
+      if (isPresent == true || isPresent.toString().toLowerCase() == 'true') {
+        present++;
+      }
+    });
+  });
+
+  return [total - present, total];
+}
+
+/// Section gender filter values: [all], [ذكر], or [أنثى].
+bool studentMatchesGenderFilter(
+  Map<String, dynamic> studentInfo,
+  String genderFilter,
+) {
+  if (genderFilter == 'all') return true;
+  return (studentInfo['studentGender']?.toString() ?? '') == genderFilter;
+}
+
+int teacherStudentCountForGender(Teacher teacher, String genderFilter) {
+  if (genderFilter == 'all') return teacher.studentsList.length;
+  return teacher.studentsList
+      .where((s) => studentMatchesGenderFilter(s.studentInfo, genderFilter))
+      .length;
+}
+
+bool teacherVisibleForGenderFilter(Teacher teacher, String genderFilter) {
+  if (genderFilter == 'all') return teacher.studentsList.isNotEmpty;
+  return teacher.studentsList.any(
+    (s) => studentMatchesGenderFilter(s.studentInfo, genderFilter),
+  );
+}
+
+/// Prefer daily attendance; fall back to monthly recap aggregates.
+List<int> absenceStatsForStudent(
+  Student student, {
+  String? selectedYear,
+  String? selectedMonth,
+}) {
+  if (student.studentAttendances.isNotEmpty) {
+    return absenceStatsFromAttendances(
+      student.studentAttendances,
+      selectedYear: selectedYear,
+      selectedMonth: selectedMonth,
+    );
+  }
+
+  final recap = recap2absence(
+    student.studentRecap,
+    selectedYear: selectedYear,
+    selectedMonth: selectedMonth,
+  );
+  return [recap[0], recap[1]];
+}
+
+const Map<String, String> _arabicMonthNameToNumber = {
+  'كانون الثاني': '01',
+  'شباط': '02',
+  'آذار': '03',
+  'نيسان': '04',
+  'أيار': '05',
+  'حزيران': '06',
+  'تموز': '07',
+  'آب': '08',
+  'أيلول': '09',
+  'تشرين الأول': '10',
+  'تشرين الثاني': '11',
+  'كانون الأول': '12',
+};
+
 Widget buildTableHeader(String text) {
   return Container(
     alignment: Alignment.center,
@@ -455,68 +642,68 @@ List<String> getArabicMonths() {
 //////////////////////////////////////////////////////////////////////////////////////////////////////////////////// LOG out
 
 Future<void> logout(String studentID) async {
-    // Show confirmation dialog
-    bool? shouldLogout = await showLogoutConfirmation(studentID);
+  await showLogoutConfirmation(studentID);
+}
 
-    if (shouldLogout ?? false) {
-      navigatorKey.currentState?.pushReplacementNamed('/login');
-    }
-  }
 Future<bool?> showLogoutConfirmation(String studentID) async {
-    // Ensure that navigatorKey's context is valid before showing the dialog
-    if (navigatorKey.currentContext != null) {
-      return showDialog<bool>(
-        context: navigatorKey.currentContext!,
-        barrierDismissible: false, // Prevent dismissing by tapping outside the dialog
-        builder: (BuildContext context) {
-          return AlertDialog(
-            title: Text('تأكيد تسجيل الخروج'),
-            content: Text('هل فعلا تريد تسجيل الخروج؟'),
-            actions: <Widget>[
-              TextButton(
-                onPressed: () {
-                  Navigator.of(context).pop(false); // User pressed No
-                },
-                child: Text('كلا'),
-              ),
-              TextButton(
-                onPressed:  () async {
-                  if(!kIsWeb){
-                    await firestore.FirebaseFirestore.instance.terminate();
-                    await firestore.FirebaseFirestore.instance.clearPersistence();
-                  }
-                  await removeAccountCredentials();
-                  if(!kIsWeb){
-                    await deleteLocalDatabase();
-                  }
+  if (navigatorKey.currentContext != null) {
+    return showDialog<bool>(
+      context: navigatorKey.currentContext!,
+      barrierDismissible: false,
+      builder: (BuildContext context) {
+        return AlertDialog(
+          title: Text('تأكيد تسجيل الخروج'),
+          content: Text('هل فعلا تريد تسجيل الخروج؟'),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () {
+                Navigator.of(context).pop(false);
+              },
+              child: Text('كلا'),
+            ),
+            TextButton(
+              onPressed: () async {
+                await removeAccountCredentials();
+                TeacherSessionCache.clearAll();
+                SupervisorSessionCache.clearAll();
+                DirectorSessionCache.clearAll();
+                StudentSessionCache.clearAll();
+                if (!kIsWeb) {
+                  await deleteLocalDatabase();
+                }
 
+                globalcurrentusername = '';
+                globalcurrentuserbranch = '';
+                globalcurrentusertype = '';
 
-                  globalcurrentusername = "";
-                  globalcurrentuserbranch = "";
-                  globalcurrentusertype="";
+                await NotificationService.unbindUser();
 
-                    Navigator.pushReplacement(
-                      context,
-                      MaterialPageRoute(builder: (context) => LoginLayout()), // Replace LoginPage() with your actual login screen widget
-                    );
-                },
-                child: Text('نعم'),
-              ),
-            ],
-          );
-        },
-      );
-    }
-    return false; // Default to false if context is unavailable
+                if (!context.mounted) return;
+                Navigator.of(context).pop(false);
+                navigatorKey.currentState?.pushAndRemoveUntil(
+                  MaterialPageRoute(builder: (context) => const DashboardPage()),
+                  (route) => false,
+                );
+              },
+              child: Text('نعم'),
+            ),
+          ],
+        );
+      },
+    );
   }
+  return false;
+}
 
 //Enable Firestore's offline persistence (firestore)
 void enableOfflinePersistence() {
-    firestore1.settings = const firestore.Settings(
-      persistenceEnabled: true, // Ensures offline caching
-      cacheSizeBytes: firestore.Settings.CACHE_SIZE_UNLIMITED,
-    );
-  }
+  if (_offlinePersistenceEnabled) return;
+  _offlinePersistenceEnabled = true;
+  firestore1.settings = const firestore.Settings(
+    persistenceEnabled: true,
+    cacheSizeBytes: firestore.Settings.CACHE_SIZE_UNLIMITED,
+  );
+}
 
 ///////////////////////////////////////////////////////////////////////////////////////////////// Student / teacher widget
 Widget buildCardButton(BuildContext context, {required Widget icon, required String label, required VoidCallback onPressed, required double width, required double height, required double iconSize}){
@@ -817,20 +1004,34 @@ Widget buildStudyHistoryDisplay(Map<String, dynamic> studentParts) {
               ].reduce((a, b) => a > b ? a : b);
             });
 
-            return Column(
+            return Container(
+              margin: const EdgeInsets.only(bottom: 14),
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: Colors.grey.shade200),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withOpacity(0.03),
+                    blurRadius: 6,
+                    offset: const Offset(0, 2),
+                  ),
+                ],
+              ),
+              child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // Year title
                 Text(
                   year,
                   style: TextStyle(
-                    fontSize: 24.0,
+                    fontSize: 20.0,
                     fontWeight: FontWeight.bold,
-                    color: Colors.green,
+                    color: AppColors.primaryDark,
                   ),
                   textDirection: TextDirection.rtl,
                 ),
-                const SizedBox(height: 5.0),
+                const SizedBox(height: 8.0),
                 // Month data
                 ...months.entries.map((monthEntry) {
                   final month = monthEntry.key;
@@ -840,20 +1041,19 @@ Widget buildStudyHistoryDisplay(Map<String, dynamic> studentParts) {
                   final rCount = counts['R'] ?? 0;
 
                   return Padding(
-                    padding: const EdgeInsets.only(right: 8.0, bottom: 8.0),
+                    padding: const EdgeInsets.only(bottom: 10.0),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        // Month name
                         Text(
                           monthName,
-                          style: TextStyle(
-                            fontSize: 18.0,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.black,
+                          style: const TextStyle(
+                            fontSize: 15.0,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.black87,
                           ),
                         ),
-                        const SizedBox(height: 4.0),
+                        const SizedBox(height: 6.0),
                         // New bar (only if nCount > 0)
                         if (nCount > 0)
                           Row(
@@ -872,10 +1072,10 @@ Widget buildStudyHistoryDisplay(Map<String, dynamic> studentParts) {
                                   alignment: Alignment.centerRight,
                                   widthFactor: nCount / maxCount,
                                   child: Container(
-                                    height: 10.0,
+                                    height: 12.0,
                                     decoration: BoxDecoration(
-                                      color:  const Color.fromARGB(255, 28, 12, 172),
-                                      borderRadius: BorderRadius.circular(5.0),
+                                      color: const Color(0xFF3949AB),
+                                      borderRadius: BorderRadius.circular(6.0),
                                     ),
                                   ),
                                 ),
@@ -910,10 +1110,10 @@ Widget buildStudyHistoryDisplay(Map<String, dynamic> studentParts) {
                                   alignment: Alignment.centerRight,
                                   widthFactor: rCount / maxCount,
                                   child: Container(
-                                    height: 10.0,
+                                    height: 12.0,
                                     decoration: BoxDecoration(
-                                      color: const Color.fromARGB(255, 57, 207, 132),
-                                      borderRadius: BorderRadius.circular(5.0),
+                                      color: const Color(0xFF43A047),
+                                      borderRadius: BorderRadius.circular(6.0),
                                     ),
                                   ),
                                 ),
@@ -933,8 +1133,9 @@ Widget buildStudyHistoryDisplay(Map<String, dynamic> studentParts) {
                     ),
                   );
                 }),
-                const SizedBox(height: 16.0),
+                const SizedBox(height: 4.0),
               ],
+            ),
             );
           }).toList(),
        
@@ -1239,62 +1440,85 @@ Map<String, Map<String, Map<String, double>>> getGroupedCounts(Map<String, dynam
   return Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      Row(
-        mainAxisAlignment: MainAxisAlignment.start,
+      Wrap(
+        spacing: 8,
         children: [
-          buildLegendItem(const Color.fromARGB(255, 28, 12, 172), 'جديد'),
-          SizedBox(width: 10),
-          buildLegendItem(const Color.fromARGB(255, 57, 207, 132), 'مراجعة'),
+          buildLegendItem(const Color(0xFF3949AB), 'جديد'),
+          buildLegendItem(const Color(0xFF43A047), 'مراجعة'),
         ],
       ),
-      SizedBox(height: 10),
-      Table(
-        border: TableBorder.all(color: Colors.black),
+      const SizedBox(height: 12),
+      Container(
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: Colors.grey.shade200),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withOpacity(0.04),
+              blurRadius: 8,
+              offset: const Offset(0, 2),
+            ),
+          ],
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Table(
+        border: TableBorder(
+          horizontalInside: BorderSide(color: Colors.grey.shade200),
+          verticalInside: BorderSide(color: Colors.grey.shade100),
+        ),
         columnWidths: userType == "teacher"
           ? {
-              0: FixedColumnWidth(40.0),
-              1: FlexColumnWidth(),
-              2: FlexColumnWidth(),
-              3: FlexColumnWidth(),
+              0: const FixedColumnWidth(48.0),
+              1: const FlexColumnWidth(),
+              2: const FlexColumnWidth(),
+              3: const FlexColumnWidth(),
             }
           : {
-              0: FlexColumnWidth(), // This column will be removed from the UI for non-teachers
-              1: FlexColumnWidth(),
-              2: FlexColumnWidth(),
+              0: const FlexColumnWidth(),
+              1: const FlexColumnWidth(),
+              2: const FlexColumnWidth(),
             },
         children: [
           TableRow(
-            decoration: BoxDecoration(color: Colors.grey[300]),
+            decoration: BoxDecoration(color: AppColors.primary.withOpacity(0.08)),
             children: [
-              if (userType == "teacher") 
+              if (userType == "teacher")
               _buildCenteredCell(SizedBox()),
-              _buildCenteredCell(Text('الجزء', style: TextStyle(fontWeight: FontWeight.bold))),
-              _buildCenteredCell(Text('الصفحة', style: TextStyle(fontWeight: FontWeight.bold))),
-              _buildCenteredCell(Text('التاريخ', style: TextStyle(fontWeight: FontWeight.bold))),
+              _buildCenteredCell(Text('الجزء', style: TextStyle(fontWeight: FontWeight.bold, color: AppColors.primaryDark))),
+              _buildCenteredCell(Text('الصفحة', style: TextStyle(fontWeight: FontWeight.bold, color: AppColors.primaryDark))),
+              _buildCenteredCell(Text('التاريخ', style: TextStyle(fontWeight: FontWeight.bold, color: AppColors.primaryDark))),
             ],
           ),
-          ...rows, // Populate rows dynamically (make sure rows match column count)
+          ...rows,
         ],
-      )
-
+      ),
+      ),
     ],
   );
 }
 
   Widget buildLegendItem(Color color, String label) {
-  return Row(
-    children: [
-      Container(
-        width: 12,
-        height: 12,
-        decoration: BoxDecoration(
-          color: color,
-          shape: BoxShape.circle,
+  return Container(
+    margin: const EdgeInsets.only(left: 8),
+    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+    decoration: BoxDecoration(
+      color: color.withOpacity(0.12),
+      borderRadius: BorderRadius.circular(20),
+      border: Border.all(color: color.withOpacity(0.35)),
+    ),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 10,
+          height: 10,
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
         ),
-      ),
-      SizedBox(width: 5),
-      Text(label, style: TextStyle(fontSize: 14)),
-    ],
+        const SizedBox(width: 6),
+        Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500)),
+      ],
+    ),
   );
 }
   Widget _buildCenteredCell(Widget child) {
@@ -1602,34 +1826,129 @@ Map<String, Map<String, Map<String, double>>> getGroupedCounts(Map<String, dynam
 
 //ٍ end grade timeline
 
-// Attendance recap
-Future <void> updateAttendanceRecap(firestore.DocumentReference recapDocRef, int month, bool isPresent) async {
-        firestore.DocumentSnapshot recapSnapshot = await recapDocRef.get();
-        String monthString = month.toString().padLeft(2, '0');
-        String aorp = isPresent ? "P" : "A";
-        if (!recapSnapshot.exists) {
-          // If the recap document for the year doesn't exist, create it with initial data
-          await recapDocRef.set({
-            monthString: "$aorp-1", // Use the month as the key and the prefixed value
-          });
-        } else {
-          // If the recap document exists, read its data
-          Map<String, dynamic> data = recapSnapshot.data() as Map<String, dynamic>;
-          // Check if the month key exists in the data
-          if (!data.containsKey(monthString)) {
-            await recapDocRef.update({
-              monthString: "$aorp-1", 
-            });
-          } else {
-            String lastrecap = "${data[monthString]}";
-            String newrecap =updatestringAttendanceRecap(lastrecap, aorp);
-            await recapDocRef.update({
-              monthString: newrecap, // Add the new month with the value
-            });
-          }
-          
-        }
+// Attendance recap — derived from per-day attendance (one entry per day).
+String _attendanceRecapMonthValue(int present, int absent) {
+  final segments = <String>[];
+  if (present > 0) segments.add('P-$present');
+  if (absent > 0) segments.add('A-$absent');
+  return segments.join(',');
+}
 
+void _countAttendanceForMonth(
+  Map<String, dynamic> attendanceYearMap,
+  int month, {
+  required void Function(int present, int absent) onCounted,
+}) {
+  var present = 0;
+  var absent = 0;
+
+  attendanceYearMap.forEach((dayMonthKey, value) {
+    final parts = dayMonthKey.toString().split('-');
+    if (parts.length != 2) return;
+    final recordMonth = int.tryParse(parts[1]);
+    if (recordMonth != month) return;
+
+    final isPresent =
+        value == true || value.toString().toLowerCase() == 'true';
+    if (isPresent) {
+      present++;
+    } else {
+      absent++;
+    }
+  });
+
+  onCounted(present, absent);
+}
+
+Future<void> syncAttendanceRecapForMonth({
+  required firestore.DocumentReference recapDocRef,
+  required firestore.DocumentReference attendanceYearDocRef,
+  required int month,
+}) async {
+  final monthString = month.toString().padLeft(2, '0');
+  final snap = await attendanceYearDocRef.get();
+  final rawData = snap.data();
+  final attendanceMap = rawData is Map
+      ? Map<String, dynamic>.from(rawData)
+      : <String, dynamic>{};
+
+  var present = 0;
+  var absent = 0;
+  _countAttendanceForMonth(attendanceMap, month, onCounted: (p, a) {
+    present = p;
+    absent = a;
+  });
+
+  final monthValue = _attendanceRecapMonthValue(present, absent);
+  if (monthValue.isEmpty) {
+    await recapDocRef.set(
+      {monthString: firestore.FieldValue.delete()},
+      firestore.SetOptions(merge: true),
+    );
+  } else {
+    await recapDocRef.set(
+      {monthString: monthValue},
+      firestore.SetOptions(merge: true),
+    );
+  }
+}
+
+Future<void> syncAttendanceRecapForYear({
+  required firestore.DocumentReference recapDocRef,
+  required Map<String, dynamic> attendanceYearMap,
+}) async {
+  final update = <String, dynamic>{};
+
+  for (var month = 1; month <= 12; month++) {
+    var present = 0;
+    var absent = 0;
+    _countAttendanceForMonth(attendanceYearMap, month, onCounted: (p, a) {
+      present = p;
+      absent = a;
+    });
+
+    final monthString = month.toString().padLeft(2, '0');
+    final monthValue = _attendanceRecapMonthValue(present, absent);
+    if (monthValue.isNotEmpty) {
+      update[monthString] = monthValue;
+    }
+  }
+
+  if (update.isEmpty) return;
+  await recapDocRef.set(update, firestore.SetOptions(merge: true));
+}
+
+Future<void> updateAttendanceRecap(
+  firestore.DocumentReference recapDocRef,
+  int month,
+  bool isPresent, {
+  firestore.DocumentReference? attendanceYearDocRef,
+}) async {
+  if (attendanceYearDocRef != null) {
+    await syncAttendanceRecapForMonth(
+      recapDocRef: recapDocRef,
+      attendanceYearDocRef: attendanceYearDocRef,
+      month: month,
+    );
+    return;
+  }
+
+  // Legacy fallback: increment (avoid for new code paths).
+  final recapSnapshot = await recapDocRef.get();
+  final monthString = month.toString().padLeft(2, '0');
+  final aorp = isPresent ? 'P' : 'A';
+  if (!recapSnapshot.exists) {
+    await recapDocRef.set({monthString: '$aorp-1'});
+  } else {
+    final data = recapSnapshot.data() as Map<String, dynamic>;
+    if (!data.containsKey(monthString)) {
+      await recapDocRef.update({monthString: '$aorp-1'});
+    } else {
+      final lastrecap = '${data[monthString]}';
+      final newrecap = updatestringAttendanceRecap(lastrecap, aorp);
+      await recapDocRef.update({monthString: newrecap});
+    }
+  }
 }
 String updatestringAttendanceRecap(String lastrecap, String aorp) {
   // Case 1: If lastrecap is empty, return "$aorp-1"
@@ -1744,7 +2063,7 @@ String getDayNameInArabic(String daymonth, String year) {
   // Return the day name and the day number (e.g., "الاثنين 8")
   return "$dayName ${int.parse(formattedDay)}";
 }
-void showLoadingDialog(BuildContext context) {
+void showLoadingDialog(BuildContext context, {String message = 'جاري التحديث...'}) {
     showDialog(
         context: context,
         barrierDismissible: false,
@@ -1754,10 +2073,10 @@ void showLoadingDialog(BuildContext context) {
               padding: const EdgeInsets.all(20.0),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
-                children: const [
-                  CircularProgressIndicator(),
-                  SizedBox(width: 20),
-                  Text("جاري التحديث..."),
+                children: [
+                  const CircularProgressIndicator(),
+                  const SizedBox(width: 20),
+                  Flexible(child: Text(message)),
                 ],
               ),
             ),
@@ -1765,6 +2084,13 @@ void showLoadingDialog(BuildContext context) {
         },
       );
   }
+
+void hideLoadingDialog(BuildContext context) {
+  final navigator = Navigator.of(context, rootNavigator: true);
+  if (navigator.canPop()) {
+    navigator.pop();
+  }
+}
 bool isBranchDropdownVisible(String selectedUserType) {
    return selectedUserType != 'مسؤول البيانات' &&
        selectedUserType != 'المدراء' &&
@@ -1834,88 +2160,148 @@ Future<List<String>> fetchSectionsData(String selectedBranch) async {
 Future<Map<String, dynamic>> downloadStudentDatabase({
   required String section,
   required String studentName,
+  String? studentId,
+  StudentSyncMode mode = StudentSyncMode.full,
+  bool clearLocal = false,
+  Map<String, dynamic>? existingParts,
+  bool includeHomeworks = true,
 }) async {
   try {
-    final connectivityResult = await Connectivity().checkConnectivity();
-    if (connectivityResult == ConnectivityResult.none) {
-      throw Exception("غير متصل بالانترنت");
+    if (!await hasNetworkConnection()) {
+      throw Exception('غير متصل بالانترنت');
     }
-    if (!kIsWeb){
-      await deleteLocalDatabase(); // Ensure this method is implemented elsewhere.
+
+    if (!kIsWeb && clearLocal) {
+      await deleteLocalDatabase();
     }
-    // Fetch Firestore data concurrently
-    final queries = await Future.wait([
-      firestore.FirebaseFirestore.instance
-          .collection('branches')
-          .doc(globalcurrentuserbranch)
-          .collection('sections')
-          .doc(section)
-          .collection('students')
-          .where('name', isEqualTo: studentName)
-          .get(),
-      firestore.FirebaseFirestore.instance
-          .collection('branches')
-          .doc(globalcurrentuserbranch)
-          .collection('sections')
-          .doc(section)
-          .collection('teachers')
-          .get(),
-    ]);
 
+    final db = firestore.FirebaseFirestore.instance;
+    final branchRef = db
+        .collection('branches')
+        .doc(globalcurrentuserbranch)
+        .collection('sections')
+        .doc(section);
 
-    final studentSnapshot = queries[0];
-    final teacherSnapshot = queries[1];
+    studentId ??= await getCachedStudentDocId();
 
-    final studentDoc = studentSnapshot.docs.first;
-    final teacherDoc = teacherSnapshot.docs.isNotEmpty ? teacherSnapshot.docs.first : null;
+    firestore.DocumentSnapshot<Map<String, dynamic>> studentDoc;
+    firestore.DocumentSnapshot<Map<String, dynamic>>? teacherDoc;
 
-    // Extract student info
+    if (studentId != null && studentId.isNotEmpty) {
+      final results = await Future.wait([
+        branchRef.collection('students').doc(studentId).get(),
+        branchRef.collection('teachers').limit(1).get(),
+      ]);
+      studentDoc = results[0] as firestore.DocumentSnapshot<Map<String, dynamic>>;
+      final teacherSnap = results[1] as firestore.QuerySnapshot<Map<String, dynamic>>;
+      teacherDoc =
+          teacherSnap.docs.isNotEmpty ? teacherSnap.docs.first : null;
+      if (!studentDoc.exists) {
+        throw Exception('لم يتم العثور على الطالب');
+      }
+    } else {
+      final results = await Future.wait([
+        branchRef
+            .collection('students')
+            .where('name', isEqualTo: studentName)
+            .limit(1)
+            .get(),
+        branchRef.collection('teachers').limit(1).get(),
+      ]);
+      final studentSnap =
+          results[0] as firestore.QuerySnapshot<Map<String, dynamic>>;
+      final teacherSnap =
+          results[1] as firestore.QuerySnapshot<Map<String, dynamic>>;
+      if (studentSnap.docs.isEmpty) {
+        throw Exception('لم يتم العثور على الطالب');
+      }
+      studentDoc = studentSnap.docs.first;
+      teacherDoc =
+          teacherSnap.docs.isNotEmpty ? teacherSnap.docs.first : null;
+      studentId = studentDoc.id;
+    }
+
     final studentInfo = {
       'studentID': studentDoc.id,
-      'studentName': studentDoc['name'] ?? '',
-      'birthday': studentDoc['birthday'] ?? '',
-      'studentGender': studentDoc['gender'] ?? '',
+      'studentName': studentDoc.data()?['name'] ?? studentName,
+      'birthday': studentDoc.data()?['birthday'] ?? '',
+      'studentGender': studentDoc.data()?['gender'] ?? '',
       'sectionName': section,
-      'teacherName': teacherDoc?['name'] ?? '',
-      'studentPhone': studentDoc['phone'] ?? '',
+      'teacherName': teacherDoc?.data()?['name'] ?? '',
+      'studentPhone': studentDoc.data()?['phone'] ?? '',
     };
 
-    // Insert student info into SQLite
-     if (!kIsWeb){
-    await sqlDatabaseHelper.insertStudent(studentInfo);
-     }
+    if (!kIsWeb) {
+      await sqlDatabaseHelper.insertStudent(studentInfo);
+    }
 
-    // Fetch and save parts and pages
-    final partsData = await fetchAndSaveParts(
-      branch: globalcurrentuserbranch,
-      section: section,
-      studentID: studentDoc.id,
-      sqlDatabaseHelper: sqlDatabaseHelper,
-    );
+    final syncFutures = <Future<dynamic>>[
+      fetchAndSaveAttendances(
+        studentID: studentDoc.id,
+        sectionName: section,
+      ),
+    ];
 
-    // Fetch and save attendance
-    final attendancesData = await fetchAndSaveAttendances(
-      studentID: studentDoc.id,
-      sectionName: section,
-    );
+    if (includeHomeworks) {
+      syncFutures.add(
+        fetchAndSaveHomeworks(
+          studentid: studentDoc.id,
+          studentname: studentInfo['studentName']?.toString() ?? studentName,
+          sectionName: section,
+        ),
+      );
+    }
 
-    // homework
-    studentHomeworks = await fetchAndSaveHomeworks(
-              studentid: studentDoc.id,
-              studentname: studentName,
-              sectionName: section,
-    );
- 
+    if (mode == StudentSyncMode.full) {
+      syncFutures.insert(
+        0,
+        fetchAndSaveParts(
+          branch: globalcurrentuserbranch,
+          section: section,
+          studentID: studentDoc.id,
+          sqlDatabaseHelper: sqlDatabaseHelper,
+        ),
+      );
+    }
 
-    return {
+    final syncResults = await Future.wait(syncFutures);
+
+    Map<String, dynamic> partsData;
+    Map<String, dynamic> attendancesData;
+    Map<String, dynamic> homeworkData;
+
+    if (mode == StudentSyncMode.full) {
+      partsData = syncResults[0] as Map<String, dynamic>;
+      attendancesData = syncResults[1] as Map<String, dynamic>;
+      homeworkData = includeHomeworks
+          ? syncResults[2] as Map<String, dynamic>
+          : <String, dynamic>{};
+    } else {
+      partsData = existingParts ?? <String, dynamic>{};
+      attendancesData = syncResults[0] as Map<String, dynamic>;
+      homeworkData = includeHomeworks
+          ? syncResults[1] as Map<String, dynamic>
+          : <String, dynamic>{};
+    }
+
+    studentHomeworks = homeworkData;
+
+    final payload = {
       'studentInfo': studentInfo,
       'studentParts': partsData,
       'studentAttendances': attendancesData,
-      'studentHomeworks' :studentHomeworks,
+      'studentHomeworks': homeworkData,
     };
-    
+
+    StudentSessionCache.write(
+      globalcurrentuserbranch,
+      studentName,
+      payload,
+    );
+
+    return payload;
   } catch (e) {
-    showToast("خطأ في تحميل بيانات الطالب: $e");
+    showToast('خطأ في تحميل بيانات الطالب: $e');
     rethrow;
   }
 }
@@ -1937,38 +2323,40 @@ Future<Map<String, dynamic>> fetchAndSaveParts({
       .get();
 
   final Map<String, dynamic> partsData = {};
-  final List<Map<String, dynamic>> partDataBatch = [];
-  final firestore.WriteBatch batch = firestore.FirebaseFirestore.instance.batch();
+  if (partsSnapshot.docs.isEmpty) return partsData;
 
-  // Optimized part fetch: Use a batched approach to get pages for all parts concurrently
-  final partFetches = partsSnapshot.docs.map((partDoc) async {
-    final partData = {'partID': partDoc.id, 'studentID': studentID};
-    partDataBatch.add(partData);
+  final partResults = await mapConcurrent(
+    partsSnapshot.docs,
+    (partDoc) async {
+      final pagesData = await fetchPagesForPart(
+        branch: branch,
+        section: section,
+        studentDocId: studentID,
+        partDocId: partDoc.id,
+        sqlDatabaseHelper: sqlDatabaseHelper,
+      );
 
-    // Batch fetch all pages for this part concurrently
-    final pagesData = await fetchPagesForPart(
-      branch: branch,
-      section: section,
-      studentDocId: studentID,
-      partDocId: partDoc.id,
-      sqlDatabaseHelper: sqlDatabaseHelper,
-    );
+      return {
+        'partRow': {'partID': partDoc.id, 'studentID': studentID},
+        'partEntry': {
+          partDoc.id: {
+            'partID': partDoc.id,
+            'pages': pagesData,
+          },
+        },
+      };
+    },
+    concurrency: supervisorFetchConcurrency,
+  );
 
-    partsData[partDoc.id] = {
-      'partID': partDoc.id,
-      'pages': pagesData,
-    };
-  });
+  final partDataBatch = partResults.map((r) => r['partRow'] as Map<String, dynamic>).toList();
+  for (final result in partResults) {
+    partsData.addAll(result['partEntry'] as Map<String, dynamic>);
+  }
 
-  // Wait for all part fetches to complete concurrently
-  await Future.wait(partFetches);
-
-  // Use a single SQLite transaction for bulk inserts
-   if (!kIsWeb){
-  await sqlDatabaseHelper.insertPartsBulk(partDataBatch);
-   }
-  // Commit Firestore batch writes in one go
-  await batch.commit();
+  if (!kIsWeb && partDataBatch.isNotEmpty) {
+    await sqlDatabaseHelper.insertPartsBulk(partDataBatch);
+  }
 
   return partsData;
 }
@@ -1993,38 +2381,45 @@ Future<Map<String, dynamic>> fetchPagesForPart({
       .get();
 
   final Map<String, dynamic> pagesData = {};
-  final List<Map<String, dynamic>> pageDataBatch = [];
 
-  // Fetch and process pages in parallel
-  final pageFetches = pagesSnapshot.docs.map((pageDoc) async {
-    final pageData = pageDoc.data();
-    final pageDataToSave = {
-      'pageID': pageDoc.id,
-      'partID': partDocId,
-      'studentID': studentDocId,
-      'lastData': pageData['lastData'],
-      'studyHistory': pageData['studyHistory']?.join(","),
-      'toAya': pageData['toAya'],
-      'pagenumber': pageData['pagenumber'],
-    };
+  if (pagesSnapshot.docs.isEmpty) return pagesData;
 
-    pageDataBatch.add(pageDataToSave);
+  final pageResults = await Future.wait(
+    pagesSnapshot.docs.map((pageDoc) async {
+      final pageData = pageDoc.data();
+      final pageDataToSave = {
+        'pageID': pageDoc.id,
+        'partID': partDocId,
+        'studentID': studentDocId,
+        'lastData': pageData['lastData'],
+        'studyHistory': pageData['studyHistory']?.join(","),
+        'toAya': pageData['toAya'],
+        'pagenumber': pageData['pagenumber'],
+      };
 
-    pagesData[pageDoc.id] = {
-      'lastData': pageData['lastData'],
-      'studyHistory': pageData['studyHistory'] ?? [],
-      'pagenumber': pageData['pagenumber'],
-      'toAya': pageData['toAya'],
-    };
-  });
+      return {
+        'row': pageDataToSave,
+        'entry': {
+          pageDoc.id: {
+            'lastData': pageData['lastData'],
+            'studyHistory': pageData['studyHistory'] ?? [],
+            'pagenumber': pageData['pagenumber'],
+            'toAya': pageData['toAya'],
+          },
+        },
+      };
+    }),
+  );
 
-  // Run all page fetches concurrently (parallel execution)
-  await Future.wait(pageFetches);
+  final pageDataBatch =
+      pageResults.map((r) => r['row'] as Map<String, dynamic>).toList();
+  for (final result in pageResults) {
+    pagesData.addAll(result['entry'] as Map<String, dynamic>);
+  }
 
-  // Batch insert all page data into SQLite (insert in bulk to optimize DB writes)
-   if (!kIsWeb){
-  await sqlDatabaseHelper.insertPagesBulk(pageDataBatch);
-   }
+  if (!kIsWeb && pageDataBatch.isNotEmpty) {
+    await sqlDatabaseHelper.insertPagesBulk(pageDataBatch);
+  }
 
   return pagesData;
 }
@@ -2033,8 +2428,10 @@ Future<Map<String, dynamic>> fetchAndSaveHomeworks({
   required String studentname,
   required String studentid,
   required String sectionName,
+  bool clearBeforeInsert = false,
 }) async {
   final Map<String, dynamic> studentHomeworksMap = {};
+  final List<Map<String, dynamic>> homeworkBatch = [];
 
   // Reference to the specific student's homework in the Realtime Database
   final studentHomeworkRef = realtimedatabase.FirebaseDatabase.instance.ref()
@@ -2048,10 +2445,11 @@ Future<Map<String, dynamic>> fetchAndSaveHomeworks({
       .child(studentname);
 
   // Fetch homework data from the Realtime Database
-  final realtimedatabase.DataSnapshot studentHomeworkSnapshot = await studentHomeworkRef.get();
-   if (!kIsWeb){
-    await sqlDatabaseHelper.clearAllHomeworks(studentid); // This should be implemented in your database helper
-   }
+  final realtimedatabase.DataSnapshot studentHomeworkSnapshot =
+      await studentHomeworkRef.get();
+  if (!kIsWeb && clearBeforeInsert) {
+    await sqlDatabaseHelper.clearAllHomeworks(studentid);
+  }
   if (studentHomeworkSnapshot.exists) {
     final studentHomeworks = studentHomeworkSnapshot.value;
     
@@ -2077,12 +2475,8 @@ Future<Map<String, dynamic>> fetchAndSaveHomeworks({
               'date': date,
               'homeworkText': homeworkText,
             };
-            // Save to SQLite
+            homeworkBatch.add(homeworkData);
 
-
-             if (!kIsWeb){
-              await sqlDatabaseHelper.insertHomework(homeworkData);
-             }
             // Ensure the date entry exists in the map
             studentHomeworksMap.putIfAbsent(date, () => {
               'date': date,
@@ -2108,11 +2502,7 @@ Future<Map<String, dynamic>> fetchAndSaveHomeworks({
               'date': date,
               'homeworkText': homeworkText,
             };
-
-            // Save to SQLite
-             if (!kIsWeb){
-            await sqlDatabaseHelper.insertHomework(homeworkData);
-             }
+            homeworkBatch.add(homeworkData);
             // Ensure the date entry exists in the map
             studentHomeworksMap.putIfAbsent(date, () => {
               'date': date,
@@ -2130,6 +2520,10 @@ Future<Map<String, dynamic>> fetchAndSaveHomeworks({
     }
   }
 
+  if (!kIsWeb && homeworkBatch.isNotEmpty) {
+    await sqlDatabaseHelper.insertHomeworksBulk(homeworkBatch);
+  }
+
   // Sort the map by date keys in reverse order (most recent first)
   final sortedStudentHomeworksMap = Map.fromEntries(
     studentHomeworksMap.entries.toList()
@@ -2142,15 +2536,24 @@ Future<Map<String, dynamic>> fetchAndSaveHomeworks({
   return sortedStudentHomeworksMap;
 }
 
+List<int> _recentSchoolYears({int count = 2}) {
+  final current = DateTime.now().year;
+  return List.generate(count, (i) => current - i);
+}
+
 Future<Map<String, dynamic>> fetchAndSaveRecap({
   required String studentname,
   required String studentid,
   required String sectionName,
   required String branch,
+  bool recentYearsOnly = true,
+  List<Map<String, dynamic>>? sqlBatchOut,
+  bool writeSql = true,
+  bool preferCache = false,
 }) async {
   final Map<String, Map<String, dynamic>> recapData = {};
+  final recapBatch = <Map<String, dynamic>>[];
 
-  // Reference to the student's attendance in Firestore
   final firestore1 = firestore.FirebaseFirestore.instance;
   final studentRecapRef = firestore1
       .collection('branches')
@@ -2159,93 +2562,277 @@ Future<Map<String, dynamic>> fetchAndSaveRecap({
       .doc(sectionName)
       .collection('students')
       .doc(studentid)
-      .collection('recap'); // Attendance collection
+      .collection('recap');
 
-  final recapSnapshots = await studentRecapRef.get();
-
-  for (final doc in recapSnapshots.docs) {
-    final year = doc.id; // Document ID (e.g., "2025")
-    final recapMap = doc.data(); // Recap fields (e.g., {"01": "P-1,A-1,N-50"})
-    // Initialize year map if not already present
-    final Map<String, dynamic> recapsForYear = recapData.putIfAbsent(year, () => {});
-
-    recapMap.forEach((month, recaptext) async {
-  
-      final recapID = '$year-$month'; // Unique attendance ID
-
-      final recapDataEntry = {
-        'recapID': "$recapID-$studentid",
+  void processYearDoc(String year, Map<String, dynamic> recapMap) {
+    final recapsForYear = recapData.putIfAbsent(year, () => {});
+    recapMap.forEach((month, recaptext) {
+      final recapID = '$year-$month';
+      recapBatch.add({
+        'recapID': '$recapID-$studentid',
         'studentID': studentid,
         'date': recapID,
         'recapText': recaptext,
-      };
-      // Save to SQLite
-       if (!kIsWeb){
-        await sqlDatabaseHelper.insertRecap(recapDataEntry);
-      }
-
-      // Add to the local map
+      });
       recapsForYear[month] = recaptext;
     });
   }
 
-
-  return recapData;
-
-}
-/*
-Future<Map<String, dynamic>> fetchAndSaveAttendances({
-  required String studentID,
-  required String sectionName,
-}) async {
-  final Map<String, Map<String, dynamic>> attendanceData = {};
-
-  // Reference to the student's attendance in Firestore
-  final firestore1 = firestore.FirebaseFirestore.instance;
-  final studentAttendanceRef = firestore1
-      .collection('branches')
-      .doc(globalcurrentuserbranch) // Ensure `globalcurrentuserbranch` is defined
-      .collection('sections')
-      .doc(sectionName)
-      .collection('students')
-      .doc(studentID)
-      .collection('attendance'); // Attendance collection
-
-  final attendanceSnapshots = await studentAttendanceRef.get();
-
-  for (final doc in attendanceSnapshots.docs) {
-    final year = doc.id; // Document ID (e.g., "2025")
-    final attendanceMap = doc.data(); // Attendance fields (e.g., {"1-1": true})
-
-    // Initialize year map if not already present
-    final Map<String, dynamic> attendancesForYear =  attendanceData.putIfAbsent(year, () => {});
-
-    attendanceMap.forEach((date, isPresent) async {
-      final attendanceID = '$year-$date'; // Unique attendance ID
-
-      final attendanceDataEntry = {
-        'attendanceID': "$attendanceID-$studentID",
-        'studentID': studentID,
-        'date': attendanceID,
-        'attendanceText': isPresent.toString(),
-      };
-    
-
-      // Save to SQLite
-       if (!kIsWeb){
-      await sqlDatabaseHelper.insertAttendance(attendanceDataEntry);
+  if (recentYearsOnly) {
+    final years = _recentSchoolYears();
+    if (preferCache) {
+      final cacheDocs = await Future.wait(
+        years.map(
+          (year) => studentRecapRef.doc(year.toString()).get(
+            const firestore.GetOptions(source: firestore.Source.cache),
+          ),
+        ),
+      );
+      final missingYears = <int>[];
+      for (var i = 0; i < years.length; i++) {
+        final doc = cacheDocs[i];
+        if (doc.exists) {
+          processYearDoc(doc.id, doc.data() ?? {});
+        } else {
+          missingYears.add(years[i]);
+        }
       }
-      // Add to the local map
-      attendancesForYear[date] = isPresent;
-    });
+      if (missingYears.isNotEmpty) {
+        final serverDocs = await Future.wait(
+          missingYears.map((year) => studentRecapRef.doc(year.toString()).get()),
+        );
+        for (final doc in serverDocs) {
+          if (!doc.exists) continue;
+          processYearDoc(doc.id, doc.data() ?? {});
+        }
+      }
+    } else {
+      final yearDocs = await Future.wait(
+        years.map((year) => studentRecapRef.doc(year.toString()).get()),
+      );
+      for (final doc in yearDocs) {
+        if (!doc.exists) continue;
+        processYearDoc(doc.id, doc.data() ?? {});
+      }
+    }
+  } else {
+    final recapSnapshots = await studentRecapRef.get();
+    for (final doc in recapSnapshots.docs) {
+      processYearDoc(doc.id, doc.data());
+    }
   }
 
-  return attendanceData;
+  if (!kIsWeb && recapBatch.isNotEmpty) {
+    if (sqlBatchOut != null) {
+      sqlBatchOut.addAll(recapBatch);
+    } else if (writeSql) {
+      await sqlDatabaseHelper.batchInsertRecap(recapBatch);
+    }
+  }
+
+  return recapData;
 }
-*/
+
+bool _studentRecapIsEmpty(Map<String, dynamic>? recap) {
+  if (recap == null || recap.isEmpty) return true;
+  for (final yearData in recap.values) {
+    if (yearData is Map && yearData.isNotEmpty) return false;
+  }
+  return true;
+}
+
+Future<Map<String, dynamic>> _downloadSupervisorRecapOnly({
+  required List<Teacher> existingTeachers,
+  required Map<String, dynamic> supervisorInfo,
+  bool showCompletionToast = false,
+  DateTime? startTime,
+  bool forceRecapRefresh = false,
+}) async {
+  final started = startTime ?? DateTime.now();
+  final recapSqlBatch = <Map<String, dynamic>>[];
+
+  final jobs = <Map<String, dynamic>>[];
+  for (final teacher in existingTeachers) {
+    final sectionName = teacher.teacherInfo['sectionName']?.toString() ?? '';
+    for (final student in teacher.studentsList) {
+      jobs.add({
+        'sectionName': sectionName,
+        'student': student.studentInfo,
+        'existingRecap': student.studentRecap,
+      });
+    }
+  }
+
+  final recapByStudentId = await mapConcurrent(
+    jobs,
+    (job) async {
+      final student = Map<String, dynamic>.from(job['student'] as Map);
+      final studentId = student['studentID']?.toString() ?? '';
+      final sectionName = job['sectionName']?.toString() ?? '';
+      final existingRecap =
+          Map<String, dynamic>.from(job['existingRecap'] as Map? ?? {});
+
+      if (!forceRecapRefresh && !_studentRecapIsEmpty(existingRecap)) {
+        return MapEntry(studentId, existingRecap);
+      }
+
+      final recap = await fetchAndSaveRecap(
+        studentname: student['studentName']?.toString() ?? '',
+        studentid: studentId,
+        sectionName: sectionName,
+        branch: globalcurrentuserbranch,
+        sqlBatchOut: recapSqlBatch,
+        writeSql: false,
+        preferCache: !forceRecapRefresh,
+      );
+      return MapEntry(studentId, recap);
+    },
+    concurrency: supervisorFetchConcurrency,
+  );
+
+  final recapLookup = Map<String, dynamic>.fromEntries(
+    recapByStudentId.where((e) => e.key.isNotEmpty),
+  );
+
+  final teacherList = existingTeachers.map((teacher) {
+    final studentsList = teacher.studentsList.map((student) {
+      final studentId = student.studentInfo['studentID']?.toString() ?? '';
+      final recap = recapLookup[studentId] ?? student.studentRecap;
+      return Student(
+        studentInfo: student.studentInfo,
+        studentParts: student.studentParts,
+        studentAttendances: student.studentAttendances,
+        studentHomeworks: student.studentHomeworks,
+        studentRecap: Map<String, dynamic>.from(recap),
+      );
+    }).toList();
+
+    return Teacher(
+      teacherInfo: teacher.teacherInfo,
+      studentsNames: studentsList
+          .map((s) => s.studentInfo['studentName']?.toString() ?? '')
+          .toList(),
+      studentsList: studentsList,
+    );
+  }).toList();
+
+  if (!kIsWeb && recapSqlBatch.isNotEmpty) {
+    await sqlDatabaseHelper.batchInsertRecap(recapSqlBatch);
+  }
+
+  if (showCompletionToast) {
+    final executionTime = DateTime.now().difference(started);
+    showToast('تم تحديث البيانات في: ${executionTime.inSeconds} ثانية');
+  }
+
+  return {
+    'teachersList': teacherList,
+    'supervisorInfo': supervisorInfo,
+  };
+}
+
+Future<Director> _downloadDirectorRecapOnly({
+  required List<Supervisor> existingSupervisors,
+  required Map<String, dynamic> directorInfo,
+  bool forceRecapRefresh = false,
+}) async {
+  final recapSqlBatch = <Map<String, dynamic>>[];
+  final jobs = <Map<String, dynamic>>[];
+
+  for (final supervisor in existingSupervisors) {
+    final branch = supervisor.supervisorInfo['branchName']?.toString() ?? '';
+    for (final teacher in supervisor.teachersList) {
+      final sectionName = teacher.teacherInfo['sectionName']?.toString() ?? '';
+      for (final student in teacher.studentsList) {
+        jobs.add({
+          'branch': branch,
+          'sectionName': sectionName,
+          'student': student.studentInfo,
+          'existingRecap': student.studentRecap,
+        });
+      }
+    }
+  }
+
+  final recapByKey = await mapConcurrent(
+    jobs,
+    (job) async {
+      final student = Map<String, dynamic>.from(job['student'] as Map);
+      final studentId = student['studentID']?.toString() ?? '';
+      final branch = job['branch']?.toString() ?? '';
+      final sectionName = job['sectionName']?.toString() ?? '';
+      final existingRecap =
+          Map<String, dynamic>.from(job['existingRecap'] as Map? ?? {});
+      final key = '$branch::$studentId';
+
+      if (!forceRecapRefresh && !_studentRecapIsEmpty(existingRecap)) {
+        return MapEntry(key, existingRecap);
+      }
+
+      final recap = await fetchAndSaveRecap(
+        studentname: student['studentName']?.toString() ?? '',
+        studentid: studentId,
+        sectionName: sectionName,
+        branch: branch,
+        sqlBatchOut: recapSqlBatch,
+        writeSql: false,
+        preferCache: !forceRecapRefresh,
+      );
+      return MapEntry(key, recap);
+    },
+    concurrency: supervisorFetchConcurrency,
+  );
+
+  final recapLookup = Map<String, dynamic>.fromEntries(
+    recapByKey.where((e) => e.key.isNotEmpty),
+  );
+
+  final supervisorsList = existingSupervisors.map((supervisor) {
+    final branch = supervisor.supervisorInfo['branchName']?.toString() ?? '';
+    final teachersList = supervisor.teachersList.map((teacher) {
+      final studentsList = teacher.studentsList.map((student) {
+        final studentId = student.studentInfo['studentID']?.toString() ?? '';
+        final key = '$branch::$studentId';
+        final recap = recapLookup[key] ?? student.studentRecap;
+        return Student(
+          studentInfo: student.studentInfo,
+          studentParts: student.studentParts,
+          studentAttendances: student.studentAttendances,
+          studentHomeworks: student.studentHomeworks,
+          studentRecap: Map<String, dynamic>.from(recap),
+        );
+      }).toList();
+
+      return Teacher(
+        teacherInfo: teacher.teacherInfo,
+        studentsNames: studentsList
+            .map((s) => s.studentInfo['studentName']?.toString() ?? '')
+            .toList(),
+        studentsList: studentsList,
+      );
+    }).toList();
+
+    return Supervisor(
+      supervisorInfo: supervisor.supervisorInfo,
+      teachersList: teachersList,
+    );
+  }).toList();
+
+  if (!kIsWeb && recapSqlBatch.isNotEmpty) {
+    await sqlDatabaseHelper.batchInsertRecap(recapSqlBatch);
+  }
+
+  return Director(
+    directorInfo: directorInfo,
+    supervisorsList: supervisorsList,
+  );
+}
+
 Future<Map<String, dynamic>> fetchAndSaveAttendances({
   required String studentID,
   required String sectionName,
+  bool recentYearsOnly = true,
+  bool syncRecapToFirestore = false,
 }) async {
   final Map<String, Map<String, dynamic>> attendanceData = {};
 
@@ -2259,31 +2846,50 @@ Future<Map<String, dynamic>> fetchAndSaveAttendances({
       .doc(studentID)
       .collection('attendance');
 
-  final attendanceSnapshots = await studentAttendanceRef.get();
+  final List<firestore.DocumentSnapshot<Map<String, dynamic>>> docs;
+  if (recentYearsOnly) {
+    docs = await Future.wait(
+      _recentSchoolYears().map((year) => studentAttendanceRef.doc(year.toString()).get()),
+    );
+  } else {
+    final attendanceSnapshots = await studentAttendanceRef.get();
+    if (attendanceSnapshots.docs.isEmpty) return attendanceData;
+    docs = attendanceSnapshots.docs;
+  }
 
-  if (attendanceSnapshots.docs.isEmpty) return attendanceData;
+  final attendanceBatch = <Map<String, dynamic>>[];
 
-  final List<Map<String, dynamic>> attendanceBatch = [];
-
-  for (final doc in attendanceSnapshots.docs) {
+  for (final doc in docs) {
+    if (!doc.exists) continue;
     final year = doc.id;
-    final attendanceMap = doc.data();
+    final attendanceMap = doc.data() ?? {};
 
-    final Map<String, dynamic> attendancesForYear = 
-        attendanceData.putIfAbsent(year, () => {});
+    final attendancesForYear = attendanceData.putIfAbsent(year, () => {});
 
     attendanceMap.forEach((date, isPresent) {
       final attendanceID = '$year-$date';
-
       attendanceBatch.add({
-        'attendanceID': "$attendanceID-$studentID",
+        'attendanceID': '$attendanceID-$studentID',
         'studentID': studentID,
         'date': attendanceID,
         'attendanceText': isPresent.toString(),
       });
-
       attendancesForYear[date] = isPresent;
     });
+
+    if (syncRecapToFirestore && attendanceMap.isNotEmpty) {
+      try {
+        final recapRef = studentAttendanceRef.parent!
+            .collection('recap')
+            .doc(year);
+        await syncAttendanceRecapForYear(
+          recapDocRef: recapRef,
+          attendanceYearMap: attendanceMap,
+        );
+      } catch (e) {
+        debugPrint('Attendance recap sync failed for $studentID/$year: $e');
+      }
+    }
   }
 
   if (!kIsWeb && attendanceBatch.isNotEmpty) {
@@ -2295,21 +2901,33 @@ Future<Map<String, dynamic>> fetchAndSaveAttendances({
 
 // Teacher
 
-Future<Map<String, dynamic>> downloadTeacherDatabase({ required String section, required String teacherName}) async {
+Student? _findExistingStudent(List<Student>? existing, String studentId) {
+  if (existing == null) return null;
+  for (final student in existing) {
+    if (student.studentInfo['studentID'] == studentId) return student;
+  }
+  return null;
+}
+
+Future<Map<String, dynamic>> downloadTeacherDatabase({
+  required String section,
+  required String teacherName,
+  TeacherSyncMode mode = TeacherSyncMode.full,
+  List<Student>? existingStudents,
+  bool clearLocal = false,
+  bool showCompletionToast = false,
+  bool includeHomeworks = false,
+}) async {
   try {
-    // Check internet connectivity
-    final connectivityResult = await Connectivity().checkConnectivity();
-    if (connectivityResult == ConnectivityResult.none) {
+    if (!await hasNetworkConnection()) {
       throw Exception("No internet connection.");
     }
     final startTime = DateTime.now();
 
-    // Clear the local database
-    if (!kIsWeb){
+    if (!kIsWeb && clearLocal) {
       await deleteLocalDatabase();
     }
 
-    // Fetch data from Firestore in parallel
     final queries = await Future.wait([
       firestore.FirebaseFirestore.instance
           .collection('branches')
@@ -2318,12 +2936,7 @@ Future<Map<String, dynamic>> downloadTeacherDatabase({ required String section, 
           .doc(section)
           .collection('teachers')
           .where('name', isEqualTo: teacherName)
-          .get(),
-      firestore.FirebaseFirestore.instance
-          .collection('branches')
-          .doc(globalcurrentuserbranch)
-          .collection('sections')
-          .doc(section)
+          .limit(1)
           .get(),
       firestore.FirebaseFirestore.instance
           .collection('branches')
@@ -2334,17 +2947,14 @@ Future<Map<String, dynamic>> downloadTeacherDatabase({ required String section, 
           .get(),
     ]);
 
-    // Extract snapshots
-    final teacherSnapshot = queries[0] as firestore.QuerySnapshot;
-    final studentsSnapshot = queries[2] as firestore.QuerySnapshot;
+    final teacherSnapshot = queries[0];
+    final studentsSnapshot = queries[1];
 
-    // Validate teacher data
     if (teacherSnapshot.docs.isEmpty) {
       throw Exception("Teacher not found in Firestore.");
     }
     final teacherDoc = teacherSnapshot.docs.first;
 
-    // Build teacher info
     final teacherInfo = {
       'teacherID': teacherDoc.id,
       'teacherName': teacherDoc['name'] ?? '',
@@ -2352,73 +2962,107 @@ Future<Map<String, dynamic>> downloadTeacherDatabase({ required String section, 
       'sectionName': section,
     };
 
-    // Build section info
     final sectionInfo = {
       'sectionName': section,
       'teacherName': teacherDoc['name'].toString(),
       'teacherGender': teacherDoc['gender'].toString(),
-      'supervisorID': "sup", // Modify if necessary
+      'supervisorID': "sup",
     };
 
-    // Batch insert section info into SQLite
-     if (!kIsWeb){
-       await sqlDatabaseHelper.insertSection(sectionInfo);
-     }
-    // Process student data in parallel
-    final studentsData = await Future.wait(studentsSnapshot.docs.map((studentDoc) async {
-            final studentInfo = {
-              'studentID': studentDoc.id,
-              'studentName': studentDoc['name'] ?? '',
-              'birthday': studentDoc['birthday'] ?? '',
-              'studentGender': studentDoc['gender'] ?? '',
-              'sectionName': section,
-              'teacherName': teacherName,
-              'studentPhone': studentDoc['phone'] ?? '',
-            };
-            log(studentInfo.toString());
-
-            // Fetch parts data for each student
-            final partsData = await fetchAndSaveParts(
-              branch: globalcurrentuserbranch,
-              section: section,
-              studentID: studentDoc.id,
-              sqlDatabaseHelper: sqlDatabaseHelper
-            );
-            // Fetch homeworks data for each student
-            final studentHomeworks = await fetchAndSaveHomeworks
-                (studentname: studentDoc['name'] , 
-                  studentid: studentDoc.id,
-                  sectionName: section);
-
-    
-
-            // Fetch attendance data for each student
-
-            final studentAttendances = await fetchAndSaveAttendances
-                (studentID: studentDoc.id, 
-                  sectionName: section);
-   
-            return Student(
-              studentInfo: studentInfo,
-              studentParts: partsData,
-              studentAttendances: studentAttendances,
-              studentHomeworks: studentHomeworks,
-              studentRecap: {},
-
-            );
-    }).toList());
-
-    // Extract student names and batch insert into SQLite
-    final studentNames = studentsData.map<String>((s) => s.studentInfo['studentName']).toList();
-
-    if (!kIsWeb){
-        await sqlDatabaseHelper.batchInsertStudents(studentsData.map((s) => s.studentInfo).toList());
+    if (!kIsWeb) {
+      await sqlDatabaseHelper.insertSection(sectionInfo);
     }
- 
-    // Return the necessary data
-    final endTime = DateTime.now();
-    final executionTime = endTime.difference(startTime);
-    showToast("تم تحديث البيانات في: ${executionTime.inSeconds} ثانية");
+
+    final lightSync = mode == TeacherSyncMode.light;
+    final rosterOnly = mode == TeacherSyncMode.roster;
+
+    final studentsData = await mapConcurrent(
+      studentsSnapshot.docs,
+      (studentDoc) async {
+      final studentInfo = {
+        'studentID': studentDoc.id,
+        'studentName': studentDoc['name'] ?? '',
+        'birthday': studentDoc['birthday'] ?? '',
+        'studentGender': studentDoc['gender'] ?? '',
+        'sectionName': section,
+        'teacherName': teacherName,
+        'studentPhone': studentDoc['phone'] ?? '',
+      };
+
+      final existing =
+          _findExistingStudent(existingStudents, studentDoc.id);
+
+      if (rosterOnly) {
+        return Student(
+          studentInfo: studentInfo,
+          studentParts: existing?.studentParts ?? {},
+          studentAttendances: existing?.studentAttendances ?? {},
+          studentHomeworks: existing?.studentHomeworks ?? {},
+          studentRecap: existing?.studentRecap ?? {},
+        );
+      }
+
+      if (lightSync) {
+        final attendances = await fetchAndSaveAttendances(
+          studentID: studentDoc.id,
+          sectionName: section,
+        );
+        return Student(
+          studentInfo: studentInfo,
+          studentParts: existing?.studentParts ?? {},
+          studentAttendances: attendances,
+          studentHomeworks: existing?.studentHomeworks ?? {},
+          studentRecap: existing?.studentRecap ?? {},
+        );
+      }
+
+      final recapFuture = fetchAndSaveRecap(
+        studentname: studentDoc['name'] ?? '',
+        studentid: studentDoc.id,
+        sectionName: section,
+        branch: globalcurrentuserbranch,
+      );
+      final attendanceFuture = fetchAndSaveAttendances(
+        studentID: studentDoc.id,
+        sectionName: section,
+      );
+      final homeworkFuture = includeHomeworks
+          ? fetchAndSaveHomeworks(
+              studentname: studentDoc['name'],
+              studentid: studentDoc.id,
+              sectionName: section,
+            )
+          : Future<Map<String, dynamic>>.value(existing?.studentHomeworks ?? {});
+
+      final syncResults = await Future.wait([
+        recapFuture,
+        homeworkFuture,
+        attendanceFuture,
+      ]);
+
+      return Student(
+        studentInfo: studentInfo,
+        studentParts: existing?.studentParts ?? {},
+        studentAttendances: syncResults[2],
+        studentHomeworks: syncResults[1],
+        studentRecap: syncResults[0],
+      );
+    },
+    );
+
+    final studentNames =
+        studentsData.map<String>((s) => s.studentInfo['studentName']).toList();
+
+    if (!kIsWeb) {
+      await sqlDatabaseHelper.batchInsertStudents(
+        studentsData.map((s) => s.studentInfo).toList(),
+      );
+    }
+
+    if (showCompletionToast) {
+      final executionTime = DateTime.now().difference(startTime);
+      showToast("تم تحديث البيانات في: ${executionTime.inSeconds} ثانية");
+    }
 
     return {
       'teacherInfo': teacherInfo,
@@ -2433,225 +3077,344 @@ Future<Map<String, dynamic>> downloadTeacherDatabase({ required String section, 
 
 // Supervisor
 
-Future<Map<String, dynamic>> downloadSupervisorDatabase() async {
+Student? _findExistingSupervisorStudent(
+  List<Teacher>? existingTeachers,
+  String sectionName,
+  String studentId,
+) {
+  if (existingTeachers == null) return null;
+  for (final teacher in existingTeachers) {
+    final teacherSection = teacher.teacherInfo['sectionName']?.toString();
+    if (teacherSection != null &&
+        teacherSection.isNotEmpty &&
+        teacherSection != sectionName) {
+      continue;
+    }
+    for (final student in teacher.studentsList) {
+      if (student.studentInfo['studentID']?.toString() == studentId) {
+        return student;
+      }
+    }
+  }
+  return null;
+}
+
+Future<Map<String, dynamic>> downloadSupervisorDatabase({
+  SupervisorSyncMode mode = SupervisorSyncMode.full,
+  List<Teacher>? existingTeachers,
+  bool clearLocal = false,
+  bool showCompletionToast = false,
+  bool forceRecapRefresh = false,
+}) async {
   try {
-    // Step 1: Check internet connectivity / clear last database
-    final connectivityResult = await Connectivity().checkConnectivity();
-    if (connectivityResult == ConnectivityResult.none) {
+    if (!await hasNetworkConnection()) {
       throw Exception("No internet connection.");
     }
-    if(!kIsWeb) {
+    final startTime = DateTime.now();
+
+    if (!kIsWeb && clearLocal) {
       await deleteLocalDatabase();
     }
-  
-    // Step 2 : Fetch supervisor and section data in parallel
-    final queries = await Future.wait([
-      firestore.FirebaseFirestore.instance
-          .collection('branches')
-          .doc(globalcurrentuserbranch)
-          .collection('supervisors')
-          .get(),
-      firestore.FirebaseFirestore.instance
-          .collection('branches')
-          .doc(globalcurrentuserbranch)
-          .collection('sections')
-          .get(),
-    ]);
-    final supervisorSnapshot = queries[0] as firestore.QuerySnapshot;
-    final sectionsSnapshot = queries[1] as firestore.QuerySnapshot;
+
+    final supervisorName = globalcurrentusername;
+    final supervisorSnapshot = await firestore.FirebaseFirestore.instance
+        .collection('branches')
+        .doc(globalcurrentuserbranch)
+        .collection('supervisors')
+        .where('name', isEqualTo: supervisorName)
+        .limit(1)
+        .get();
+
     if (supervisorSnapshot.docs.isEmpty) {
       throw Exception("Supervisor not found in Firestore.");
     }
+
     final supervisorDoc = supervisorSnapshot.docs.first;
-    final supervisorInfo = {             
+    final supervisorInfo = {
       'supervisorID': supervisorDoc.id,
       'supervisorName': supervisorDoc['name'] ?? '',
-      'branchName' : globalcurrentuserbranch,
-      'directorID': globalcurrentuserbranch, 
+      'branchName': globalcurrentuserbranch,
+      'directorID': globalcurrentuserbranch,
     };
-    // step 3 Insert supervisor data into SQLite
-    if (!kIsWeb){
-    await sqlDatabaseHelper.insertSupervisor(supervisorInfo);
-    }
-    // Step 4: Fetch teachers and students for all sections in parallel
-    final sectionFetches = sectionsSnapshot.docs.map((sectionDoc) async {
-      final sectionName = sectionDoc.id;
 
-      // Fetch teachers and students concurrently
-      final teacherFetch = firestore.FirebaseFirestore.instance
-          .collection('branches')
-          .doc(globalcurrentuserbranch)
-          .collection('sections')
-          .doc(sectionName)
-          .collection('teachers')
-          .get();
-
-      final studentFetch = firestore.FirebaseFirestore.instance
-          .collection('branches')
-          .doc(globalcurrentuserbranch)
-          .collection('sections')
-          .doc(sectionName)
-          .collection('students')
-          .get();
-
-      final queries = await Future.wait([teacherFetch, studentFetch]);
-
-      final teachersSnapshot = queries[0] as firestore.QuerySnapshot;
-      final studentsSnapshot = queries[1] as firestore.QuerySnapshot;
-
-      // Map teachers to a list
-      final teachers = teachersSnapshot.docs.map((teacherDoc) {
-        return {
-          'teacherID': teacherDoc.id,
-          'teacherName': teacherDoc['name'] ?? 'unknown',
-          'teacherGender': teacherDoc['gender'] ?? 'unknown',
-          'sectionName': sectionName,
-
-        };
-      }).toList();
-
-      // Map students to a list
-      final students = studentsSnapshot.docs.map((studentDoc) {
-        return {
-          'studentID': studentDoc.id,
-          'studentName': studentDoc['name'] ?? '',
-          'birthday': studentDoc['birthday'] ?? '',
-          'studentGender': studentDoc['gender'] ?? '',
-          'sectionName': sectionName,
-          'teacherName': 'unknown', // Placeholder for now
-          'studentPhone': studentDoc['phone'] ?? '',
-        };
-      }).toList();
-
-      // Assign teacherName to students
-      for (var student in students) {
-        if (teachers.isNotEmpty) {
-          // If there are multiple teachers, assign based on your specific criteria
-          student['teacherName'] = teachers.first['teacherName'] ?? 'unknown';
-        }
+    if (mode == SupervisorSyncMode.recapOnly) {
+      if (existingTeachers == null || existingTeachers.isEmpty) {
+        throw Exception('No existing supervisor data for recap sync.');
       }
+      return _downloadSupervisorRecapOnly(
+        existingTeachers: existingTeachers,
+        supervisorInfo: supervisorInfo,
+        showCompletionToast: showCompletionToast,
+        startTime: startTime,
+        forceRecapRefresh: forceRecapRefresh,
+      );
+    }
 
-      return {
-        'sectionName': sectionName,
-        'teachers': teachers,
-        'students': students,
-      };
-    }).toList();
+    if (!kIsWeb) {
+      await sqlDatabaseHelper.insertSupervisor(supervisorInfo);
+    }
 
-    final sectionData = await Future.wait(sectionFetches);
+    final lightSync = mode == SupervisorSyncMode.light;
 
-    // Step 5: Prepare data for batch insertion
+    final sectionsSnapshot = await firestore.FirebaseFirestore.instance
+        .collection('branches')
+        .doc(globalcurrentuserbranch)
+        .collection('sections')
+        .get();
+
+    final sectionData = await mapConcurrent(
+      sectionsSnapshot.docs,
+      (sectionDoc) async {
+        final sectionName = sectionDoc.id;
+
+        final rosterQueries = await Future.wait([
+          firestore.FirebaseFirestore.instance
+              .collection('branches')
+              .doc(globalcurrentuserbranch)
+              .collection('sections')
+              .doc(sectionName)
+              .collection('teachers')
+              .get(),
+          firestore.FirebaseFirestore.instance
+              .collection('branches')
+              .doc(globalcurrentuserbranch)
+              .collection('sections')
+              .doc(sectionName)
+              .collection('students')
+              .get(),
+        ]);
+
+        final teachersSnapshot = rosterQueries[0];
+        final studentsSnapshot = rosterQueries[1];
+
+        final teachers = teachersSnapshot.docs.map((teacherDoc) {
+          return {
+            'teacherID': teacherDoc.id,
+            'teacherName': teacherDoc['name'] ?? 'unknown',
+            'teacherGender': teacherDoc['gender'] ?? 'unknown',
+            'sectionName': sectionName,
+          };
+        }).toList();
+
+        final students = studentsSnapshot.docs.map((studentDoc) {
+          return {
+            'studentID': studentDoc.id,
+            'studentName': studentDoc['name'] ?? '',
+            'birthday': studentDoc['birthday'] ?? '',
+            'studentGender': studentDoc['gender'] ?? '',
+            'sectionName': sectionName,
+            'teacherName': teachers.isNotEmpty
+                ? teachers.first['teacherName'] ?? 'unknown'
+                : 'unknown',
+            'studentPhone': studentDoc['phone'] ?? '',
+          };
+        }).toList();
+
+        return {
+          'sectionName': sectionName,
+          'teachers': teachers,
+          'students': students,
+        };
+      },
+      concurrency: supervisorFetchConcurrency,
+    );
+
     final sectionInfoBatch = <Map<String, dynamic>>[];
     final studentInfoBatch = <Map<String, dynamic>>[];
-    final recapDataBatch = <Map<String, dynamic>>[];
+    final recapSqlBatch = <Map<String, dynamic>>[];
 
-    List<Teacher> teacherList = [];
-  
-    // Step 6: Process sections, teachers, students, and recap in parallel
-
-    final sectionProcessing = sectionData.map((section) async {
-      final sectionName = section['sectionName'] as String;
+    final studentJobs = <Map<String, dynamic>>[];
+    for (final section in sectionData) {
       final teachers = section['teachers'] as List<dynamic>;
       final students = section['students'] as List<dynamic>;
-      // For each teacher, process their students and parts
-        sectionInfoBatch.add({
-          'sectionName': sectionName,
-          'teacherName': teachers[0]['teacherName'],
-          'teacherGender': teachers[0]['teacherGender'],
-          'supervisorID': supervisorDoc.id,
+      if (teachers.isEmpty) continue;
+
+      sectionInfoBatch.add({
+        'sectionName': section['sectionName'],
+        'teacherName': teachers[0]['teacherName'],
+        'teacherGender': teachers[0]['teacherGender'],
+        'supervisorID': supervisorDoc.id,
+      });
+
+      for (final rawStudent in students) {
+        studentJobs.add({
+          'sectionName': section['sectionName'],
+          'teacher': teachers[0],
+          'student': rawStudent,
         });
-
-        List<String> studentNames = [];
-        List<Student> studentsList = [];
-
-        // Parallel fetching of student parts and data
-        final studentFetches = students.map((student) async {
-           
-          if (student != null && student.isNotEmpty) {
-              studentInfoBatch.add({
-                'studentID': student['studentID'],
-                'studentName': student['studentName'],
-                'birthday': student['birthday'],
-                'studentGender': student['studentGender'],
-                'sectionName': sectionName,
-                'teacherName': teachers[0]['teacherName'],
-                'studentPhone': student['studentPhone'],
-              });
-
-            // Fetch and save parts for the student concurrently
-            final recapData = await fetchAndSaveRecap(
-                studentid: student['studentID'],
-                studentname: student['studentName'],
-                sectionName: sectionName,
-                branch: globalcurrentuserbranch,
-              );
-            // Create a Student object and add to the studentsList
-            studentsList.add(
-              Student(
-              studentInfo: student,
-              studentParts: {},
-              studentAttendances: {},
-              studentHomeworks :{},
-              studentRecap : recapData,
-            ));
-            studentNames.add(student['studentName']);
-          }
-          
-        });
-
-        // Run all student fetches concurrently for the current teacher
-        await Future.wait(studentFetches);
-        teacherList.add(Teacher(
-          teacherInfo: teachers[0],
-          studentsNames: List<String>.from(studentNames),
-          studentsList: studentsList,
-        ));
-      
-    }).toList();
-
-    // Run all section processing concurrently
-    await Future.wait(sectionProcessing);
-
-    // Step 7: Perform batch inserts
-    if (!kIsWeb){
-    await Future.wait([
-      sqlDatabaseHelper.batchInsertSections(sectionInfoBatch),
-      sqlDatabaseHelper.batchInsertStudents(studentInfoBatch),
-      sqlDatabaseHelper.batchInsertRecap(recapDataBatch),
-    ]);
+      }
     }
 
-    // Return the supervisor information with the teachers list
+    final builtStudents = await mapConcurrent(
+      studentJobs,
+      (job) async {
+        final sectionName = job['sectionName']?.toString() ?? '';
+        final teacher = Map<String, dynamic>.from(job['teacher'] as Map);
+        final student = Map<String, dynamic>.from(job['student'] as Map);
+        if (student.isEmpty) return null;
+
+        studentInfoBatch.add({
+          'studentID': student['studentID'],
+          'studentName': student['studentName'],
+          'birthday': student['birthday'],
+          'studentGender': student['studentGender'],
+          'sectionName': sectionName,
+          'teacherName': teacher['teacherName'],
+          'studentPhone': student['studentPhone'],
+        });
+
+        final existing = _findExistingSupervisorStudent(
+          existingTeachers,
+          sectionName,
+          student['studentID']?.toString() ?? '',
+        );
+
+        Map<String, dynamic> recapData;
+        if (lightSync) {
+          recapData = Map<String, dynamic>.from(existing?.studentRecap ?? {});
+        } else if (!_studentRecapIsEmpty(existing?.studentRecap)) {
+          recapData = Map<String, dynamic>.from(existing!.studentRecap);
+        } else {
+          recapData = await fetchAndSaveRecap(
+            studentname: student['studentName']?.toString() ?? '',
+            studentid: student['studentID']?.toString() ?? '',
+            sectionName: sectionName,
+            branch: globalcurrentuserbranch,
+            sqlBatchOut: recapSqlBatch,
+            writeSql: false,
+          );
+        }
+
+        return {
+          'sectionName': sectionName,
+          'teacher': teacher,
+          'student': Student(
+            studentInfo: student,
+            studentParts: {},
+            studentAttendances: {},
+            studentHomeworks: {},
+            studentRecap: recapData,
+          ),
+        };
+      },
+      concurrency: supervisorFetchConcurrency,
+    );
+
+    final teachersBySection = <String, Teacher>{};
+    for (final built in builtStudents) {
+      if (built == null) continue;
+
+      final sectionName = built['sectionName'] as String;
+      final teacher = Map<String, dynamic>.from(built['teacher'] as Map);
+      final student = built['student'] as Student;
+
+      final existingTeacher = teachersBySection[sectionName];
+      if (existingTeacher == null) {
+        teachersBySection[sectionName] = Teacher(
+          teacherInfo: teacher,
+          studentsNames: [student.studentInfo['studentName']?.toString() ?? ''],
+          studentsList: [student],
+        );
+      } else {
+        existingTeacher.studentsList.add(student);
+        existingTeacher.studentsNames.add(
+          student.studentInfo['studentName']?.toString() ?? '',
+        );
+      }
+    }
+
+    final teacherList = teachersBySection.values.toList();
+
+    if (!kIsWeb) {
+      await Future.wait([
+        sqlDatabaseHelper.batchInsertSections(sectionInfoBatch),
+        sqlDatabaseHelper.batchInsertStudents(studentInfoBatch),
+        if (recapSqlBatch.isNotEmpty)
+          sqlDatabaseHelper.batchInsertRecap(recapSqlBatch),
+      ]);
+    }
+
+    if (showCompletionToast) {
+      final executionTime = DateTime.now().difference(startTime);
+      showToast('تم تحديث البيانات في: ${executionTime.inSeconds} ثانية');
+    }
+
     return {
       'teachersList': teacherList,
       'supervisorInfo': supervisorInfo,
     };
   } catch (e) {
-showToast("خطأ في تحميل البيانات : $e");
-
+    showToast("خطأ في تحميل البيانات : $e");
     rethrow;
   }
 }
 
 // Director
-// BU
 
-Future<Director> downloadDirectorDatabase() async {
+Student? _findExistingDirectorStudent(
+  List<Supervisor>? existingSupervisors,
+  String branchName,
+  String sectionName,
+  String studentId,
+) {
+  if (existingSupervisors == null) return null;
+  for (final supervisor in existingSupervisors) {
+    if (supervisor.supervisorInfo['branchName']?.toString() != branchName) {
+      continue;
+    }
+    for (final teacher in supervisor.teachersList) {
+      if (teacher.teacherInfo['sectionName']?.toString() != sectionName) {
+        continue;
+      }
+      for (final student in teacher.studentsList) {
+        if (student.studentInfo['studentID']?.toString() == studentId) {
+          return student;
+        }
+      }
+    }
+  }
+  return null;
+}
 
+Future<Director> downloadDirectorDatabase({
+  DirectorSyncMode mode = DirectorSyncMode.light,
+  List<Supervisor>? existingSupervisors,
+  Map<String, dynamic>? existingDirectorInfo,
+  bool clearLocal = false,
+  bool showCompletionToast = false,
+  bool forceRecapRefresh = false,
+}) async {
   try {
-    // Step 1: Check internet connectivity and clear local database if necessary
-    final connectivityResult = await Connectivity().checkConnectivity();
-    if (connectivityResult == ConnectivityResult.none) {
+    if (!await hasNetworkConnection()) {
       throw Exception("No internet connection.");
     }
-    
-    if (!kIsWeb) {
+    final startTime = DateTime.now();
+    final directorName = globalcurrentusername;
+
+    if (mode == DirectorSyncMode.recapOnly) {
+      if (existingSupervisors == null || existingSupervisors.isEmpty) {
+        throw Exception("No existing director data for recap sync.");
+      }
+      if (existingDirectorInfo == null || existingDirectorInfo.isEmpty) {
+        throw Exception("Director info required for recap sync.");
+      }
+      return _downloadDirectorRecapOnly(
+        existingSupervisors: existingSupervisors,
+        directorInfo: existingDirectorInfo,
+        forceRecapRefresh: forceRecapRefresh,
+      );
+    }
+
+    if (!kIsWeb && clearLocal) {
       await deleteLocalDatabase();
     }
 
-    // Step 2: Fetch directors and branches data in parallel
     final queries = await Future.wait([
-      firestore.FirebaseFirestore.instance.collection('directors').get(),
+      firestore.FirebaseFirestore.instance
+          .collection('directors')
+          .where('name', isEqualTo: directorName)
+          .limit(1)
+          .get(),
       firestore.FirebaseFirestore.instance.collection('branches').get(),
     ]);
 
@@ -2659,199 +3422,222 @@ Future<Director> downloadDirectorDatabase() async {
     final branchesSnapshot = queries[1] as firestore.QuerySnapshot;
 
     if (directorsSnapshot.docs.isEmpty) {
-      throw Exception("No directors found.");
+      throw Exception("Director not found in Firestore.");
     }
 
     if (branchesSnapshot.docs.isEmpty) {
       throw Exception("No branches found in Firestore.");
     }
 
-    // Select the first director (modify if multiple directors need to be processed)
-    final director = directorsSnapshot.docs.first;
+    final directorDoc = directorsSnapshot.docs.first;
     final directorInfo = {
-      'directorID': director.id,
-      'directorName': director['name'],
+      'directorID': directorDoc.id,
+      'directorName': directorDoc['name'],
     };
 
     if (!kIsWeb) {
       await sqlDatabaseHelper.insertDirector(directorInfo);
     }
 
-    List<Supervisor> supervisorsList = [];
+    final lightSync = mode == DirectorSyncMode.light;
     final supervisorInfoBatch = <Map<String, dynamic>>[];
     final sectionInfoBatch = <Map<String, dynamic>>[];
     final studentInfoBatch = <Map<String, dynamic>>[];
-    final teacherInfoBatch = <Map<String, dynamic>>[];
-    final recapDataBatch = <Map<String, dynamic>>[];
 
-    // Step 3: Process all branches concurrently
-    final branchTasks = branchesSnapshot.docs.map((branchDoc) async {
-      final branchName = branchDoc.id;
-      // Fetch supervisors and sections in parallel for the branch
-      final queries = await Future.wait([
-        firestore.FirebaseFirestore.instance
-            .collection('branches')
-            .doc(branchName)
-            .collection('supervisors')
-            .get(),
-        firestore.FirebaseFirestore.instance
-            .collection('branches')
-            .doc(branchName)
-            .collection('sections')
-            .get(),
-      ]);
+    final branchSupervisors = await mapConcurrent(
+      branchesSnapshot.docs,
+      (branchDoc) async {
+        final branchName = branchDoc.id;
 
-      final supervisorSnapshot = queries[0] as firestore.QuerySnapshot;
-      final sectionSnapshot = queries[1] as firestore.QuerySnapshot;
+        final branchQueries = await Future.wait([
+          firestore.FirebaseFirestore.instance
+              .collection('branches')
+              .doc(branchName)
+              .collection('supervisors')
+              .get(),
+          firestore.FirebaseFirestore.instance
+              .collection('branches')
+              .doc(branchName)
+              .collection('sections')
+              .get(),
+        ]);
 
-      if (supervisorSnapshot.docs.isEmpty || sectionSnapshot.docs.isEmpty) return;
+        final supervisorSnapshot = branchQueries[0] as firestore.QuerySnapshot;
+        final sectionSnapshot = branchQueries[1] as firestore.QuerySnapshot;
 
-      List<Teacher> teacherList = [];
+        if (supervisorSnapshot.docs.isEmpty || sectionSnapshot.docs.isEmpty) {
+          return <Supervisor>[];
+        }
 
-      // Process all supervisors in parallel
-      bool firstSupervisorDone = false;
+        final sectionData = await mapConcurrent(
+          sectionSnapshot.docs,
+          (sectionDoc) async {
+            final sectionName = sectionDoc.id;
 
-final supervisorTasks = supervisorSnapshot.docs.map((supervisorDoc) async {
-  final supervisorID = supervisorDoc.id;
-  final supervisorName = supervisorDoc['name'] ?? '';
+            final rosterQueries = await Future.wait([
+              firestore.FirebaseFirestore.instance
+                  .collection('branches')
+                  .doc(branchName)
+                  .collection('sections')
+                  .doc(sectionName)
+                  .collection('teachers')
+                  .get(),
+              firestore.FirebaseFirestore.instance
+                  .collection('branches')
+                  .doc(branchName)
+                  .collection('sections')
+                  .doc(sectionName)
+                  .collection('students')
+                  .get(),
+            ]);
 
-  supervisorInfoBatch.add({
-    'supervisorID': supervisorID,
-    'supervisorName': supervisorName,
-    'branchName': branchName,
-    'directorID': director.id,
-  });
+            final teachersSnapshot = rosterQueries[0] as firestore.QuerySnapshot;
+            final studentsSnapshot = rosterQueries[1] as firestore.QuerySnapshot;
 
-  List<Teacher> teacherList = [];
+            if (teachersSnapshot.docs.isEmpty || studentsSnapshot.docs.isEmpty) {
+              return null;
+            }
 
-  if (!firstSupervisorDone) {
-    // ✅ Ne traiter les sections, enseignants et étudiants qu’une seule fois
-    final sectionTasks = sectionSnapshot.docs.map((sectionDoc) async {
-      final sectionName = sectionDoc.id;
+            final firstTeacher = teachersSnapshot.docs.first;
+            final teacherInfo = {
+              'teacherID': firstTeacher.id,
+              'teacherName': firstTeacher['name'] ?? 'unknown',
+              'teacherGender': firstTeacher['gender'] ?? 'unknown',
+              'sectionName': sectionName,
+            };
 
-      final queries = await Future.wait([
-        firestore.FirebaseFirestore.instance
-            .collection('branches')
-            .doc(branchName)
-            .collection('sections')
-            .doc(sectionName)
-            .collection('teachers')
-            .get(),
-        firestore.FirebaseFirestore.instance
-            .collection('branches')
-            .doc(branchName)
-            .collection('sections')
-            .doc(sectionName)
-            .collection('students')
-            .get(),
-      ]);
+            final students = studentsSnapshot.docs.map((studentDoc) {
+              return {
+                'studentID': studentDoc.id,
+                'studentName': studentDoc['name'] ?? '',
+                'birthday': studentDoc['birthday'] ?? '',
+                'studentGender': studentDoc['gender'] ?? '',
+                'sectionName': sectionName,
+                'teacherName': firstTeacher['name'] ?? 'unknown',
+                'studentPhone': studentDoc['phone'] ?? '',
+              };
+            }).toList();
 
-      final teachersSnapshot = queries[0] as firestore.QuerySnapshot;
-      final studentsSnapshot = queries[1] as firestore.QuerySnapshot;
-
-      if (teachersSnapshot.docs.isEmpty || studentsSnapshot.docs.isEmpty) return;
-
-      final firstTeacher = teachersSnapshot.docs.first;
-
-      final teacherInfo = {
-        'teacherID': firstTeacher.id,
-        'teacherName': firstTeacher['name'] ?? 'unknown',
-        'teacherGender': firstTeacher['gender'] ?? 'unknown',
-        'sectionName': sectionName,
-        'supervisorID': supervisorID,
-      };
-
-      teacherInfoBatch.add(teacherInfo);
-      sectionInfoBatch.add({
-        'sectionName': sectionName,
-        'teacherName': firstTeacher['name'] ?? 'unknown',
-        'teacherGender': firstTeacher['gender'] ?? 'unknown',
-        'supervisorID': supervisorID,
-      });
-
-      List<Student> studentsList = [];
-
-      final studentTasks = studentsSnapshot.docs.map((studentDoc) async {
-        final studentID = studentDoc.id;
-
-        if (studentInfoBatch.any((s) => s['studentID'] == studentID)) return;
-
-        final studentInfo = {
-          'studentID': studentID,
-          'studentName': studentDoc['name'] ?? '',
-          'birthday': studentDoc['birthday'] ?? '',
-          'studentGender': studentDoc['gender'] ?? '',
-          'sectionName': sectionName,
-          'teacherName': firstTeacher['name'] ?? 'unknown',
-          'studentPhone': studentDoc['phone'] ?? '',
-        };
-
-        studentInfoBatch.add(studentInfo);
-
-        final recapData = await fetchAndSaveRecap(
-          studentid: studentID,
-          studentname: studentDoc['name'] ?? '',
-          sectionName: sectionName,
-          branch: branchName,
+            return {
+              'sectionName': sectionName,
+              'teacherInfo': teacherInfo,
+              'students': students,
+            };
+          },
         );
 
-        recapDataBatch.add(recapData);
+        final branchTeachers = <Teacher>[];
+        final primarySupervisorId = supervisorSnapshot.docs.first.id;
 
-        studentsList.add(Student(
-          studentInfo: studentInfo,
-          studentParts: {},
-          studentAttendances: {},
-          studentHomeworks: {},
-          studentRecap: recapData,
-        ));
-      }).toList();
+        for (final section in sectionData) {
+          if (section == null) continue;
 
-      await Future.wait(studentTasks);
+          final sectionName = section['sectionName'] as String;
+          final teacherInfo =
+              Map<String, dynamic>.from(section['teacherInfo'] as Map);
+          final students = section['students'] as List<dynamic>;
 
-      if (studentsList.isNotEmpty) {
-  teacherInfoBatch.add(teacherInfo);
-  sectionInfoBatch.add({
-    'sectionName': sectionName,
-    'teacherName': firstTeacher['name'] ?? 'unknown',
-    'teacherGender': firstTeacher['gender'] ?? 'unknown',
-    'supervisorID': supervisorID,
-  });
+          sectionInfoBatch.add({
+            'sectionName': sectionName,
+            'teacherName': teacherInfo['teacherName'],
+            'teacherGender': teacherInfo['teacherGender'],
+            'supervisorID': primarySupervisorId,
+          });
 
-  teacherList.add(Teacher(
-    teacherInfo: teacherInfo,
-    studentsNames: studentsList
-        .map((s) => s.studentInfo['studentName']?.toString() ?? '')
-        .toList(),
-    studentsList: studentsList,
-  ));
-}
+          final studentNames = <String>[];
+          final studentsList = <Student>[];
 
-    }).toList();
+          final builtStudents = await mapConcurrent(
+            students,
+            (rawStudent) async {
+              final student = Map<String, dynamic>.from(rawStudent as Map);
+              if (student.isEmpty) return null;
 
-    await Future.wait(sectionTasks);
+              studentInfoBatch.add(student);
 
-    // ✅ Marquer que le premier superviseur est traité
-    firstSupervisorDone = true;
-  }
+              final existing = _findExistingDirectorStudent(
+                existingSupervisors,
+                branchName,
+                sectionName,
+                student['studentID']?.toString() ?? '',
+              );
 
-  supervisorsList.add(Supervisor(
-    teachersList: teacherList,
-    supervisorInfo: {
-      'supervisorID': supervisorID,
-      'supervisorName': supervisorName,
-      'branchName': branchName,
-      'directorID': director.id,
-    },
-  ));
-}).toList();
+              Map<String, dynamic> recapData;
+              if (lightSync) {
+                recapData =
+                    Map<String, dynamic>.from(existing?.studentRecap ?? {});
+              } else {
+                recapData = await fetchAndSaveRecap(
+                  studentid: student['studentID'],
+                  studentname: student['studentName'],
+                  sectionName: sectionName,
+                  branch: branchName,
+                );
+              }
 
-await Future.wait(supervisorTasks);
+              return Student(
+                studentInfo: student,
+                studentParts: {},
+                studentAttendances: {},
+                studentHomeworks: {},
+                studentRecap: recapData,
+              );
+            },
+          );
 
-    }).toList();
+          for (final student in builtStudents) {
+            if (student == null) continue;
+            studentsList.add(student);
+            studentNames.add(student.studentInfo['studentName']?.toString() ?? '');
+          }
 
-    await Future.wait(branchTasks);
+          if (studentsList.isNotEmpty) {
+            branchTeachers.add(
+              Teacher(
+                teacherInfo: teacherInfo,
+                studentsNames: List<String>.from(studentNames),
+                studentsList: studentsList,
+              ),
+            );
+          }
+        }
 
-    // Step 4: Perform batch inserts into SQLite
+        final supervisorsForBranch = <Supervisor>[];
+        var firstSupervisor = true;
+        for (final supervisorDoc in supervisorSnapshot.docs) {
+          final supervisorID = supervisorDoc.id;
+          final supervisorName = supervisorDoc['name'] ?? '';
+
+          supervisorInfoBatch.add({
+            'supervisorID': supervisorID,
+            'supervisorName': supervisorName,
+            'branchName': branchName,
+            'directorID': directorDoc.id,
+          });
+
+          supervisorsForBranch.add(
+            Supervisor(
+              teachersList: firstSupervisor
+                  ? List<Teacher>.from(branchTeachers)
+                  : [],
+              supervisorInfo: {
+                'supervisorID': supervisorID,
+                'supervisorName': supervisorName,
+                'branchName': branchName,
+                'directorID': directorDoc.id,
+              },
+            ),
+          );
+          firstSupervisor = false;
+        }
+
+        return supervisorsForBranch;
+      },
+    );
+
+    final supervisorsList =
+        branchSupervisors.expand((supervisors) => supervisors).toList();
+
     if (!kIsWeb) {
       await Future.wait([
         sqlDatabaseHelper.batchInsertSupervisors(supervisorInfoBatch),
@@ -2859,6 +3645,12 @@ await Future.wait(supervisorTasks);
         sqlDatabaseHelper.batchInsertStudents(studentInfoBatch),
       ]);
     }
+
+    if (showCompletionToast) {
+      final executionTime = DateTime.now().difference(startTime);
+      showToast('تم تحديث البيانات في: ${executionTime.inSeconds} ثانية');
+    }
+
     return Director(
       supervisorsList: supervisorsList,
       directorInfo: directorInfo,

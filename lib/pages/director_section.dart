@@ -1,8 +1,8 @@
 
 import 'package:flutter/material.dart';
 import '../static_classes.dart';
+import '../common_functions.dart';
 import 'supervisor_detailedsection.dart';
-import '../widget/supervisor_card.dart';
 
 import 'modify_password.dart';
 import '../widget/supervisor_topmenu.dart';
@@ -26,6 +26,7 @@ class _DirSectionsPageState extends State<DirSectionsPage> {
   // List<Teacher> teachersList = [];
   TextEditingController _searchController = TextEditingController();
   String searchQuery = '';
+  String selectedGender = 'all';
   List<Teacher> filteredTeachers = [];
   ScrollController _scrollController = ScrollController();
   List<String> branchNames = [];
@@ -46,6 +47,7 @@ class _DirSectionsPageState extends State<DirSectionsPage> {
 
     filteredTeachers = widget.director.supervisorsList
     .expand((supervisor) => supervisor.teachersList ) // Ensure it's a list of Teachers
+    .where((teacher) => teacherVisibleForGenderFilter(teacher, selectedGender))
     .toList();
 
       }
@@ -78,7 +80,7 @@ class _DirSectionsPageState extends State<DirSectionsPage> {
                             modifyPassword(context,  widget.directorName, "section");
                           },
                           logout: (directorID) {
-                            
+                            logout(directorID);
                           },
                           showBackArrow: true, // Set to true if you want the back arrow
                           onBackPressed: () {
@@ -161,7 +163,18 @@ class _DirSectionsPageState extends State<DirSectionsPage> {
         ),
                     
                   ),
-                  
+                  SizedBox(height: 10),
+
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      _genderChip('الكل', 'all'),
+                      const SizedBox(width: 8),
+                      _genderChip('ذكور', 'ذكر'),
+                      const SizedBox(width: 8),
+                      _genderChip('إناث', 'أنثى'),
+                    ],
+                  ),
                   SizedBox(height: 10),
 
                   // Search Bar
@@ -226,7 +239,8 @@ class _DirSectionsPageState extends State<DirSectionsPage> {
                                             teacherName : teacher.teacherInfo['teacherName'],
                                             directorName: widget.directorName,
                                             usertype: "director",
-                                            ),
+                                            genderFilter: selectedGender,
+                                          ),
                                           ),
                                         );
                                       }
@@ -307,7 +321,10 @@ class _DirSectionsPageState extends State<DirSectionsPage> {
                                                           ),
                                                         ),
                                                         Text(
-                                                          teacher.studentsList.length.toString(),
+                                                          teacherStudentCountForGender(
+                                                            teacher,
+                                                            selectedGender,
+                                                          ).toString(),
                                                           style: const TextStyle(
                                                             fontSize: 16,
                                                             fontWeight: FontWeight.bold,
@@ -363,6 +380,9 @@ void _filterSectionsDirector(String query, selectedBranch) {
           }
         })
         .where((teacher) {
+          if (!teacherVisibleForGenderFilter(teacher, selectedGender)) {
+            return false;
+          }
           // Filter teachers by the search query
           String sectionName = teacher.teacherInfo['sectionName'] ?? '';
           String teacherName = teacher.teacherInfo['teacherName'] ?? '';
@@ -371,5 +391,24 @@ void _filterSectionsDirector(String query, selectedBranch) {
         .toList();
   });
 }
+
+  Widget _genderChip(String label, String value) {
+    final selected = selectedGender == value;
+    return ChoiceChip(
+      label: Text(label),
+      selected: selected,
+      onSelected: (_) {
+        setState(() {
+          selectedGender = value;
+          _filterSectionsDirector(_searchController.text, selectedBranch);
+        });
+      },
+      selectedColor: const Color(0xFF00796B),
+      labelStyle: TextStyle(
+        color: selected ? Colors.white : Colors.black87,
+        fontWeight: FontWeight.w600,
+      ),
+    );
+  }
   
 }

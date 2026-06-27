@@ -1,9 +1,7 @@
 import 'package:flutter/material.dart';
-import 'package:flutterdour/common_functions.dart';
 import 'package:flutterdour/static_classes.dart';
-import '../pages/student_grade.dart';
-import '../pages/student_main.dart';
-import '../pages/teacher_main.dart';
+import '../app_theme.dart';
+import '../pages/messages_page.dart';
 
 class TopMenu extends StatelessWidget {
   final String usertype;
@@ -37,14 +35,18 @@ class TopMenu extends StatelessWidget {
     final isStudent = usertype == "طالب";
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.primary,
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          colors: [AppColors.primaryDark, AppColors.primary],
+          begin: Alignment.centerRight,
+          end: Alignment.centerLeft,
+        ),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.1),
+            color: Colors.black26,
             blurRadius: 8,
-            offset: const Offset(0, 2),
+            offset: Offset(0, 2),
           ),
         ],
       ),
@@ -64,7 +66,7 @@ class TopMenu extends StatelessWidget {
               Text(
                 usertype,
                 style: theme.textTheme.titleLarge?.copyWith(
-                  color: theme.colorScheme.onPrimary,
+                  color: Colors.white,
                   fontWeight: FontWeight.bold,
                 ),
               ),
@@ -85,41 +87,20 @@ class TopMenu extends StatelessWidget {
 
   Widget _buildMenuButton(BuildContext context, ThemeData theme, bool isStudent) {
     return IconButton(
-      icon: Icon(Icons.menu, color: theme.colorScheme.onPrimary, size: 28),
+      icon: Icon(Icons.menu_rounded, color: Colors.white, size: 28),
       onPressed: () => _showMenuDialog(context, theme, isStudent),
     );
   }
 
   Widget _buildBackButton(BuildContext context, ThemeData theme, bool isStudent) {
     return IconButton(
-      icon: Icon(Icons.arrow_forward, color: theme.colorScheme.onPrimary, size: 28),
+      icon: Icon(Icons.arrow_forward_rounded, color: Colors.white, size: 28),
       onPressed: () => _handleBackNavigation(context, isStudent),
     );
   }
 
   void _handleBackNavigation(BuildContext context, bool isStudent) {
-    if (isStudent) {
-      Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (context) => StudentPage(
-            studentName: studentName,
-            branch: branch,
-          ),
-        ),
-      );
-    } else {
-      Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (context) => TeacherPage(
-            teacherName: teacherName,
-            branch: branch,
-            selectedStudent: studentName,
-          ),
-        ),
-      );
-    }
+    Navigator.pop(context);
   }
 
   void _showMenuDialog(BuildContext context, ThemeData theme, bool isStudent) {
@@ -131,7 +112,6 @@ class TopMenu extends StatelessWidget {
       transitionDuration: const Duration(milliseconds: 300),
       pageBuilder: (_, __, ___) => const SizedBox.shrink(),
       transitionBuilder: (context, animation, _, __) {
-        final curvedValue = Curves.easeInOut.transform(animation.value);
         return SlideTransition(
           position: Tween<Offset>(
             begin: const Offset(1, 0),
@@ -165,7 +145,7 @@ class TopMenu extends StatelessWidget {
             children: [
               _buildUserProfile(theme, isStudent),
               const SizedBox(height: 24),
-              _buildMenuItems(context, theme),
+              _buildMenuItems(context, theme, isStudent),
               const Spacer(),
               _buildFooter(theme),
             ],
@@ -228,9 +208,26 @@ class TopMenu extends StatelessWidget {
     );
   }
 
-  Widget _buildMenuItems(BuildContext context, ThemeData theme) {
+  Widget _buildMenuItems(BuildContext context, ThemeData theme, bool isStudent) {
     return Column(
       children: [
+        _buildMenuItem(
+          context,
+          icon: Icons.mail_outline,
+          label: 'الرسائل',
+          onTap: () {
+            Navigator.pop(context);
+            openMessagesPage(
+              context,
+              userRole: isStudent ? 'student' : 'teacher',
+              userName: isStudent ? studentName : teacherName,
+              branch: branch,
+              section: section,
+            );
+          },
+          theme: theme,
+        ),
+        const SizedBox(height: 12),
         _buildMenuItem(
           context,
           icon: Icons.lock,
@@ -263,21 +260,31 @@ class TopMenu extends StatelessWidget {
     required VoidCallback onTap,
     required ThemeData theme,
   }) {
-    return ListTile(
-      contentPadding: EdgeInsets.zero,
-      leading: Icon(
-        icon,
-        color: theme.colorScheme.primary,
+    return Material(
+      color: AppColors.primary.withValues(alpha: 0.06),
+      borderRadius: BorderRadius.circular(14),
+      child: ListTile(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+        leading: Container(
+          padding: const EdgeInsets.all(8),
+          decoration: BoxDecoration(
+            color: AppColors.primary.withValues(alpha: 0.12),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Icon(icon, color: AppColors.primary, size: 22),
+        ),
+        title: Text(
+          label,
+          style: theme.textTheme.bodyLarge?.copyWith(
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        trailing: Icon(Icons.chevron_left, color: Colors.grey.shade400),
+        onTap: onTap,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+        ),
       ),
-      title: Text(
-        label,
-        style: theme.textTheme.bodyLarge,
-      ),
-      onTap: onTap,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(8),
-      ),
-      tileColor: theme.colorScheme.primary.withOpacity(0.05),
     );
   }
 Widget _buildFooter(ThemeData theme) {

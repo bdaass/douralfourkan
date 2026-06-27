@@ -2,18 +2,23 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:async';
 import 'package:flutter/foundation.dart';
+import '../app_theme.dart';
 import '../common_functions.dart';
 import '../static_classes.dart';
 import '../SQLITE.dart';
 import '../web.dart';
 import 'supervisor_statistics.dart';
 import 'supervisor_toplist.dart';
-import 'supervisor_badlist.dart';
 import 'supervisor_pending_requests.dart';
 import 'supervisor_section.dart';
 import 'modify_password.dart';
 import '../student_request_service.dart';
+import '../supervisor_session_cache.dart';
 import '../widget/supervisor_topmenu.dart';
+import '../widget/role_home_widgets.dart';
+import 'messages_page.dart';
+import '../messaging_service.dart';
+import '../notification_service.dart';
 
 class SupervisorPage extends StatefulWidget {
   final String supervisorName;
@@ -37,7 +42,8 @@ class _SupervisorPageState extends State<SupervisorPage> {
   List<Teacher> teachersList = [];
 
   late Supervisor _supervisor = Supervisor(teachersList: teachersList, supervisorInfo : supervisorInfo);
-  bool _isLoading = false; // To track loading sta
+  bool _isLoading = false;
+  bool _isRecapSyncing = false;
 
     DateTime? lastUpdateTime;
     Timer? updateTimer;
@@ -51,9 +57,12 @@ class _SupervisorPageState extends State<SupervisorPage> {
     globalcurrentuserbranch = widget.branch;
     globalcurrentusername = widget.supervisorName;
     _initializeLastUpdate();
-
-    enableOfflinePersistence();
     _initializeSupervisorData();
+    unawaited(NotificationService.bindUser(
+      role: 'supervisor',
+      name: widget.supervisorName,
+      branch: widget.branch,
+    ));
   }
 
 
@@ -66,38 +75,221 @@ class _SupervisorPageState extends State<SupervisorPage> {
 
   Future<void> _initializeSupervisorData() async {
     try {
-      Map<String, dynamic>? supervisorInformation = {};
-      if (!kIsWeb){
-       supervisorInformation = await _getSupervisorDataFromLocalDatabase();
-      }
-      if (supervisorInformation == null || supervisorInformation.isEmpty) {
+      final cached =
+          SupervisorSessionCache.read(widget.branch, widget.supervisorName);
+      if (cached != null) {
+        final teachers = cached['teachersList'] as List? ?? [];
+        if (teachers.isNotEmpty) {
           setState(() {
-            _isLoading = true; // Show loading spinner
+            _supervisor = Supervisor(
+              teachersList: List<Teacher>.from(teachers),
+              supervisorInfo: cached['supervisorInfo'],
+            );
           });
-          supervisorInformation = await downloadSupervisorDatabase();
-
-          if ( supervisorInformation.isEmpty) {
-            showToast("حدث خطأ");
-            return;
-          }
-                     _refreshAndRestartTimer();
-
+          unawaited(_backgroundLightSync());
+          _backgroundRecapSyncIfNeeded();
+          return;
+        }
       }
 
-      // Update state with retrieved data
+      Map<String, dynamic>? supervisorInformation;
+      if (!kIsWeb) {
+        supervisorInformation = await _getSupervisorDataFromLocalDatabase();
+      }
+
+      if (supervisorInformation != null) {
+        final teachers = supervisorInformation['teachersList'] as List? ?? [];
+        if (teachers.isNotEmpty) {
+          SupervisorSessionCache.write(
+            widget.branch,
+            widget.supervisorName,
+            supervisorInformation,
+          );
+          setState(() {
+            _supervisor = Supervisor(
+              teachersList: List<Teacher>.from(teachers),
+              supervisorInfo: supervisorInformation?['supervisorInfo'],
+            );
+          });
+          unawaited(_backgroundLightSync());
+          _backgroundRecapSyncIfNeeded();
+          return;
+        }
+      }
+
+      setState(() => _isLoading = true);
+
+      supervisorInformation = await downloadSupervisorDatabase(
+        mode: SupervisorSyncMode.light,
+        showCompletionToast: false,
+      );
+
+      if (supervisorInformation.isEmpty) {
+        showToast('حدث خطأ');
+        return;
+      }
+
+      SupervisorSessionCache.write(
+        widget.branch,
+        widget.supervisorName,
+        supervisorInformation,
+      );
       setState(() {
         _supervisor = Supervisor(
           teachersList: supervisorInformation?['teachersList'] ?? [],
-          supervisorInfo : supervisorInformation?['supervisorInfo'],
-         );
+          supervisorInfo: supervisorInformation?['supervisorInfo'],
+        );
+        _isLoading = false;
       });
-      
+      await _refreshAndRestartTimer();
+
+      _backgroundRecapSyncIfNeeded();
     } catch (e) {
-      showToast("خطأ في تحديث البيانات: $e");
-    }finally {
+      showToast('خطأ في تحديث البيانات: $e');
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  bool _supervisorNeedsRecap(List<Teacher> teachers) {
+    for (final teacher in teachers) {
+      for (final student in teacher.studentsList) {
+        if (student.studentRecap.isEmpty) return true;
+      }
+    }
+    return false;
+  }
+
+  Future<void> _backgroundRecapSyncIfNeeded({bool force = false}) async {
+    if (_isRecapSyncing) return;
+    if (!force && !_supervisorNeedsRecap(_supervisor.teachersList)) return;
+
+    _isRecapSyncing = true;
+    if (mounted) setState(() {});
+
+    try {
+      final supervisorInformation = await downloadSupervisorDatabase(
+        mode: SupervisorSyncMode.recapOnly,
+        existingTeachers: _supervisor.teachersList,
+        showCompletionToast: false,
+        forceRecapRefresh: force,
+      );
+
+      SupervisorSessionCache.write(
+        widget.branch,
+        widget.supervisorName,
+        supervisorInformation,
+      );
+
+      if (!mounted) return;
       setState(() {
-        _isLoading = false; // Hide loading spinner
+        _supervisor = Supervisor(
+          teachersList: List<Teacher>.from(
+            supervisorInformation['teachersList'] ?? [],
+          ),
+          supervisorInfo: supervisorInformation['supervisorInfo'],
+        );
       });
+    } catch (_) {
+      // Keep roster visible even if recap sync fails.
+    } finally {
+      _isRecapSyncing = false;
+      if (mounted) setState(() {});
+    }
+  }
+
+  Future<void> _backgroundLightSync() async {
+    if (_isLoading) return;
+    try {
+      if (!await hasNetworkConnection()) return;
+      final supervisorInformation = await downloadSupervisorDatabase(
+        mode: SupervisorSyncMode.light,
+        existingTeachers: _supervisor.teachersList,
+        clearLocal: false,
+        showCompletionToast: false,
+      );
+      SupervisorSessionCache.write(
+        widget.branch,
+        widget.supervisorName,
+        supervisorInformation,
+      );
+      if (!mounted) return;
+      setState(() {
+        _supervisor = Supervisor(
+          teachersList: List<Teacher>.from(
+            supervisorInformation['teachersList'] ?? [],
+          ),
+          supervisorInfo: supervisorInformation['supervisorInfo'],
+        );
+      });
+      await _refreshAndRestartTimer();
+      _backgroundRecapSyncIfNeeded();
+    } catch (_) {}
+  }
+
+  void _reloadFromCache() {
+    final cached =
+        SupervisorSessionCache.read(widget.branch, widget.supervisorName);
+    if (cached == null || !mounted) return;
+    final teachers = cached['teachersList'] as List? ?? [];
+    if (teachers.isEmpty) return;
+    setState(() {
+      teachersList = List<Teacher>.from(teachers);
+      _supervisor = Supervisor(
+        teachersList: teachersList,
+        supervisorInfo: cached['supervisorInfo'],
+      );
+    });
+  }
+
+  /// Pull: reload cache instantly; network sync only when data is stale.
+  Future<void> _pullToRefresh() async {
+    _reloadFromCache();
+    if (!isSyncStale(lastUpdateTime)) return;
+    if (!await hasNetworkConnection()) return;
+    await _syncFromServer(showSuccessToast: false, refreshRecapAfter: false);
+  }
+
+  Future<void> _syncFromServer({
+    SupervisorSyncMode mode = SupervisorSyncMode.light,
+    bool showSuccessToast = true,
+    bool refreshRecapAfter = true,
+  }) async {
+    if (_isLoading) return;
+    setState(() => _isLoading = true);
+    try {
+      final supervisorInformation = await downloadSupervisorDatabase(
+        mode: mode,
+        existingTeachers: _supervisor.teachersList,
+        clearLocal: false,
+        showCompletionToast: showSuccessToast,
+      );
+
+      SupervisorSessionCache.write(
+        widget.branch,
+        widget.supervisorName,
+        supervisorInformation,
+      );
+
+      if (!mounted) return;
+      setState(() {
+        teachersList = List<Teacher>.from(
+          supervisorInformation['teachersList'] ?? [],
+        );
+        _supervisor = Supervisor(
+          teachersList: teachersList,
+          supervisorInfo: supervisorInformation['supervisorInfo'],
+        );
+      });
+      await _refreshAndRestartTimer();
+
+      if (refreshRecapAfter && mode == SupervisorSyncMode.light) {
+        _backgroundRecapSyncIfNeeded();
+      }
+    } catch (e) {
+      showToast('هناك خطأ: $e');
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
     }
   }
 
@@ -119,36 +311,43 @@ class _SupervisorPageState extends State<SupervisorPage> {
       };
 
       // Fetch all sections under this supervisor
-      final List<Map<String, dynamic>> sectionsInfo = await sqlDatabaseHelper.getSectionsBySupervisorID(supervisorInfo['supervisorID']);
+      final List<Map<String, dynamic>> sectionsInfo =
+          await sqlDatabaseHelper.getSectionsBySupervisorID(
+        supervisorInfo['supervisorID'],
+      );
 
-      List<Teacher> teachersList = [];
+      final sectionTeachers = await Future.wait(
+        sectionsInfo.map((section) async {
+          final String sectionName = section['sectionName'] ?? '';
+          final List<Map<String, dynamic>> teachersInSection =
+              await sqlDatabaseHelper.getTeachersBySection(sectionName);
 
-      for (var section in sectionsInfo) {
-        final String sectionName = section['sectionName'] ?? '';
+          final List<Teacher> teachersList = [];
+          for (var teacherData in teachersInSection) {
+            final teacherInfo = {
+              'teacherID': teacherData['teacherID'] ?? '',
+              'teacherName': teacherData['teacherName'] ?? 'Unknown',
+              'teacherGender': teacherData['teacherGender'] ?? 'Unknown',
+              'sectionName': sectionName,
+            };
 
-        // Fetch teacher info for this section
-        final List<Map<String, dynamic>> teachersInSection = await sqlDatabaseHelper.getTeachersBySection(sectionName);
+            final studentsNames =
+                await sqlDatabaseHelper.getstudentsNAMES(sectionName);
+            final studentsList =
+                await sqlDatabaseHelper.getStudentsforsupervisor(sectionName);
 
-        for (var teacherData in teachersInSection) {
-          final teacherInfo = {
-            'teacherID': teacherData["teacherID"] ?? '',
-            'teacherName': teacherData["teacherName"] ?? 'Unknown',
-            'teacherGender': teacherData["teacherGender"] ?? 'Unknown',
-            'sectionName': sectionName,
-          };
+            teachersList.add(Teacher(
+              teacherInfo: teacherInfo,
+              studentsNames: studentsNames,
+              studentsList: studentsList,
+            ));
+          }
+          return teachersList;
+        }),
+      );
 
-          // Fetch students names and details for this teacher
-          List<String> studentsNames = await sqlDatabaseHelper.getstudentsNAMES(sectionName);
-          List<Student> studentsList = await sqlDatabaseHelper.getStudentsforsupervisor(sectionName);
-
-          // Add teacher to the list
-          teachersList.add(Teacher(
-            teacherInfo: teacherInfo,
-            studentsNames: studentsNames,
-            studentsList: studentsList,
-          ));
-        }
-      }
+      final teachersList =
+          sectionTeachers.expand((teachers) => teachers).toList();
 
       // Return supervisor with the list of teachers
       return {
@@ -206,314 +405,237 @@ class _SupervisorPageState extends State<SupervisorPage> {
     });
   }
 
+  int get _sectionCount => _supervisor.teachersList.length;
+
+  int get _studentCount => _supervisor.teachersList.fold<int>(
+        0,
+        (sum, teacher) => sum + teacher.studentsList.length,
+      );
+
     @override
   Widget build(BuildContext context) {
-    double widgetWidth = 120;
-    double widgetHeight = 120;
-
-    return  ResponsiveScaffold(
-      body:  WillPopScope(
+    return ResponsiveScaffold(
+      body: WillPopScope(
       onWillPop: () async {
         return await showLogoutConfirmation("studentid") ?? false;
       },
-      child: Scaffold(
-        body: Stack(
-          children: [
-            // Main Column
-
-            Column(
-              children: [
-                CustomToolbar(
-                  supervisorName: widget.supervisorName,
-                  usertype: "supervisor",
-                  modifyPassword: (supervisorName) {
-                    modifyPassword(context, supervisorName, "section");
-                  },
-                  logout: (supervisorID) {
-                    logout(supervisorID);
-                  },
-                  showBackArrow: false, // Set to true if you want the back arrow
-                  onBackPressed: () {
-                    Navigator.of(context).pop(); // Navigate back to the previous screen
-                  },
-                  showMenu: true, // Set to true if you want the menu
-                ),
-                const SizedBox(height: 10), // Space for card overlap
-              ],
-            ),
-            // Supervisor Card
-            Positioned(
-              top: 90, // Adjust for overlap
-              left: 16,
-              right: 16,
-              child: SizedBox(
-                height: 105,
-                child: Card(
-                  elevation: 8,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.all(5),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Text(
-                          widget.supervisorName.isNotEmpty
-                              ? widget.supervisorName
-                              : "No name available",
-                          style: const TextStyle(
-                            fontSize: 25,
-                            fontWeight: FontWeight.bold,
-                            color: Color(0xFF00796B),
-                          ),
-                        ),
-                        const Divider(
-                          color: Color(0xFF00796B), // Teal color
-                          thickness: 1.5, // Adjust thickness
-                          indent: 40, // Left margin
-                          endIndent: 40, // Right margin
-                        ),                      Text(
-                          " مشرف فرع : ${widget.branch}",
-                          style: const TextStyle(
-                            fontWeight: FontWeight.bold,
-                            fontFamily: 'sans-serif-condensed',
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-
-            // Page Content
-            Padding(
-              padding: const EdgeInsets.only(top: 200),
-              child: Column(
+      child: Directionality(
+        textDirection: TextDirection.rtl,
+        child: Scaffold(
+          backgroundColor: AppColors.background,
+          body: Stack(
+            children: [
+              Column(
                 children: [
-                                  // Update Button Row
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    IconButton(
-                      icon: const Icon(
-                        Icons.sync,
-                        size: 40.0,
-                        color: Colors.blue,
-                      ),
-                      onPressed: () async {
-                        try {
-                          showLoadingDialog(context);
-
-                          Map<String, dynamic> supervisorInformation = await downloadSupervisorDatabase();
-                                    _refreshAndRestartTimer();
-
-                          setState(() {
-                            teachersList = supervisorInformation["teachersList"] ?? {};
-                            _supervisor = Supervisor(teachersList: teachersList, supervisorInfo : supervisorInformation["supervisorInfo"] ?? {});
-                          });
-                                   // Show success message after data update
-                          Navigator.pop(context);
-
-                          showToast("تم تحديث البيانات");
-                        } catch (e) {
-                        showToast("هناك خطأ: $e");
-                        }
-                      },
-                    ),
-                    Padding(
-                      padding: EdgeInsets.only(top: 5.0),
-                      child: Text(
-                      "آخر تحديث : $lastUpdateString", // Replace this with the dynamic text as needed
-                        style: TextStyle(
-                          color: Colors.black,
-                          fontSize: 15.0,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-           
-                  // First Row of Buttons
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 15.0, vertical: 10.0),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        buildCardButton(
-                          context,
-                          icon: const Icon(Icons.bar_chart, color: Colors.teal, size: 50),
-                          label: "إحصائيات عامة",
-                          width: widgetWidth,
-                          height: widgetHeight,
-                          iconSize: 50,
-                          onPressed: () {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (context) => SupStatisticsPage(
-                                supervisorName : widget.supervisorName, // Available in the widget
-                                supervisor : _supervisor,
-                              ),
-                            ),
-                          );
-                          },
-                        ),
-                        const SizedBox(width: 10),
-                        buildCardButton(
-                          context,
-                          icon: const Icon(Icons.workspace_premium, color: Color.fromARGB(255, 255, 208, 0), size: 50),
-                          label: "الأوائل",
-                          width: widgetWidth,
-                          height: widgetHeight,
-                          iconSize: 50,
-                          onPressed: () {
-                            Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (context) => SupTOPPage(
-                                supervisorName : widget.supervisorName, // Available in the widget
-                                supervisor : _supervisor,
-                              ),
-                            ),
-                          );
-                          },
-                        ),
-                      ],
-                    ),
+                  CustomToolbar(
+                    supervisorName: widget.supervisorName,
+                    usertype: "supervisor",
+                    modifyPassword: (supervisorName) {
+                      modifyPassword(context, supervisorName, "section");
+                    },
+                    logout: (supervisorID) {
+                      logout(supervisorID);
+                    },
+                    showBackArrow: false,
+                    onBackPressed: () {
+                      Navigator.of(context).pop();
+                    },
+                    showMenu: true,
                   ),
-                  // Second Row of Buttons
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 15.0, vertical: 10.0),
-                    child : Center(
-                      child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        buildCardButton(
-                          context,
-                          icon: const Icon(Icons.people, color: Color.fromARGB(255, 21, 171, 230), size: 50),
-                          label: "الحلقات",
-                          width: widgetWidth,
-                          height: widgetHeight,
-                          iconSize: 50,
-                          onPressed: () {
-                            
-                            Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (context) => SupSectionsPage(
-                                    supervisorName : widget.supervisorName,
-                                    supervisor : _supervisor,
-                                  ),
-                                ),
-                              );
-                          },
-                        ),
-                        const SizedBox(width: 10),
-                        buildCardButton(
-                          context,
-                          icon: const Icon(Icons.warning, color: Color.fromARGB(255, 248, 0, 0), size: 50),
-                          label: "الغياب والتقصير",
-                          width: widgetWidth,
-                          height: widgetHeight,
-                          iconSize: 50,
-                          onPressed: () {
-                            Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (context) => SupBadlistPage(
-                                    supervisorName : widget.supervisorName, // Available in the widget
-                                    supervisor : _supervisor,
-                                  ),
-                                ),
-                              );
-                          },
-                        ),
-                      ],
-                    ),
-                    ),
-                  
-                  ),
-                
-                  // Pending student requests
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 15.0, vertical: 10.0),
-                    child: Center(
-                      child: StreamBuilder<List<Map<String, dynamic>>>(
-                        stream: StudentRequestService.watchPendingRequests(widget.branch),
-                        builder: (context, snapshot) {
-                          final pendingCount = snapshot.data?.length ?? 0;
-                          return Stack(
-                            clipBehavior: Clip.none,
-                            children: [
-                              buildCardButton(
-                                context,
-                                icon: const Icon(
-                                  Icons.pending_actions,
-                                  color: Color(0xFFFF9800),
-                                  size: 50,
-                                ),
-                                label: "طلبات الطلاب",
-                                width: widgetWidth * 2 + 10,
-                                height: widgetHeight,
-                                iconSize: 50,
-                                onPressed: () {
-                                  Navigator.push(
-                                    context,
-                                    MaterialPageRoute(
-                                      builder: (context) => SupervisorPendingRequestsPage(
-                                        supervisorName: widget.supervisorName,
-                                        branch: widget.branch,
-                                      ),
-                                    ),
-                                  );
-                                },
+                  Expanded(
+                    child: RefreshIndicator(
+                      color: AppColors.primary,
+                      onRefresh: _pullToRefresh,
+                      child: SingleChildScrollView(
+                        physics: const AlwaysScrollableScrollPhysics(),
+                        padding: const EdgeInsets.only(bottom: 32),
+                        child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          RoleHomeHeader(
+                            name: widget.supervisorName.isNotEmpty
+                                ? widget.supervisorName
+                                : 'مشرف',
+                            roleLabel: 'مشرف فرع',
+                            subtitle: widget.branch,
+                            stats: [
+                              RoleStatChip(
+                                icon: Icons.groups_outlined,
+                                label: 'حلقة',
+                                value: '$_sectionCount',
                               ),
-                              if (pendingCount > 0)
-                                Positioned(
-                                  top: 4,
-                                  left: 4,
-                                  child: Container(
-                                    padding: const EdgeInsets.all(6),
-                                    decoration: const BoxDecoration(
-                                      color: Colors.red,
-                                      shape: BoxShape.circle,
-                                    ),
-                                    child: Text(
-                                      '$pendingCount',
-                                      style: const TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                    ),
-                                  ),
-                                ),
+                              RoleStatChip(
+                                icon: Icons.school_outlined,
+                                label: 'طالب',
+                                value: '$_studentCount',
+                              ),
                             ],
-                          );
-                        },
+                          ),
+                          RoleSyncBar(
+                            isLoading: _isLoading,
+                            isRecapSyncing: _isRecapSyncing,
+                            lastUpdateText: lastUpdateString,
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 20, 16, 0),
+                            child: Text(
+                              'الخدمات',
+                              style: TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.bold,
+                                color: Colors.grey.shade800,
+                              ),
+                            ),
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.all(16),
+                            child: LayoutBuilder(
+                              builder: (context, constraints) {
+                                final crossAxisCount =
+                                    constraints.maxWidth > 520 ? 3 : 2;
+                                return StreamBuilder<List<Map<String, dynamic>>>(
+                                  stream: StudentRequestService
+                                      .watchPendingRequests(widget.branch),
+                                  builder: (context, snapshot) {
+                                    final pendingCount =
+                                        snapshot.data?.length ?? 0;
+                                    return GridView.count(
+                                      shrinkWrap: true,
+                                      physics:
+                                          const NeverScrollableScrollPhysics(),
+                                      crossAxisCount: crossAxisCount,
+                                      mainAxisSpacing: 12,
+                                      crossAxisSpacing: 12,
+                                      childAspectRatio: 0.92,
+                                      children: [
+                                        RoleActionTile(
+                                          icon: Icons.bar_chart_rounded,
+                                          label: 'إحصائيات عامة',
+                                          color: AppColors.primary,
+                                          onTap: () {
+                                            Navigator.push(
+                                              context,
+                                              MaterialPageRoute(
+                                                builder: (context) =>
+                                                    SupStatisticsPage(
+                                                  supervisorName:
+                                                      widget.supervisorName,
+                                                  supervisor: _supervisor,
+                                                ),
+                                              ),
+                                            );
+                                          },
+                                        ),
+                                        RoleActionTile(
+                                          icon: Icons.workspace_premium_rounded,
+                                          label: 'الأوائل',
+                                          color: const Color(0xFFFFB300),
+                                          onTap: () {
+                                            Navigator.push(
+                                              context,
+                                              MaterialPageRoute(
+                                                builder: (context) => SupTOPPage(
+                                                  supervisorName:
+                                                      widget.supervisorName,
+                                                  supervisor: _supervisor,
+                                                ),
+                                              ),
+                                            );
+                                          },
+                                        ),
+                                        RoleActionTile(
+                                          icon: Icons.people_alt_rounded,
+                                          label: 'الحلقات',
+                                          color: const Color(0xFF29B6F6),
+                                          onTap: () {
+                                            Navigator.push(
+                                              context,
+                                              MaterialPageRoute(
+                                                builder: (context) =>
+                                                    SupSectionsPage(
+                                                  supervisorName:
+                                                      widget.supervisorName,
+                                                  supervisor: _supervisor,
+                                                ),
+                                              ),
+                                            );
+                                          },
+                                        ),
+                                        RoleActionTile(
+                                          icon: Icons.pending_actions_rounded,
+                                          label: 'طلبات الطلاب',
+                                          color: const Color(0xFFFF9800),
+                                          badgeCount: pendingCount,
+                                          onTap: () {
+                                            Navigator.push(
+                                              context,
+                                              MaterialPageRoute(
+                                                builder: (context) =>
+                                                    SupervisorPendingRequestsPage(
+                                                  supervisorName:
+                                                      widget.supervisorName,
+                                                  branch: widget.branch,
+                                                ),
+                                              ),
+                                            );
+                                          },
+                                        ),
+                                        StreamBuilder<Set<String>>(
+                                          stream: MessagingService.watchReadIds(
+                                            MessagingService.userKey(
+                                              role: 'supervisor',
+                                              name: widget.supervisorName,
+                                              branch: widget.branch,
+                                            ),
+                                          ),
+                                          builder: (context, readSnap) {
+                                            final readIds = readSnap.data ?? {};
+                                            return StreamBuilder<List<Announcement>>(
+                                              stream: MessagingService.watchInbox(
+                                                role: 'supervisor',
+                                                branch: widget.branch,
+                                              ),
+                                              builder: (context, inboxSnap) {
+                                                final unread =
+                                                    (inboxSnap.data ?? [])
+                                                        .where((m) =>
+                                                            !readIds.contains(m.id))
+                                                        .length;
+                                                return RoleActionTile(
+                                                  icon: Icons.mail_rounded,
+                                                  label: 'الرسائل',
+                                                  color: const Color(0xFF7E57C2),
+                                                  badgeCount:
+                                                      unread > 0 ? unread : null,
+                                                  onTap: () => openMessagesPage(
+                                                    context,
+                                                    userRole: 'supervisor',
+                                                    userName:
+                                                        widget.supervisorName,
+                                                    branch: widget.branch,
+                                                  ),
+                                                );
+                                              },
+                                            );
+                                          },
+                                        ),
+                                      ],
+                                    );
+                                  },
+                                );
+                              },
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
-
-                                   SizedBox(height: 50),
+                  ),
                 ],
               ),
-            ),
-                       // Loading               
-                  if (_isLoading)
-                          Container(
-                            color: Colors.black.withOpacity(0.5), // Semi-transparent background
-                            child: Center(
-                              child: CircularProgressIndicator(
-                                valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
-                              ),
-                            ),
-                          ),
-
-          ],
+              if (_isLoading) const RoleLoadingOverlay(),
+            ],
+          ),
         ),
       ),
     ),

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../app_theme.dart';
 import '../common_functions.dart';
 import '../static_classes.dart';
 import '../web.dart';
@@ -120,7 +121,9 @@ Widget build(BuildContext context) {
                 SectionCard(
                   teacherName: widget.teacher.teacherInfo["teacherName"].toString(),
                   section: section,
-                  genderIcon: "assets/gender_icon.png", // Replace with appropriate gender icon
+                  genderIcon: AppAssets.genderIcon(
+                    widget.teacher.teacherInfo['teacherGender']?.toString(),
+                  ),
                   studentCount: teacher.studentsNames.length.toString(), // Example: 30 students
                   currentBranch: globalcurrentuserbranch, // Example: Math branch
                 ),

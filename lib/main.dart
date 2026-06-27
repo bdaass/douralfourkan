@@ -1,12 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'dart:async';
 import 'firebase_options.dart';
-
 import 'package:flutter_localizations/flutter_localizations.dart';
-import 'package:google_fonts/google_fonts.dart';
 
+import 'app_theme.dart';
+import 'common_functions.dart';
 import 'static_classes.dart';
+import 'messaging_service.dart';
+import 'notification_service.dart';
 import 'pages/dashboard.dart';
 
 void main() async {
@@ -15,6 +18,10 @@ void main() async {
   await Firebase.initializeApp(
     options: DefaultFirebaseOptions.currentPlatform,
   );
+
+  enableOfflinePersistence();
+  unawaited(MessagingService.purgeExpired());
+  unawaited(NotificationService.init());
 
   await SystemChrome.setPreferredOrientations([
     DeviceOrientation.portraitUp,
@@ -41,15 +48,7 @@ class MainApp extends StatelessWidget {
         GlobalWidgetsLocalizations.delegate,
         GlobalCupertinoLocalizations.delegate,
       ],
-      theme: ThemeData(
-        textTheme: GoogleFonts.notoNaskhArabicTextTheme(),
-        colorScheme: ColorScheme.light(
-          primary: Colors.teal,
-          onPrimary: Colors.white,
-          surface: Colors.white,
-          onSurface: Colors.black87,
-        ),
-      ),
+      theme: AppTheme.light,
       home: const DashboardPage(),
     );
   }

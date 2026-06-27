@@ -1,0 +1,769 @@
+import 'package:flutter/material.dart';
+import 'package:intl/intl.dart' hide TextDirection;
+
+import '../app_theme.dart';
+import '../common_functions.dart';
+import '../messaging_service.dart';
+
+void openMessagesPage(
+  BuildContext context, {
+  required String userRole,
+  required String userName,
+  required String branch,
+  String? section,
+  List<String>? branches,
+}) {
+  Navigator.push(
+    context,
+    MaterialPageRoute(
+      builder: (context) => MessagesPage(
+        userRole: userRole,
+        userName: userName,
+        branch: branch,
+        section: section,
+        branches: branches,
+      ),
+    ),
+  );
+}
+
+class MessagesPage extends StatefulWidget {
+  final String userRole;
+  final String userName;
+  final String branch;
+  final String? section;
+  final List<String>? branches;
+
+  const MessagesPage({
+    super.key,
+    required this.userRole,
+    required this.userName,
+    required this.branch,
+    this.section,
+    this.branches,
+  });
+
+  @override
+  State<MessagesPage> createState() => _MessagesPageState();
+}
+
+class _MessagesPageState extends State<MessagesPage>
+    with SingleTickerProviderStateMixin {
+  late TabController _tabs;
+  List<String> _branches = [];
+  String? _composeBranch;
+
+  String get _userKey => MessagingService.userKey(
+        role: widget.userRole,
+        name: widget.userName,
+        branch: widget.branch,
+      );
+
+  bool get _canSend =>
+      widget.userRole == 'director' ||
+      widget.userRole == 'supervisor' ||
+      widget.userRole == 'teacher';
+
+  bool get _isDirector => widget.userRole == 'director';
+
+  @override
+  void initState() {
+    super.initState();
+    final tabCount = _isDirector ? 1 : (_canSend ? 2 : 1);
+    _tabs = TabController(length: tabCount, vsync: this);
+    MessagingService.purgeExpired();
+    _loadBranches();
+  }
+
+  Future<void> _loadBranches() async {
+    if (widget.branches != null && widget.branches!.isNotEmpty) {
+      setState(() {
+        _branches = widget.branches!;
+        _composeBranch = _branches.first;
+      });
+      return;
+    }
+    if (widget.userRole == 'director') {
+      final list = await fetchBranchesData();
+      if (!mounted) return;
+      setState(() {
+        _branches = list;
+        if (_branches.isNotEmpty) _composeBranch = _branches.first;
+      });
+    } else if (widget.branch.isNotEmpty) {
+      setState(() {
+        _branches = [widget.branch];
+        _composeBranch = widget.branch;
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _tabs.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: Scaffold(
+        backgroundColor: AppColors.background,
+        appBar: AppBar(
+          title: const Text('الرسائل'),
+          backgroundColor: AppColors.primaryDark,
+          foregroundColor: Colors.white,
+          bottom: _canSend && !_isDirector
+              ? TabBar(
+                  controller: _tabs,
+                  indicatorColor: Colors.white,
+                  labelColor: Colors.white,
+                  unselectedLabelColor: Colors.white70,
+                  tabs: const [
+                    Tab(text: 'الوارد'),
+                    Tab(text: 'إرسال'),
+                  ],
+                )
+              : null,
+        ),
+        body: _isDirector
+            ? _ComposeTab(
+                userRole: widget.userRole,
+                userName: widget.userName,
+                branch: widget.branch,
+                section: widget.section,
+                branches: _branches,
+                selectedBranch: _composeBranch,
+                onBranchChanged: (b) => setState(() => _composeBranch = b),
+              )
+            : _canSend
+            ? TabBarView(
+                controller: _tabs,
+                children: [
+                  _InboxTab(
+                    userKey: _userKey,
+                    userRole: widget.userRole,
+                    branch: widget.branch,
+                    section: widget.section,
+                  ),
+                  _ComposeTab(
+                    userRole: widget.userRole,
+                    userName: widget.userName,
+                    branch: widget.branch,
+                    section: widget.section,
+                    branches: _branches,
+                    selectedBranch: _composeBranch,
+                    onBranchChanged: (b) => setState(() => _composeBranch = b),
+                  ),
+                ],
+              )
+            : _InboxTab(
+                userKey: _userKey,
+                userRole: widget.userRole,
+                branch: widget.branch,
+                section: widget.section,
+              ),
+      ),
+    );
+  }
+}
+
+class _InboxTab extends StatelessWidget {
+  final String userKey;
+  final String userRole;
+  final String branch;
+  final String? section;
+
+  const _InboxTab({
+    required this.userKey,
+    required this.userRole,
+    required this.branch,
+    this.section,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<Set<String>>(
+      stream: MessagingService.watchReadIds(userKey),
+      builder: (context, readSnap) {
+        final readIds = readSnap.data ?? {};
+        return StreamBuilder<List<Announcement>>(
+          stream: MessagingService.watchInbox(
+            role: userRole,
+            branch: branch,
+            section: section,
+          ),
+          builder: (context, snapshot) {
+            if (snapshot.connectionState == ConnectionState.waiting &&
+                !snapshot.hasData) {
+              return const Center(
+                child: CircularProgressIndicator(color: AppColors.primary),
+              );
+            }
+
+            final messages = snapshot.data ?? [];
+            if (messages.isEmpty) {
+              return Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.inbox_outlined,
+                      size: 64,
+                      color: Colors.grey.shade400,
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      'لا توجد رسائل',
+                      style: TextStyle(
+                        color: Colors.grey.shade600,
+                        fontSize: 16,
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }
+
+            return ListView.separated(
+              padding: const EdgeInsets.all(16),
+              itemCount: messages.length,
+              separatorBuilder: (_, __) => const SizedBox(height: 10),
+              itemBuilder: (context, index) {
+                final message = messages[index];
+                final isUnread = !readIds.contains(message.id);
+                return _MessageCard(
+                  message: message,
+                  isUnread: isUnread,
+                  onTap: () => _openDetail(context, message, isUnread),
+                );
+              },
+            );
+          },
+        );
+      },
+    );
+  }
+
+  void _openDetail(
+    BuildContext context,
+    Announcement message,
+    bool isUnread,
+  ) async {
+    if (isUnread) {
+      await MessagingService.markRead(
+        announcementId: message.id,
+        userKey: userKey,
+      );
+    }
+    if (!context.mounted) return;
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => _MessageDetailSheet(message: message),
+    );
+  }
+}
+
+class _MessageCard extends StatelessWidget {
+  final Announcement message;
+  final bool isUnread;
+  final VoidCallback onTap;
+
+  const _MessageCard({
+    required this.message,
+    required this.isUnread,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final dateStr = DateFormat('yyyy/MM/dd HH:mm').format(message.createdAt);
+
+    return Material(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(16),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(16),
+        child: Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: isUnread
+                  ? AppColors.primary.withValues(alpha: 0.4)
+                  : Colors.grey.shade200,
+              width: isUnread ? 1.5 : 1,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.04),
+                blurRadius: 8,
+                offset: const Offset(0, 3),
+              ),
+            ],
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: AppColors.primary.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: const Icon(
+                  Icons.mail_outline,
+                  color: AppColors.primary,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            message.title,
+                            style: TextStyle(
+                              fontWeight:
+                                  isUnread ? FontWeight.bold : FontWeight.w600,
+                              fontSize: 16,
+                              color: AppColors.primaryDark,
+                            ),
+                          ),
+                        ),
+                        if (isUnread)
+                          Container(
+                            width: 10,
+                            height: 10,
+                            decoration: const BoxDecoration(
+                              color: AppColors.primary,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'من: ${message.senderName}',
+                      style: TextStyle(
+                        color: Colors.grey.shade600,
+                        fontSize: 13,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      message.body,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: Colors.grey.shade800,
+                        height: 1.4,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      dateStr,
+                      style: TextStyle(
+                        color: Colors.grey.shade500,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MessageDetailSheet extends StatelessWidget {
+  final Announcement message;
+
+  const _MessageDetailSheet({required this.message});
+
+  @override
+  Widget build(BuildContext context) {
+    final dateStr = DateFormat('yyyy/MM/dd — HH:mm').format(message.createdAt);
+
+    return Container(
+      margin: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.55,
+        minChildSize: 0.35,
+        maxChildSize: 0.9,
+        builder: (_, controller) => Padding(
+          padding: const EdgeInsets.fromLTRB(24, 12, 24, 24),
+          child: ListView(
+            controller: controller,
+            children: [
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: Colors.grey.shade300,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 20),
+              Text(
+                message.title,
+                style: const TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.bold,
+                  color: AppColors.primaryDark,
+                ),
+              ),
+              const SizedBox(height: 12),
+              _metaRow(Icons.person_outline, 'المرسل', message.senderName),
+              _metaRow(Icons.schedule, 'التاريخ', dateStr),
+              _metaRow(Icons.group_outlined, 'المستهدفون', message.audienceLabel),
+              const SizedBox(height: 16),
+              const Divider(),
+              const SizedBox(height: 12),
+              Text(
+                message.body,
+                style: TextStyle(
+                  fontSize: 16,
+                  height: 1.7,
+                  color: Colors.grey.shade800,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _metaRow(IconData icon, String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: 18, color: AppColors.primary),
+          const SizedBox(width: 8),
+          Text(
+            '$label: ',
+            style: const TextStyle(fontWeight: FontWeight.w600),
+          ),
+          Expanded(child: Text(value)),
+        ],
+      ),
+    );
+  }
+}
+
+class _ComposeTab extends StatefulWidget {
+  final String userRole;
+  final String userName;
+  final String branch;
+  final String? section;
+  final List<String> branches;
+  final String? selectedBranch;
+  final ValueChanged<String?> onBranchChanged;
+
+  const _ComposeTab({
+    required this.userRole,
+    required this.userName,
+    required this.branch,
+    this.section,
+    required this.branches,
+    required this.selectedBranch,
+    required this.onBranchChanged,
+  });
+
+  @override
+  State<_ComposeTab> createState() => _ComposeTabState();
+}
+
+class _ComposeTabState extends State<_ComposeTab> {
+  final _titleController = TextEditingController();
+  final _bodyController = TextEditingController();
+  String? _selectedTarget;
+  bool _sending = false;
+
+  List<MessageTargetOption> get _targets =>
+      MessagingService.targetsForRole(widget.userRole);
+
+  @override
+  void initState() {
+    super.initState();
+    if (_targets.isNotEmpty) _selectedTarget = _targets.first.id;
+  }
+
+  @override
+  void dispose() {
+    _titleController.dispose();
+    _bodyController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _send() async {
+    final title = _titleController.text.trim();
+    final body = _bodyController.text.trim();
+    if (title.isEmpty || body.isEmpty) {
+      showToast('أدخل العنوان ونص الرسالة');
+      return;
+    }
+    if (_selectedTarget == null) {
+      showToast('اختر المستلمين');
+      return;
+    }
+
+    final option = _targets.firstWhere((t) => t.id == _selectedTarget);
+    if (option.needsBranch &&
+        (widget.selectedBranch == null || widget.selectedBranch!.isEmpty)) {
+      showToast('اختر الفرع');
+      return;
+    }
+    if (widget.userRole == 'teacher' &&
+        (widget.section == null || widget.section!.isEmpty)) {
+      showToast('تعذر تحديد الحلقة');
+      return;
+    }
+
+    setState(() => _sending = true);
+    try {
+      await MessagingService.sendAnnouncement(
+        senderRole: widget.userRole,
+        senderName: widget.userName,
+        senderBranch: widget.userRole == 'director' ? 'all' : widget.branch,
+        targetId: _selectedTarget!,
+        title: title,
+        body: body,
+        userSection: widget.section,
+        selectedBranch: widget.selectedBranch,
+      );
+      _titleController.clear();
+      _bodyController.clear();
+      showToast('تم إرسال الرسالة');
+    } catch (e) {
+      showToast('خطأ: $e');
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final selectedOption = _targets.cast<MessageTargetOption?>().firstWhere(
+          (t) => t?.id == _selectedTarget,
+          orElse: () => null,
+        );
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: [
+                  AppColors.primary.withValues(alpha: 0.12),
+                  AppColors.primary.withValues(alpha: 0.04),
+                ],
+              ),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: AppColors.primary.withValues(alpha: 0.2)),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.campaign_outlined, color: AppColors.primary),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    'تُحفظ الرسائل لمدة سنة واحدة ثم تُحذف تلقائيًا',
+                    style: TextStyle(
+                      color: Colors.grey.shade800,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 20),
+          const Text(
+            'المستلمون',
+            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: _targets.map((target) {
+              final selected = _selectedTarget == target.id;
+              return FilterChip(
+                label: Text(target.label),
+                selected: selected,
+                onSelected: (_) => setState(() => _selectedTarget = target.id),
+                selectedColor: AppColors.primary,
+                checkmarkColor: Colors.white,
+                labelStyle: TextStyle(
+                  color: selected ? Colors.white : AppColors.primaryDark,
+                  fontWeight: FontWeight.w600,
+                ),
+              );
+            }).toList(),
+          ),
+          if (selectedOption?.needsBranch == true && widget.branches.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            DropdownButtonFormField<String>(
+              value: widget.branches.contains(widget.selectedBranch)
+                  ? widget.selectedBranch
+                  : widget.branches.first,
+              decoration: InputDecoration(
+                labelText: 'الفرع',
+                filled: true,
+                fillColor: Colors.white,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
+              items: widget.branches
+                  .map((b) => DropdownMenuItem(value: b, child: Text(b)))
+                  .toList(),
+              onChanged: widget.onBranchChanged,
+            ),
+          ],
+          const SizedBox(height: 20),
+          TextField(
+            controller: _titleController,
+            textAlign: TextAlign.right,
+            decoration: InputDecoration(
+              labelText: 'عنوان الرسالة',
+              filled: true,
+              fillColor: Colors.white,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+          TextField(
+            controller: _bodyController,
+            textAlign: TextAlign.right,
+            maxLines: 6,
+            decoration: InputDecoration(
+              labelText: 'نص الرسالة',
+              filled: true,
+              fillColor: Colors.white,
+              alignLabelWithHint: true,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
+            ),
+          ),
+          const SizedBox(height: 24),
+          SizedBox(
+            height: 52,
+            child: FilledButton.icon(
+              onPressed: _sending ? null : _send,
+              icon: _sending
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Icon(Icons.send_rounded),
+              label: Text(_sending ? 'جاري الإرسال...' : 'إرسال الرسالة'),
+              style: FilledButton.styleFrom(
+                backgroundColor: AppColors.primary,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          const _SentHistorySection(),
+        ],
+      ),
+    );
+  }
+}
+
+class _SentHistorySection extends StatelessWidget {
+  const _SentHistorySection();
+
+  @override
+  Widget build(BuildContext context) {
+    final state = context.findAncestorStateOfType<_MessagesPageState>();
+    if (state == null) return const SizedBox.shrink();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'رسائلي المرسلة',
+          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+        ),
+        const SizedBox(height: 10),
+        StreamBuilder<List<Announcement>>(
+          stream: MessagingService.watchSent(
+            role: state.widget.userRole,
+            senderName: state.widget.userName,
+          ),
+          builder: (context, snapshot) {
+            final sent = snapshot.data ?? [];
+            if (sent.isEmpty) {
+              return Text(
+                'لم ترسل رسائل بعد',
+                style: TextStyle(color: Colors.grey.shade600),
+              );
+            }
+            return Column(
+              children: sent
+                  .take(20)
+                  .map(
+                    (m) => Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: ListTile(
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          side: BorderSide(color: Colors.grey.shade200),
+                        ),
+                        tileColor: Colors.white,
+                        leading: const Icon(
+                          Icons.outgoing_mail,
+                          color: AppColors.primary,
+                        ),
+                        title: Text(
+                          m.title,
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                        subtitle: Text(m.audienceLabel),
+                      ),
+                    ),
+                  )
+                  .toList(),
+            );
+          },
+        ),
+      ],
+    );
+  }
+}

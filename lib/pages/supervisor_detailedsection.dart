@@ -4,8 +4,6 @@ import '../common_functions.dart';
 import '../static_classes.dart';
 import '../widget/supervisor_topmenu.dart';
 import 'modify_password.dart';
-import '../widget/supervisor_card.dart';
-import 'dart:developer';
 
 class SupDetailedSectionPage extends StatefulWidget {
   final String supervisorName;
@@ -14,6 +12,7 @@ class SupDetailedSectionPage extends StatefulWidget {
   final String teacherName;
   final String directorName;
   final String usertype;
+  final String genderFilter;
 
   const SupDetailedSectionPage({
     super.key,
@@ -23,6 +22,7 @@ class SupDetailedSectionPage extends StatefulWidget {
     required this.teacherName,
     required this.directorName,
     required this.usertype,
+    this.genderFilter = 'all',
   });
 
   @override
@@ -323,19 +323,23 @@ Widget build(BuildContext context) {
                     .where((student) {
                       // Check if the student's section matches the widget's section name
                       String studentSection = student.studentInfo['sectionName']?.toString() ?? '';
-                      return studentSection == widget.sectionName; // Filter by section name
+                      if (studentSection != widget.sectionName) return false;
+                      return studentMatchesGenderFilter(
+                        student.studentInfo,
+                        widget.genderFilter,
+                      );
                     })
                     .toList();
 
                     // Sort students by ascending absences count (absenceStats[0] represents absence)
                     students.sort((a, b) {
-                      List<int> absenceStatsA = recap2absence(
-                        a.studentRecap,
+                      List<int> absenceStatsA = absenceStatsForStudent(
+                        a,
                         selectedYear: selectedYear,
                         selectedMonth: selectedMonth,
                       );
-                      List<int> absenceStatsB = recap2absence(
-                        b.studentRecap,
+                      List<int> absenceStatsB = absenceStatsForStudent(
+                        b,
                         selectedYear: selectedYear,
                         selectedMonth: selectedMonth,
                       );
@@ -345,8 +349,8 @@ Widget build(BuildContext context) {
                     // Map the sorted list to table rows
                     return students.map((student) {
                       // Get the total absence and presence
-                      List<int> absenceStats = recap2absence(
-                        student.studentRecap,
+                      List<int> absenceStats = absenceStatsForStudent(
+                        student,
                         selectedYear: selectedYear,
                         selectedMonth: selectedMonth,
                       );
@@ -444,12 +448,14 @@ Widget build(BuildContext context) {
                           final students = widget.supervisor.teachersList
                               .expand((teacher) => teacher.studentsList)
                               .where((student) {
-                                // Filter students by the search query
                                String sectionName = student.studentInfo['sectionName']?.toString() ?? '';
-
-                                bool matchesSearchQuery =  sectionName.contains(widget.sectionName);
-
-                                return matchesSearchQuery;
+                                if (!sectionName.contains(widget.sectionName)) {
+                                  return false;
+                                }
+                                return studentMatchesGenderFilter(
+                                  student.studentInfo,
+                                  widget.genderFilter,
+                                );
                               })
                               .toList();
 
@@ -484,11 +490,6 @@ Widget build(BuildContext context) {
                                 selectedYear: selectedYear,
                                 selectedMonth: selectedMonth,
                             )[0];
-                            
-                            // Check if the level is null or empty, and set it to 0 if necessary
-                            final levelOrZero = (level == 0) ? 0 : level;
-                            final levelOrZeroint = (levelint == 0) ? 0 : levelint;
-                            // REVISION part
                             final levelR = pagesToJiz2(
                               recap2levels(
                                 student.studentRecap,
@@ -501,18 +502,14 @@ Widget build(BuildContext context) {
                                 selectedYear: selectedYear,
                                 selectedMonth: selectedMonth,
                             )[1];
-                            
-                            // Check if the level is null or empty, and set it to 0 if necessary
-                            final levelROrZero = (levelR == 0) ? 0 : levelR;
-                            final levelROrZeroint = (levelRint == 0) ? 0 : levelRint;
                             final phone = student.studentInfo['studentPhone'].toString();
 
                             return TableRow(
                                 children: [
                                 buildTableCell((students.indexOf(student) + 1).toString()), // Use index from sorted list
                                 buildTableCell(student.studentInfo['studentName'] ?? 'N/A'),
-                                buildTableCell(levelOrZeroint == 0 ? "0" : levelOrZero.toString()), // Use calculated level (or 0)*
-                                buildTableCell(levelROrZeroint == 0 ? "0" : levelROrZero.toString()), // Use calculated levelR (or 0)
+                                buildTableCell(levelint == 0 ? "0" : level),
+                                buildTableCell(levelRint == 0 ? "0" : levelR),
                                 buildTableCell(calculateAge(student.studentInfo['birthday']).toString()),
                                  TableCell(
       child: Padding(

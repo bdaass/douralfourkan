@@ -1,58 +1,49 @@
 name: flutterdour
-description: "A new Flutter project."
+description: "دور الفرقان — إدارة الحفظ والتلاوة"
 publish_to: 'none'
 version: 0.2.1+1045
 
 environment:
   sdk: ^3.5.4
 
-
-
-flutter_icons:
+flutter_launcher_icons:
   android: true
   ios: true
   image_path: "assets/logo.png"
-  adaptive_icon_foreground: "assets/logo.png" # Optional for Android adaptive icons
-  adaptive_icon_background: "#ffffff" # Set a background color if needed
-
-  #remove_alpha_ios: true 
+  adaptive_icon_foreground: "assets/logo.png"
+  adaptive_icon_background: "#ffffff"
 
 dependencies:
-  excel: ^2.1.0
-  share_plus: ^7.2.1
-  fluttertoast: ^8.2.10
   flutter:
     sdk: flutter
-  google_fonts: ^4.0.4
-  # Firebase core for initializing Firebase
-  firebase_core: ^3.8.0
-  
-  # Firebase Realtime Database
-  firebase_database: ^11.2.0
-
-  # Firestore database
-  cloud_firestore: ^5.6.0
-  collection: ^1.18.0
-
-  # Shared Preferences for local storage
-  shared_preferences: ^2.3.5
-
-  # URL
-  url_launcher: ^6.1.10
-
-  # arabic calender
   flutter_localizations:
     sdk: flutter
-  intl: ^0.20.0
 
-  # connectivity
-  connectivity_plus: ^4.0.0
+  # Firebase
+  firebase_core: ^3.8.0
+  firebase_database: ^11.2.0
+  cloud_firestore: ^5.6.0
+  firebase_messaging: ^15.2.0
 
-  # SQlite 
+  # Notifications
+  flutter_local_notifications: ^18.0.1
+
+  # Local storage & offline
+  shared_preferences: ^2.3.5
   sqflite: ^2.0.0+4
   path: ^1.8.0
+  path_provider: ^2.1.5
 
-  dropdown_button2: ^2.0.6
+  # UI & fonts
+  google_fonts: ^4.0.4
+
+  # Utilities
+  connectivity_plus: ^4.0.0
+  url_launcher: ^6.1.10
+  fluttertoast: ^8.2.10
+  intl: ^0.20.0
+  excel: ^2.1.0
+  share_plus: ^7.2.1
 
 dev_dependencies:
   flutter_test:
@@ -60,12 +51,7 @@ dev_dependencies:
   flutter_lints: ^5.0.0
   flutter_launcher_icons: ^0.14.2
 
-
-scripts:
-  deploy: flutter build web && gh-pages -d build/web
-  
 flutter:
   uses-material-design: true
-
   assets:
     - assets/

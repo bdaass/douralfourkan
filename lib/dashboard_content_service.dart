@@ -1,0 +1,255 @@
+import 'package:cloud_firestore/cloud_firestore.dart' as firestore;
+
+import 'common_functions.dart';
+
+class HuffazEntry {
+  final String? id;
+  final String name;
+  final String year;
+  final String branch;
+
+  const HuffazEntry({
+    this.id,
+    required this.name,
+    required this.year,
+    required this.branch,
+  });
+
+  factory HuffazEntry.fromMap(Map<String, dynamic> data, {String? id}) {
+    return HuffazEntry(
+      id: id,
+      name: data['name']?.toString() ?? '',
+      year: data['year']?.toString() ?? '',
+      branch: data['branch']?.toString() ?? '',
+    );
+  }
+
+  Map<String, dynamic> toMap() => {
+        'name': name,
+        'year': year,
+        'branch': branch,
+      };
+}
+
+class NewsItem {
+  final String? id;
+  final String title;
+  final String body;
+  final String date;
+
+  const NewsItem({
+    this.id,
+    required this.title,
+    required this.body,
+    required this.date,
+  });
+
+  factory NewsItem.fromMap(Map<String, dynamic> data, {String? id}) {
+    return NewsItem(
+      id: id,
+      title: data['title']?.toString() ?? '',
+      body: data['body']?.toString() ?? '',
+      date: data['date']?.toString() ?? '',
+    );
+  }
+
+  Map<String, dynamic> toMap() => {
+        'title': title,
+        'body': body,
+        'date': date,
+      };
+}
+
+class AboutInfo {
+  final String title;
+  final String description;
+  final String email;
+  final String phone;
+
+  const AboutInfo({
+    required this.title,
+    required this.description,
+    required this.email,
+    required this.phone,
+  });
+
+  factory AboutInfo.fromMap(Map<String, dynamic> data) {
+    return AboutInfo(
+      title: data['title']?.toString() ?? defaultAboutInfo.title,
+      description: data['description']?.toString() ?? defaultAboutInfo.description,
+      email: data['email']?.toString() ?? defaultAboutInfo.email,
+      phone: data['phone']?.toString() ?? defaultAboutInfo.phone,
+    );
+  }
+}
+
+class DashboardContent {
+  final List<HuffazEntry> huffaz;
+  final List<NewsItem> news;
+  final List<String> branches;
+  final AboutInfo about;
+
+  const DashboardContent({
+    required this.huffaz,
+    required this.news,
+    required this.branches,
+    required this.about,
+  });
+}
+
+const AboutInfo defaultAboutInfo = AboutInfo(
+  title: 'دور الفرقان للحفظ والتلاوة',
+  description:
+      'دور الفرقان للحفظ والتلاوة هي دور تعنى بحفظ وتلاوة القرآن الكريم في منطقة عكار - لبنان. '
+      'تتبع الدور لمعهد الفرقان للعلوم الشريعة ضمن إطار جمعية شباب العطاء الجزيل، '
+      'وتضم أكثر من 1500 طالب وطالبة موزعين على فروع الدور.',
+  email: 'douralfourkan@gmail.com',
+  phone: '9610000000',
+);
+
+const List<HuffazEntry> defaultHuffazList = [
+  HuffazEntry(name: 'أحمد محمد', year: '2025', branch: 'البيرة'),
+  HuffazEntry(name: 'فاطمة علي', year: '2025', branch: 'الدوسة'),
+  HuffazEntry(name: 'محمد حسن', year: '2024', branch: 'تلمعيان'),
+  HuffazEntry(name: 'سارة يوسف', year: '2024', branch: 'البيرة'),
+  HuffazEntry(name: 'عمر خليل', year: '2023', branch: 'الدوسة'),
+];
+
+const List<NewsItem> defaultNewsList = [
+  NewsItem(
+    title: 'تخريج حفاظ جدد',
+    date: '2025-01-15',
+    body: 'أتم عدد من طلاب وطالبات الدور حفظ القرآن الكريم كاملًا بالسند المتصل خلال العام الدراسي الحالي.',
+  ),
+  NewsItem(
+    title: 'افتتاح فصل دراسي جديد',
+    date: '2024-10-01',
+    body: 'انطلقت الحلقات في جميع فروع الدور باستقبال الطلاب والطالبات لمتابعة الحفظ والتلاوة.',
+  ),
+  NewsItem(
+    title: 'مسابقة الحفظ السنوية',
+    date: '2024-06-20',
+    body: 'نظّم الدور مسابقة سنوية للحفظ والتلاوة بحضور المشرفين والأساتذة من مختلف الفروع.',
+  ),
+];
+
+class DashboardContentService {
+  static Future<DashboardContent> load() async {
+    final results = await Future.wait([
+      _fetchHuffaz(),
+      _fetchNews(),
+      fetchBranchesData(),
+      _fetchAbout(),
+    ]);
+
+    return DashboardContent(
+      huffaz: results[0] as List<HuffazEntry>,
+      news: results[1] as List<NewsItem>,
+      branches: results[2] as List<String>,
+      about: results[3] as AboutInfo,
+    );
+  }
+
+  static Future<List<HuffazEntry>> _fetchHuffaz() async {
+    try {
+      final snapshot = await firestore.FirebaseFirestore.instance
+          .collection('dashboard_huffaz')
+          .get();
+      if (snapshot.docs.isEmpty) return defaultHuffazList;
+      return snapshot.docs
+          .map((doc) => HuffazEntry.fromMap(doc.data(), id: doc.id))
+          .where((e) => e.name.isNotEmpty)
+          .toList();
+    } catch (_) {
+      return defaultHuffazList;
+    }
+  }
+
+  static Future<List<NewsItem>> _fetchNews() async {
+    try {
+      final snapshot = await firestore.FirebaseFirestore.instance
+          .collection('dashboard_news')
+          .get();
+      if (snapshot.docs.isEmpty) return defaultNewsList;
+      return snapshot.docs
+          .map((doc) => NewsItem.fromMap(doc.data(), id: doc.id))
+          .where((e) => e.title.isNotEmpty)
+          .toList();
+    } catch (_) {
+      return defaultNewsList;
+    }
+  }
+
+  static Future<AboutInfo> _fetchAbout() async {
+    try {
+      final doc = await firestore.FirebaseFirestore.instance
+          .collection('dashboard_about')
+          .doc('info')
+          .get();
+      if (!doc.exists) return defaultAboutInfo;
+      return AboutInfo.fromMap(doc.data() ?? {});
+    } catch (_) {
+      return defaultAboutInfo;
+    }
+  }
+
+  static Future<String> addHuffaz({
+    required String name,
+    required String year,
+    required String branch,
+  }) async {
+    final doc = await firestore.FirebaseFirestore.instance
+        .collection('dashboard_huffaz')
+        .add({'name': name, 'year': year, 'branch': branch});
+    return doc.id;
+  }
+
+  static Future<void> updateHuffaz(
+    String id, {
+    required String name,
+    required String year,
+    required String branch,
+  }) async {
+    await firestore.FirebaseFirestore.instance
+        .collection('dashboard_huffaz')
+        .doc(id)
+        .update({'name': name, 'year': year, 'branch': branch});
+  }
+
+  static Future<void> deleteHuffaz(String id) async {
+    await firestore.FirebaseFirestore.instance
+        .collection('dashboard_huffaz')
+        .doc(id)
+        .delete();
+  }
+
+  static Future<String> addNews({
+    required String title,
+    required String body,
+    required String date,
+  }) async {
+    final doc = await firestore.FirebaseFirestore.instance
+        .collection('dashboard_news')
+        .add({'title': title, 'body': body, 'date': date});
+    return doc.id;
+  }
+
+  static Future<void> updateNews(
+    String id, {
+    required String title,
+    required String body,
+    required String date,
+  }) async {
+    await firestore.FirebaseFirestore.instance
+        .collection('dashboard_news')
+        .doc(id)
+        .update({'title': title, 'body': body, 'date': date});
+  }
+
+  static Future<void> deleteNews(String id) async {
+    await firestore.FirebaseFirestore.instance
+        .collection('dashboard_news')
+        .doc(id)
+        .delete();
+  }
+}

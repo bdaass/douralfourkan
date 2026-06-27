@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import '../common_functions.dart';
 import '../static_classes.dart';
 import '../web.dart';
-import '../widget/supervisor_card.dart';
 import 'package:excel/excel.dart' as xls;
 import 'package:path_provider/path_provider.dart';
 import 'modify_password.dart';

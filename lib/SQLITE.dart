@@ -2,13 +2,8 @@
 import 'package:sqflite/sqflite.dart';
 import 'package:path/path.dart' as p;
 import 'dart:async';
-import 'dart:developer';
-import 'dart:io';
 import 'common_functions.dart';
 import 'static_classes.dart';
-
-import 'dart:convert';  // For JSON conversion
-import 'package:path_provider/path_provider.dart'; // To get file paths
 
 
 // SQLITE
@@ -404,6 +399,24 @@ Future<int> insertHomework(Map<String, dynamic> homeworkData) async {
     }
   }
 
+Future<void> insertHomeworksBulk(List<Map<String, dynamic>> homeworkList) async {
+  if (homeworkList.isEmpty) return;
+  final db = await sqldatabase;
+  try {
+    await db.transaction((txn) async {
+      for (final homeworkData in homeworkList) {
+        await txn.insert(
+          tableHomeworks,
+          homeworkData,
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+    });
+  } catch (e) {
+    showToast('خطأ في إدخال الواجبات دفعة واحدة في SQL: $e');
+  }
+}
+
 Future<void> clearAllHomeworks(String studentID) async {
   final db = await sqldatabase;  // Obtenir l'instance de la base de données
   try {
@@ -617,10 +630,26 @@ showToast('خطأ في جلب أسماء الطلاب حسب القسم: $e');
     for (final studentInfo in studentRecords) {
               final String studentID = studentInfo['studentID'];
 
-              // Fetch parts for the student
-              final List<Map<String, dynamic>> studentPartsRecords = await sqlDatabaseHelper.getStudentParts(studentID);         
+              final List<Map<String, dynamic>> studentRecapRecords =
+                  await sqlDatabaseHelper.getStudentRecap(studentID);
+
+              final Map<String, Map<String, dynamic>> studentRecapMap = {};
+              for (final recapRecord in studentRecapRecords) {
+                final String date = recapRecord['date'];
+                final String year = date.split('-')[0];
+                final String month = date.split('-')[1];
+                final String recapText = recapRecord['recapText'];
+
+                final Map<String, dynamic> recapForYear =
+                    studentRecapMap.putIfAbsent(year, () => {});
+
+                recapForYear[month] = recapText;
+              }
 
               Map<String, dynamic> studentPartsMap = {};
+              if (studentRecapMap.isEmpty) {
+              // Fetch parts for the student only when recap is unavailable
+              final List<Map<String, dynamic>> studentPartsRecords = await sqlDatabaseHelper.getStudentParts(studentID);         
 
               for (final part in studentPartsRecords) {
                 final String partID = part['partID'];
@@ -641,11 +670,11 @@ showToast('خطأ في جلب أسماء الطلاب حسب القسم: $e');
                   };
                 }
 
-                // Add the part and its pages to the parts map
                 studentPartsMap[partID] = {
                   'partID': partID,
                   'pages': pagesMap,
                 };
+              }
               }
 
               // Fetch homework data
@@ -695,7 +724,7 @@ showToast('خطأ في جلب أسماء الطلاب حسب القسم: $e');
                 studentParts: Map<String, dynamic>.from(studentPartsMap),
                 studentAttendances: Map<String, dynamic>.from(studentAttendancesMap),
                 studentHomeworks: studentHomeworks,
-                studentRecap:{},
+                studentRecap: Map<String, dynamic>.from(studentRecapMap),
               ));
     }
 
@@ -725,40 +754,23 @@ showToast('خطأ في جلب أسماء الطلاب حسب القسم: $e');
 
     // Prepare the list of students
     List<Student> students = [];
+    final studentIds =
+        studentRecords.map((r) => r['studentID']?.toString() ?? '').where((id) => id.isNotEmpty).toList();
+    final recapsByStudent = await getRecapsGroupedByStudent(studentIds);
 
     // Loop through each student record
     for (final studentInfo in studentRecords) {
+      final String studentID = studentInfo['studentID'];
 
-              final String studentID = studentInfo['studentID'];
-
-              // Fetch recap data
-              final List<Map<String, dynamic>> studentRecapRecords =
-                  await sqlDatabaseHelper.getStudentRecap(studentID);
-
-              final Map<String, Map<String, dynamic>> studentRecapMap = {};
-              for (final recapRecord in studentRecapRecords) {
-                final String date = recapRecord['date']; // '$year-$date'
-                final String year = date.split('-')[0]; // Extract the year
-                final String month = date.split('-')[1]; // Extract "MM-DD"
-                final String recapText = recapRecord['recapText'];
-
-                // Ensure year is initialized
-                final Map<String, dynamic> recapForYear =
-                    studentRecapMap.putIfAbsent(year, () => {});
-
-                // Add the attendance status for the specific date, ensuring false if not present
-                recapForYear[month] = recapText;
-              }
-
-              // Create a Student object and add to the list
-              students.add(Student(
-                studentInfo: Map<String, dynamic>.from(studentInfo),
-                studentParts: {},
-                studentAttendances: {},
-                studentHomeworks: {},
-                studentRecap:Map<String, dynamic>.from(studentRecapMap),
-              ));
-
+      students.add(Student(
+        studentInfo: Map<String, dynamic>.from(studentInfo),
+        studentParts: {},
+        studentAttendances: {},
+        studentHomeworks: {},
+        studentRecap: Map<String, dynamic>.from(
+          recapsByStudent[studentID] ?? const {},
+        ),
+      ));
     }
 
     return students;
@@ -824,6 +836,52 @@ showToast('خطأ في جلب الطلاب من SQL: $e');
       );
     } catch (e) {
       return [];
+    }
+  }
+
+  /// Loads recap rows for many students in one query (much faster than N queries).
+  Future<Map<String, Map<String, dynamic>>> getRecapsGroupedByStudent(
+    List<String> studentIds,
+  ) async {
+    if (studentIds.isEmpty) return {};
+
+    final db = await sqldatabase;
+    try {
+      final placeholders = List.filled(studentIds.length, '?').join(',');
+      final records = await db.query(
+        tableRecap,
+        where: 'studentID IN ($placeholders)',
+        whereArgs: studentIds,
+      );
+
+      final grouped = <String, Map<String, Map<String, dynamic>>>{};
+      for (final recapRecord in records) {
+        final studentID = recapRecord['studentID']?.toString() ?? '';
+        if (studentID.isEmpty) continue;
+
+        final date = recapRecord['date']?.toString() ?? '';
+        if (date.isEmpty) continue;
+
+        final parts = date.split('-');
+        if (parts.length < 2) continue;
+
+        final year = parts[0];
+        final month = parts[1];
+        final recapText = recapRecord['recapText'];
+
+        grouped
+            .putIfAbsent(studentID, () => {})
+            .putIfAbsent(year, () => {})[month] = recapText;
+      }
+
+      return grouped.map(
+        (studentId, years) => MapEntry(
+          studentId,
+          years.map((year, months) => MapEntry(year, months)),
+        ),
+      );
+    } catch (e) {
+      return {};
     }
   }
  
@@ -895,57 +953,3 @@ Future<List<Map<String, dynamic>>> getSupervisorsByDirectorID(String directorID)
 
 
 }
-
-/*
-Future<void> exportDatabaseAsJson() async {
-  try {
-    Database? sqldatabase;
-
-    final db = await sqldatabase; // Get database reference
-
-    // Fetch data from all tables
-    Map<String, dynamic> databaseMap = {};
-
-    // List of tables to export
-    List<String> tables = [
-      'directors', 'supervisors', 'sections', 'students', 'parts', 
-      'pages', 'homeworks', 'recap', 'attendance'
-    ];
-
-    for (String table in tables) {
-      List<Map<String, dynamic>> tableData = await db!.query(table);
-      databaseMap[table] = tableData; // Store table data in the map
-    }
-
-    // Convert map to JSON string
-    String jsonString = jsonEncode(databaseMap);
-
-    // Print JSON to console (for debugging)
-    //print(jsonString);
-
-    // Save JSON to a file (optional)
-    await saveJsonToFile(jsonString);
-    
-  } catch (e) {
-    //print("Error exporting database: $e");
-  }
-}
-Future<void> saveJsonToFile(String jsonString) async {
-  try {
-    // Get the app's document directory
-    Directory directory = await getApplicationDocumentsDirectory();
-    String filePath = '${directory.path}/database_export.json';
-
-    // Write JSON to the file
-    File file = File(filePath);
-    await file.writeAsString(jsonString);
-
-    //print("Database exported to: $filePath");
-  } catch (e) {
-    //print("Error saving JSON file: $e");
-  }
-}
-*/
-
-
-

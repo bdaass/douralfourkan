@@ -1,19 +1,20 @@
 // import 'dart:math';
 
-import 'dart:math';
-
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart' as firestore;
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'dart:async';
+import '../app_theme.dart';
 import '../common_functions.dart';
 import '../static_classes.dart';
-import 'teacher_main.dart';
+import '../teacher_session_cache.dart';
 import 'modify_password.dart';
+import '../web.dart';
+import '../student_session_cache.dart';
+import '../widget/grade_page_widgets.dart';
+import '../widget/student_page_layout.dart';
 import '../widget/student_topmenu.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'student_homeworks.dart';
-import 'student_attendance.dart';
 import 'package:flutter/foundation.dart';
 import '../SQLITE.dart';
 class GradesPage extends StatefulWidget {
@@ -48,9 +49,7 @@ class GradesPage extends StatefulWidget {
 }
 
 class _GradesPageState extends State<GradesPage> {
-  int _selectedIndex = 0;
-
-  bool isAMMAVisible = false; 
+  bool isAMMAVisible = false;
   bool isTABARAKVisible = false;
   bool isOTHERPARTSVisible = true;
   final AMMAItem ammaitems = AMMAItem();
@@ -75,11 +74,49 @@ class _GradesPageState extends State<GradesPage> {
 
 
 
+  Future<void> _pullRefresh() async {
+    if (globalcurrentusertype != 'student') return;
+    try {
+      final studentSection = await getSection(username: widget.studentName);
+      if (studentSection == null) return;
+
+      final needsParts = student.studentParts.isEmpty;
+      final studentInformation = await downloadStudentDatabase(
+        section: studentSection,
+        studentName: widget.studentName,
+        studentId: student.studentInfo['studentID']?.toString(),
+        mode: needsParts ? StudentSyncMode.full : StudentSyncMode.light,
+        clearLocal: false,
+        existingParts: student.studentParts,
+      );
+
+      if (!mounted) return;
+      setState(() {
+        student = Student(
+          studentInfo: studentInformation['studentInfo'] ?? {},
+          studentParts: studentInformation['studentParts'] ?? {},
+          studentAttendances: studentInformation['studentAttendances'] ?? {},
+          studentHomeworks: Map<String, dynamic>.from(
+            studentInformation['studentHomeworks'] ?? {},
+          ),
+          studentRecap: {},
+        );
+      });
+      await _refreshAndRestartTimer();
+      StudentSessionCache.patchFromStudent(
+        widget.branch,
+        widget.studentName,
+        student,
+      );
+    } catch (e) {
+      showToast('هناك خطأ: $e');
+    }
+  }
+
   @override
   void initState() {
     super.initState();
     _initializeLastUpdate();
-        enableOfflinePersistence();
     _initializeStudentData();
 
 
@@ -113,84 +150,113 @@ class _GradesPageState extends State<GradesPage> {
   
   Future<void> _initializeStudentData() async {
     try {
-       Map<String, dynamic>? studentInformation = {};
+      Map<String, dynamic> studentInformation = {
+        'studentInfo': Map<String, dynamic>.from(widget.student.studentInfo),
+        'studentParts': Map<String, dynamic>.from(widget.student.studentParts),
+        'studentAttendances':
+            Map<String, dynamic>.from(widget.student.studentAttendances),
+      };
 
-       if (!kIsWeb){
-            studentInformation = await _getStudentDataFromLocalDatabase(widget.studentName);
-       }
-      // no old data, fetch new
-      if (studentInformation == null || studentInformation.isEmpty) {
-
-        setState(() {
-          _isLoading = true; // Show loading spinner
-        });
-        
-        String? studentSection = await getSection(
-          username: widget.studentName,
-        );
-        if (studentSection != null) {
-          studentInformation = await downloadStudentDatabase(
-            section: studentSection,
-            studentName: widget.studentName,
-          );
-           _refreshAndRestartTimer(); // last update text
-          // fetch online for homeworks
-          studentHomeworks = await fetchAndSaveHomeworks(
-              studentid: studentInformation['studentInfo']['studentID'],
-              studentname: studentInformation['studentInfo']['studentName'],
-              sectionName: studentInformation['studentInfo']['sectionName'],
-            );
-
-          if (studentInformation.isEmpty) {
-              showToast("حدث خطأ");
-            return;
-
-          }
-        } else {
-          showToast("حدث خطأ");
-          return;
+      if (!kIsWeb) {
+        final local = await _getStudentDataFromLocalDatabase(widget.studentName);
+        if (local != null && local.isNotEmpty) {
+          studentInformation = local;
         }
       }
- 
 
-      // Update state with retrieved data (old or fetched)
-      final processedStudentInfo = studentInformation['studentInfo'] ?? {};
-      final processedStudentParts = studentInformation['studentParts'] ?? {};
-      final processedStudentAttendances = studentInformation['studentAttendances'] ?? {};
-     
-      // Update Homework
-      final connectivityResult = await Connectivity().checkConnectivity();
-      if (connectivityResult == ConnectivityResult.none) {
-        studentHomeworks = await _getHomeworkDataFromLocalDatabase(
-          studentID: studentInformation['studentInfo']['studentID'],
+      final info = Map<String, dynamic>.from(
+        studentInformation['studentInfo'] as Map<String, dynamic>? ?? {},
+      );
+      final parts = Map<String, dynamic>.from(
+        studentInformation['studentParts'] as Map<String, dynamic>? ?? {},
+      );
+
+      if (info.isEmpty) {
+        setState(() => _isLoading = true);
+
+        final studentSection = await getSection(username: widget.studentName);
+        if (studentSection == null) {
+          showToast('حدث خطأ');
+          return;
+        }
+
+        studentInformation = await downloadStudentDatabase(
+          section: studentSection,
+          studentName: widget.studentName,
+          studentId: info['studentID']?.toString(),
+          mode: StudentSyncMode.full,
+          clearLocal: false,
         );
-      } else {
-        studentHomeworks = await fetchAndSaveHomeworks(
-          studentid: studentInformation['studentInfo']['studentID'],
-          studentname: studentInformation['studentInfo']['studentName'],
-          sectionName: studentInformation['studentInfo']['sectionName'],
+        await _refreshAndRestartTimer();
+
+        studentHomeworks = Map<String, dynamic>.from(
+          studentInformation['studentHomeworks'] ?? {},
         );
+      } else if (parts.isEmpty) {
+        setState(() => _isLoading = true);
+
+        final section = info['sectionName']?.toString() ?? '';
+        final studentId = info['studentID']?.toString() ?? '';
+        if (section.isNotEmpty && studentId.isNotEmpty) {
+          studentInformation['studentParts'] = await fetchAndSaveParts(
+            branch: widget.branch,
+            section: section,
+            studentID: studentId,
+            sqlDatabaseHelper: sqlDatabaseHelper,
+          );
+        }
       }
 
-        setState(() {
-   
-          studentHomeworks =studentHomeworks;
-          student = Student(
-                studentInfo: processedStudentInfo,
-                studentParts: processedStudentParts,
-                studentAttendances : processedStudentAttendances,
-                studentHomeworks : studentHomeworks,
-                studentRecap : {},
-              );
-        });
-       
+      if (studentInformation.isEmpty) {
+        showToast('حدث خطأ');
+        return;
+      }
 
-    } catch (e) {
-      showToast("خطأ في تحديث البيانات: $e");
-    }finally {
+      final processedStudentInfo = studentInformation['studentInfo'] ?? {};
+      final processedStudentParts = studentInformation['studentParts'] ?? {};
+      final processedStudentAttendances =
+          studentInformation['studentAttendances'] ?? {};
+
+      if (globalcurrentusertype == 'student') {
+        final connectivityResult = await Connectivity().checkConnectivity();
+        if (connectivityResult == ConnectivityResult.none) {
+          studentHomeworks = await _getHomeworkDataFromLocalDatabase(
+            studentID: studentInformation['studentInfo']['studentID'],
+          );
+        } else {
+          studentHomeworks = await fetchAndSaveHomeworks(
+            studentid: studentInformation['studentInfo']['studentID'],
+            studentname: studentInformation['studentInfo']['studentName'],
+            sectionName: studentInformation['studentInfo']['sectionName'],
+          );
+        }
+      }
+
       setState(() {
-        _isLoading = false; // Hide loading spinner
+        student = Student(
+          studentInfo: processedStudentInfo,
+          studentParts: processedStudentParts,
+          studentAttendances: processedStudentAttendances,
+          studentHomeworks: globalcurrentusertype == 'student'
+              ? studentHomeworks
+              : widget.student.studentHomeworks,
+          studentRecap: widget.student.studentRecap,
+        );
       });
+
+      if (globalcurrentusertype == 'teacher' &&
+          processedStudentParts.isNotEmpty) {
+        TeacherSessionCache.patchStudentData(
+          widget.branch,
+          globalcurrentusername,
+          info['studentID']?.toString() ?? '',
+          parts: Map<String, dynamic>.from(processedStudentParts),
+        );
+      }
+    } catch (e) {
+      showToast('خطأ في تحديث البيانات: $e');
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
     }
   }
 
@@ -325,96 +391,46 @@ class _GradesPageState extends State<GradesPage> {
   Widget build(BuildContext context) {
       
     String teacherName = widget.student.studentInfo["teacherName"]??"";
-    String studentBirthday = widget.student.studentInfo["birthday"]??"";
     String section = widget.student.studentInfo["sectionName"]??"";
-    String ageText ="";
-    if (studentBirthday.isNotEmpty) {
-        try {
-          int age = calculateAge(studentBirthday);
-          String yearLabel = (age < 11 || age >= 100) ? "سنوات" : "سنة";
-          ageText = "العمر: $age $yearLabel";
-        } catch (e) {
-          ageText = "Invalid date format";
-        }
-      }
-
-    String studentGender = widget.student.studentInfo["studentGender"]??"";
     String studentId = widget.student.studentInfo["studentID"]??"";
-    String genderIcon = studentGender == "أنثى" ? 'assets/girlicon.png' : 'assets/boyicon.png';    // Extract data
 
+    final layout = StudentPageLayout.of(context);
+    final panelHeight = layout.mainPanelHeight();
+    final ammaPanelHeight = layout.subPanelHeight(
+      panelHeight: panelHeight,
+      ratio: 0.48,
+      min: 200,
+      max: 300,
+    );
+    final otherPartsHeight = layout.subPanelHeight(
+      panelHeight: panelHeight,
+      ratio: 0.65,
+      min: 260,
+      max: 460,
+    );
+    final surahTileWidth = layout.isCompact ? 112.0 : 130.0;
 
-    return  Scaffold(
-         // Bottom navigation
-         
-         bottomNavigationBar: globalcurrentusertype == "student"
-      ? 
-        BottomNavigationBar(
-  type: BottomNavigationBarType.fixed,
-  currentIndex: _selectedIndex,
-  selectedItemColor: Colors.blue,
-  unselectedItemColor: Colors.grey,
-  onTap: _onItemTapped,
-  items: const [
-    BottomNavigationBarItem(
-      icon: Icon(Icons.menu_book),
-      label: 'الحفظ',
-    ),
-    BottomNavigationBarItem(
-      icon: Icon(Icons.assignment),
-      label: 'الواجبات',
-    ),
-    BottomNavigationBarItem(
-      icon: Icon(Icons.event_available),
-      label: 'الحضور',
-    ),
-    BottomNavigationBarItem(
-      icon: Icon(Icons.message),
-      label: 'الرسائل',
-    ),
-  ],
-) : null,
-
-
-
+    return ResponsiveScaffold(
       body: WillPopScope(
       onWillPop: () async {
-        if(globalcurrentusertype == "student"){
-          return await showLogoutConfirmation(student.studentInfo["studentID"]) ?? false;
-          /*
-          Navigator.push(
-            context,
-            MaterialPageRoute(
-            builder: (context) => StudentPage(
-              studentName: widget.studentName, 
-              branch: widget.branch,   
-            ),
-            ),
-          );
-          */
+        if (globalcurrentusertype == 'student') {
+          Navigator.pop(context);
+          return false;
         }
-        if(globalcurrentusertype == "teacher"){
-          Navigator.push(
-            context,
-            MaterialPageRoute(
-            builder: (context) => TeacherPage(
-              teacherName: teacherName, 
-              branch: widget.branch,
-              selectedStudent : widget.studentName, // Optional, no default value
-            ),
-            ),
-          );
+        if (globalcurrentusertype == 'teacher') {
+          Navigator.pop(context);
+          return false;
         }
         return true;
       },
 
-      child:  Scaffold(
-      
+      child: Scaffold(
+        backgroundColor: AppColors.background,
         body: Stack(
           children: [
-            // Background Column (Other elements)
-             Column(
-          children: [
-              TopMenu(
+            Column(
+              children: [
+                TopMenu(
               usertype: globalcurrentusertype == "student"? "طالب" : "أستاذ",
               studentName: widget.studentName,
               teacherName: teacherName,
@@ -423,258 +439,41 @@ class _GradesPageState extends State<GradesPage> {
               modifyPassword: modifyPassword,
               logout: logout,
               studentID: student.studentInfo["studentID"]??"",
-              showBackArrow:  globalcurrentusertype == "student"? false : true, // Set to true to show the back arrow
-              showMenu: globalcurrentusertype == "student"? true : false, // Set to false to hide the menu
+              showBackArrow: true,
+              showMenu: globalcurrentusertype == 'student',
             ),
-      
-          ],
-        ),
-
-            // Student Card
-          /*
-           StudentCard(
-              studentName: student.studentInfo['studentName'],
-              ageText: ageText.isNotEmpty ? ageText : "",
-              section: section.isNotEmpty ? section : "",
-              teacherName: teacherName.isNotEmpty ? teacherName : "",
-              genderIcon:  genderIcon, // Example image path
-              branch:   globalcurrentuserbranch,
-            ),
-*/
-
-            // page content
-    // Update Button with Icon
-    if (globalcurrentusertype == "student")
-            Positioned(
-              left: 0,
-              right: 0,
-              top:  80,
-              child:
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  
-                  IconButton(
-                    icon: Icon(
-                      Icons.sync, // A modern and clean "sync" icon
-                      size: 40.0, // Icon size adjusted to 40dp
-                      color: Colors.blue, // Optional: set a modern color (like blue)
-                    ),
-                    onPressed: () async {
-                      try {
-                        // Show loading indicator or toast if needed
-                        showLoadingDialog(context);
-
-                        // Fetch the student's section
-                        String? studentSection = await getSection(
-                          username: widget.studentName,
-                        );
-
-                        // Download data from Firestore
-                        Map<String, dynamic> studentInformation =
-                            await downloadStudentDatabase(
-                          section: studentSection.toString(),
-                          studentName: widget.studentName,
-                        );
-
-                        setState(() {
-                          student = Student(
-                            studentInfo: studentInformation["studentInfo"] ?? {},
-                            studentParts: studentInformation["studentParts"] ?? {},
-                            studentAttendances: studentInformation["studentAttendances"] ?? {},
-                            studentHomeworks: {},
-                            studentRecap: {},
-                          );
-
-                        });
-
-                        // Show success message after data update
-                        Navigator.pop(context);
-                        _refreshAndRestartTimer();
-
-                        showToast("تم تحديث البيانات");
-                      } catch (e) {
-                        // Handle errors during the download or saving process
-                        showToast("هناك خطأ: $e");
-                      }
-                    },
-                  ),
-                  // Last Update Text
-                  Padding(
-                    padding: const EdgeInsets.only(top: 5.0), // Add top margin to the text
-                    child: Text(
-                      "آخر تحديث : منذ $lastUpdateString", // Replace this with the dynamic text as needed
-
-                      style: TextStyle(
-                        color: Colors.black,
-                        fontSize: 15.0,
-                        overflow: TextOverflow.ellipsis, // Ellipsis for text overflow
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-        ),
-
-
-            Positioned(
-              left: 0,
-              right: 0,
-              top:  globalcurrentusertype == "student" ? 120 : 80,
-              child: SingleChildScrollView(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 20.0),
-                  child:
-
-                  Column(
+                Expanded(
+                  child: RefreshIndicator(
+                    color: AppColors.primary,
+                    onRefresh: _pullRefresh,
+                    child: Padding(
+                    padding: layout.pagePadding(vertical: 6),
+                    child: layout.constrainContent(
+                      SingleChildScrollView(
+                        physics: const AlwaysScrollableScrollPhysics(),
+                        child: Padding(
+                          padding: const EdgeInsets.only(bottom: 16),
+                          child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       // switch between levels and history
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 0.0, vertical: 10.0),
-                        child: Card(
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(50),
-                          ),
-                          elevation: 10.0,
-                          child: SizedBox(
-                            height: 40.0,
-                            child: Row(
-                              children: [
-                                
-                                // Right Button
-                                Expanded(
-                                  child: TextButton(
-                                    style: TextButton.styleFrom(
-                                      backgroundColor: (ismodeButtonSelected=="right")
-                                          ? Color.fromRGBO(2, 104, 199, 1)
-                                          : Colors.white,
-                                      shape: RoundedRectangleBorder(
-                                        borderRadius: BorderRadius.only(
-                                          topRight: Radius.circular(50),
-                                          bottomRight: Radius.circular(50),
-                                        ),
-                                      ),
-                                    ),
-                                    onPressed: () {
-                                      setState(() {
-                                        ismodeButtonSelected = "right";
-                                      });
-                                    },
-                                    child: Text(
-                                      "مستوى الحفظ",
-                                      style: TextStyle(
-                                        color: ismodeButtonSelected=="right"
-                                            ? Colors.white
-                                            : Color.fromRGBO(2, 104, 199, 1),
-                                        fontWeight: FontWeight.bold,
-                                        fontSize: 16,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                 // middle Button
-                                Expanded(
-                                  child: TextButton(
-                                    style: TextButton.styleFrom(
-                                      backgroundColor: (ismodeButtonSelected=="middle")
-                                          ? Color.fromRGBO(2, 104, 199, 1)
-                                          : Colors.white,
-                                      shape: RoundedRectangleBorder(
-                                        borderRadius: BorderRadius.only(
-                                          topRight: Radius.circular(0),
-                                          bottomRight: Radius.circular(0),
-                                        ),
-                                      ),
-                                    ),
-                                    onPressed: () {
-                                      setState(() {
-                                        ismodeButtonSelected = "middle";
-                                      });
-                                    },
-                                    child: Text(
-                                      "الجدول الزمني",
-                                      style: TextStyle(
-                                        color: ismodeButtonSelected=="middle"
-                                            ? Colors.white
-                                            : Color.fromRGBO(2, 104, 199, 1),
-                                        fontWeight: FontWeight.bold,
-                                        fontSize: 16,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                // Left Button
-                                Expanded(
-                                  child: TextButton(
-                                    style: TextButton.styleFrom(
-                                      backgroundColor: (ismodeButtonSelected == "left")
-                                          ? Color.fromRGBO(2, 104, 199, 1)
-                                          : Colors.white,
-                                      shape: RoundedRectangleBorder(
-                                        borderRadius: BorderRadius.only(
-                                          topLeft: Radius.circular(50),
-                                          bottomLeft: Radius.circular(50),
-                                        ),
-                                      ),
-                                    ),
-                                    onPressed: () {
-                                      setState(() {
-                                        ismodeButtonSelected = "left";
-                                      });
-                                    },
-                                    child: Text(
-                                      "سجل الحفظ",
-                                      style: TextStyle(
-                                        color: (ismodeButtonSelected == "left")
-                                            ? Colors.white
-                                            : Color.fromRGBO(2, 104, 199, 1),
-                                        fontWeight: FontWeight.bold,
-                                        fontSize: 16,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
+                      GradeModeSelector(
+                        selectedMode: ismodeButtonSelected,
+                        fontSize: layout.bodyFontSize(normal: 13, compact: 11),
+                        onModeChanged: (mode) {
+                          setState(() => ismodeButtonSelected = mode);
+                        },
                       ),
                           if (ismodeButtonSelected == "right")
                       Column(
                         children: [
-                          // Title for the Legend
-                          Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 5.0), // Padding for the title
-                            child: Text(
-                              "آخر تعديل منذ :",
-                              style: TextStyle(
-                                fontSize: 14,
-                                color: const Color.fromARGB(255, 8, 7, 7), // Title text color
-                              ),
-                            ),
+                          const SizedBox(height: 10),
+                          GradeRecencyLegend(
+                            fontSize: layout.bodyFontSize(normal: 11, compact: 10),
                           ),
-                          
-                          // Legend with colors and descriptions in one row
-                          Padding(
-                            padding: const EdgeInsets.all(8.0), // Adjust the padding for spacing
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceEvenly, // Distribute items evenly across the row
-                              children: [
-                                // Red box for more than 2 months
-                                _buildLegendItem(Colors.red, "أكثر من شهرين"),
-
-                                // Orange box for more than 1 month
-                                _buildLegendItem(Colors.orange, "أكثر من شهر"),
-
-                                // Green box for less than 1 month
-                                _buildLegendItem(Colors.green, "أقل من شهر"),
-                              ],
-                            ),
-                          ),
-                          
+                          const SizedBox(height: 8),
                           SizedBox(
-                                height: globalcurrentusertype == "student" ? 500 : 600, // Set a fixed height for the scrollable area
+                                height: panelHeight,
                                 width: double.infinity, // Makes the container take the full width of the screen
                                 child: SingleChildScrollView(
                                     child: Column(
@@ -687,93 +486,37 @@ class _GradesPageState extends State<GradesPage> {
                                                       children: [
                             
 
-                                                            // bouton AMMA
-                                                          SizedBox(
-                                                                                            width: 130, // Set your desired width here
-                                                                                            child:
-                                                                                            Material(
-                                                                                        elevation: 4,
-                                                                                        color: Colors.transparent,
-                                                                                        shape: RoundedRectangleBorder(
-                                                                                          borderRadius: BorderRadius.circular(8),
-                                                                                        ),
-                                                                                            child: InkWell(
-                                                                                                onTap: () {
-                                                                                                  setState(() {
-                                                                                                    isAMMAVisible = !isAMMAVisible;
-                                                                                                  });
-                                                                                                },
-                                                                                                child: Container(
-                                                                                                  padding: const EdgeInsets.all(5),
-                                                                                                  decoration: BoxDecoration(
-                                                                                                    color: const Color.fromARGB(255, 255, 255, 255),
-                                                                                                    borderRadius: BorderRadius.circular(8),
-                                                                                                  ),
-                                                                                                  child: Row(
-                                                                                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                                                                                    children: [
-                                                                                                      const Text(
-                                                                                                        'جزء عم',
-                                                                                                        style: TextStyle(
-                                                                                                          color: Color.fromARGB(255, 5, 146, 92),
-                                                                                                          fontSize: 18,
-                                                                                                          fontWeight: FontWeight.bold,
-                                                                                                        ),
-                                                                                                      ),
-                                                                                                      Icon(
-                                                                                                        isAMMAVisible ? Icons.expand_less : Icons.expand_more,
-                                                                                                          color: Color.fromARGB(255, 5, 146, 92),
-                                                                                                      ),
-                                                                                                    ],
-                                                                                                  ),
-                                                                                                ),
-                                                                                              ),
-                                                                                            ),
-                                                                                            ),
+                                                            GradeSectionHeader(
+                                                              title: 'جزء عم',
+                                                              expanded: isAMMAVisible,
+                                                              fontSize: layout.titleFontSize(normal: 15, compact: 14),
+                                                              onTap: () {
+                                                                setState(() {
+                                                                  isAMMAVisible = !isAMMAVisible;
+                                                                });
+                                                              },
+                                                            ),
                                                             
-                                                            // Souwar amma
                                                             if (isAMMAVisible)
-                                                              Container(
-                                                                margin: const EdgeInsets.only(top: 3),
-                                                                padding: const EdgeInsets.all(5),
-                                                                height: 250,
-
+                                                              GradeSectionPanel(
+                                                                height: ammaPanelHeight,
                                                                 child: Column(
                                                                   children: [
-
-                                                                  if (globalcurrentusertype == "teacher") 
-                                                                    ElevatedButton(
-                                                                    onPressed: () {
-                                                                      // Create an instance of AMMAItem
-                                                                      DateTime initialDate = DateTime.now();
-                                                                      String selectedDate = "${initialDate.year}-${initialDate.month.toString().padLeft(2, '0')}-${initialDate.day.toString().padLeft(2, '0')}";
-                                                                      String selectedType = "New";
-                                                                        // Call the sourat listener function
+                                                                  if (globalcurrentusertype == "teacher")
+                                                                    GradeFullPartButton(
+                                                                      onPressed: () {
+                                                                        DateTime initialDate = DateTime.now();
+                                                                        String selectedDate = "${initialDate.year}-${initialDate.month.toString().padLeft(2, '0')}-${initialDate.day.toString().padLeft(2, '0')}";
+                                                                        String selectedType = "New";
                                                                         allsouratshowdialog(
                                                                           context,
                                                                           selectedType,
                                                                           selectedDate,
                                                                           initialDate,
-                                                                          "AMMA", 
+                                                                          "AMMA",
                                                                         );
-                                                                      
-                                                                    },
-                                                                      
-                                                                      style: ElevatedButton.styleFrom(
-                                                                        backgroundColor: const Color.fromARGB(255, 255, 255, 255), // Background color (white)
-                                                                        foregroundColor: const Color.fromARGB(255, 0, 0, 0), // Text color (black)
-                                                                        shape: RoundedRectangleBorder(
-                                                                          borderRadius: BorderRadius.circular(20), // Rounded corners
-                                                                        ),
-                                                                        elevation: 5, // Add shadow for a modern look
-                                                                        textStyle: TextStyle(
-                                                                          fontWeight: FontWeight.bold, // Bold text
-                                                                          fontSize: 14, // Font size for better readability
-                                                                        ),
-                                                                      ),
-                                                                      child: Text('الجزء كاملا'),
-                                                                    ), 
-                                                                    
+                                                                      },
+                                                                    ),
                                                                     Expanded( 
                                                                   child: SingleChildScrollView(
                                                                   controller: _ammascrollcontroller,
@@ -786,109 +529,40 @@ class _GradesPageState extends State<GradesPage> {
                                                                           children: [
                                                                             for (int j = 0; j < 2; j++)
                                                                               if ((i * 2 + j) < ammaitems.items.length)
-                                                                                GestureDetector(
-                                                                                  onTap: () {
-
-                                                                                    if (globalcurrentusertype == "teacher") {
-
-                                                                                    // If teacher: modify
-                                                                                    List surah = ammaitems.items[(i * 2 + j)].split('-');
-                                                                                    String surahName = surah[0];
-                                                                                    String surahtotalAYAT = surah[1];
-                                                                                    String pagenumber = surah[2];
-                                                                                    bool isCompleted = false; // Track the state of the checkbox
-                                                                                    int fromAyah = 1; // Track the first dropdown value
-                                                                                    int toAyah = int.parse(surahtotalAYAT); // Track the second dropdown value
-                                                                                    DateTime initialDate = DateTime.now();
-                                                                                    String selectedDate = "${initialDate.year}-${initialDate.month.toString().padLeft(2, '0')}-${initialDate.day.toString().padLeft(2, '0')}";
-                                                                                    String selectedType = "New";
-                                                                                    _souratshowdialog (context, surahName, isCompleted, fromAyah, toAyah, surahtotalAYAT, 
-                                                                                                    selectedType, selectedDate, initialDate, "AMMA",
-                                                                                                    _ammascrollcontroller.offset,
-                                                                                                    0.0, pagenumber);
-                                                                                
-                                                                                    }
-
-                                                                                    },
-                                                                                  child: Container(
-                                                                                    width: 130, // Set width of the button
-                                                                                    margin: const EdgeInsets.all(5),
-                                                                                    height: 30,
-                                                                                    decoration: BoxDecoration(
-                                                                                      borderRadius: BorderRadius.circular(8),
-                                                                                      border: Border.all(color: const Color.fromARGB(255, 0, 0, 0)),
-                                                                                    ),
-                                                                                    child: LayoutBuilder(
-                                                                                      builder: (context, constraints) {
-                                                                                        // Calculate the available width for the container
-                                                                                        double buttonWidth = constraints.maxWidth;
-
-                                                                                        // Example: Completed and remaining portions
-                                                                                        List surah = ammaitems.items[(i * 2 + j)].split('-');
-                                                                                        String surahAYAT = surah[1];
-                                                                                        String surat = surah[0];
-
-
-                                                                                        Map<String, dynamic> result =   getCompletedPercentage(int.parse(surahAYAT),  widget.student.studentParts, surat, "AMMA");
-                                                                                        double completedPercentage = result["percentage"];
-                                                                                        int toAya = result["toAya"]; 
-                                                                                        double completedWidth = buttonWidth * completedPercentage;
-                                                                                        double remainingWidth = buttonWidth - completedWidth;
-
-                                                                                        return Stack(
-                                                                                          children: [
-                                                                                            // Background layers (green and grey)
-                                                                                            Row(
-                                                                                              children: [
-                                                                                                // Completed portion (green)
-                                                                                                if (completedPercentage > 0)
-                                                                                                  Container(
-                                                                                                    width: completedWidth, // Green portion width based on progress
-                                                                                                    height: 35, // Height of the progress bar
-                                                                                                    decoration: BoxDecoration(
-                                                                                                      color: getColorForLevel( widget.student.studentParts, surat, "AMMA"),
-                                                                                                      borderRadius: completedPercentage == 1
-                                                                                                          ? BorderRadius.circular(8) // Fully rounded corners if 100% completed
-                                                                                                          : const BorderRadius.only(
-                                                                                                              topRight: Radius.circular(8),
-                                                                                                              bottomRight: Radius.circular(8),
-                                                                                                            ),
-                                                                                                    ),
-                                                                                                  ),
-                                                                                                // Remaining portion (grey)
-                                                                                                if (completedPercentage < 1)
-                                                                                                  Container(
-                                                                                                    width: remainingWidth, // Remaining portion width
-                                                                                                    height: 35, // Height of the progress bar
-                                                                                                    decoration: BoxDecoration(
-                                                                                                      color: const Color.fromARGB(255, 228, 228, 228), // Grey color for remaining
-                                                                                                      borderRadius: completedPercentage == 0
-                                                                                                          ? BorderRadius.circular(8) // Fully rounded corners if 0% completed
-                                                                                                          : const BorderRadius.only(
-                                                                                                              topLeft: Radius.circular(8),
-                                                                                                              bottomLeft: Radius.circular(8),
-                                                                                                            ),
-                                                                                                    ),
-                                                                                                  ),
-                                                                                              ],
-                                                                                            ),
-                                                                                            // Center the text both vertically and horizontally
-                                                                                            Center(
-                                                                                              child: Text(
-                                                                                                "${ammaitems.items[(i * 2 + j)].split('-')[0]} ($toAya / ${int.parse(surahAYAT)})", // Access Surah name
-                                                                                                style: const TextStyle(
-                                                                                                  fontSize: 14,
-                                                                                                  fontWeight: FontWeight.bold,
-                                                                                                  color: Color.fromARGB(255, 0, 0, 0), // Black text color for contrast
-                                                                                                ),
-                                                                                              ),
-                                                                                            ),
-                                                                                          ],
-                                                                                        );
-                                                                                      },
-                                                                                    ),
-                                                                                  ),
-
+                                                                                _buildSurahProgressTile(
+                                                                                  itemData: ammaitems.items[(i * 2 + j)],
+                                                                                  juz: 'AMMA',
+                                                                                  width: surahTileWidth,
+                                                                                  onTap: globalcurrentusertype == 'teacher'
+                                                                                      ? () {
+                                                                                          final surah = ammaitems.items[(i * 2 + j)].split('-');
+                                                                                          final surahName = surah[0];
+                                                                                          final surahtotalAYAT = surah[1];
+                                                                                          final pagenumber = surah[2];
+                                                                                          const isCompleted = false;
+                                                                                          const fromAyah = 1;
+                                                                                          final toAyah = int.parse(surahtotalAYAT);
+                                                                                          final initialDate = DateTime.now();
+                                                                                          final selectedDate =
+                                                                                              '${initialDate.year}-${initialDate.month.toString().padLeft(2, '0')}-${initialDate.day.toString().padLeft(2, '0')}';
+                                                                                          const selectedType = 'New';
+                                                                                          _souratshowdialog(
+                                                                                            context,
+                                                                                            surahName,
+                                                                                            isCompleted,
+                                                                                            fromAyah,
+                                                                                            toAyah,
+                                                                                            surahtotalAYAT,
+                                                                                            selectedType,
+                                                                                            selectedDate,
+                                                                                            initialDate,
+                                                                                            'AMMA',
+                                                                                            _ammascrollcontroller.offset,
+                                                                                            0.0,
+                                                                                            pagenumber,
+                                                                                          );
+                                                                                        }
+                                                                                      : null,
                                                                                 ),
                                                                                 
                                                                           ],
@@ -906,93 +580,38 @@ class _GradesPageState extends State<GradesPage> {
                                                               ),
                                                             const SizedBox(height: 10),
 
-                                                            // bouton tabarak
-                                                            SizedBox(
-                                                              width: 130, // Set your desired width here
-                                                              child: Material(
-                                                                elevation: 4,
-                                                                color: Colors.transparent,
-                                                                shape: RoundedRectangleBorder(
-                                                                  borderRadius: BorderRadius.circular(8),
-                                                                ),
-                                                                child: InkWell(
-                                                                  onTap: () {
-                                                                    setState(() {
-                                                                      isTABARAKVisible = !isTABARAKVisible;
-                                                                    });
-                                                                  },
-                                                                  child: Container(
-                                                                    padding: const EdgeInsets.all(5),
-                                                                    decoration: BoxDecoration(
-                                                                      color: Colors.white,
-                                                                      borderRadius: BorderRadius.circular(8),
-                                                                    ),
-                                                                    child: Row(
-                                                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                                                      children: [
-                                                                        const Text(
-                                                                          'جزء تبارك',
-                                                                          style: TextStyle(
-                                                                            color: Color.fromARGB(255, 5, 146, 92),
-                                                                            fontSize: 18,
-                                                                            fontWeight: FontWeight.bold,
-                                                                          ),
-                                                                        ),
-                                                                        Icon(
-                                                                          isTABARAKVisible ? Icons.expand_less : Icons.expand_more,
-                                                                          color: Color.fromARGB(255, 5, 146, 92),
-                                                                        ),
-                                                                      ],
-                                                                    ),
-                                                                  ),
-                                                                ),
-                                                              ),
+                                                            GradeSectionHeader(
+                                                              title: 'جزء تبارك',
+                                                              expanded: isTABARAKVisible,
+                                                              fontSize: layout.titleFontSize(normal: 15, compact: 14),
+                                                              onTap: () {
+                                                                setState(() {
+                                                                  isTABARAKVisible = !isTABARAKVisible;
+                                                                });
+                                                              },
                                                             ),
-                                                                                              
-                                                            // souwar tabarak
                                                             if (isTABARAKVisible)
-                                                              Container(
-                                                                margin: const EdgeInsets.only(top: 3),
-                                                                padding: const EdgeInsets.all(5),
-                                                                height: 235,
-
+                                                              GradeSectionPanel(
+                                                                height: ammaPanelHeight,
                                                                 child: Column(
                                                                   children: [
-                                                                    if (globalcurrentusertype == "teacher") 
-
-                                                                      ElevatedButton(
+                                                                    if (globalcurrentusertype == 'teacher')
+                                                                      GradeFullPartButton(
                                                                         onPressed: () {
-                                                                          // Create an instance of AMMAItem
-                                                                        DateTime initialDate = DateTime.now();
-                                                                        String selectedDate = "${initialDate.year}-${initialDate.month.toString().padLeft(2, '0')}-${initialDate.day.toString().padLeft(2, '0')}";
-                                                                        String selectedType = "New";
-
-                                                                      
-                                                                          // Call the sourat listener function
+                                                                          final initialDate = DateTime.now();
+                                                                          final selectedDate =
+                                                                              '${initialDate.year}-${initialDate.month.toString().padLeft(2, '0')}-${initialDate.day.toString().padLeft(2, '0')}';
+                                                                          const selectedType = 'New';
                                                                           allsouratshowdialog(
                                                                             context,
                                                                             selectedType,
                                                                             selectedDate,
                                                                             initialDate,
-                                                                            "TABARAK", 
+                                                                            'TABARAK',
                                                                           );
                                                                         },
-                                                                        style: ElevatedButton.styleFrom(
-                                                                          backgroundColor: const Color.fromARGB(255, 255, 255, 255), // Background color (white)
-                                                                          foregroundColor: const Color.fromARGB(255, 0, 0, 0), // Text color (black)
-                                                                          shape: RoundedRectangleBorder(
-                                                                            borderRadius: BorderRadius.circular(30), // Rounded corners
-                                                                          ),
-                                                                          elevation: 3, // Add shadow for a modern look
-                                                                          textStyle: TextStyle(
-                                                                            fontWeight: FontWeight.bold, // Bold text
-                                                                            fontSize: 14, // Font size for better readability
-                                                                          ),
-                                                                        ),
-                                                                        child: Text('الجزء كاملا'),
                                                                       ),
-                            
-                                                                    Expanded( 
+                                                                    Expanded(
                                                                 child: SingleChildScrollView(
                                                                   controller: _tabarakscrollcontroller,
                                                                   child: Column(
@@ -1000,217 +619,102 @@ class _GradesPageState extends State<GradesPage> {
                                                                     children: [
                                                                       for (int i = 0; i < 6; i++)
                                                                         Row(
-                                                                          mainAxisAlignment: MainAxisAlignment.center, // Center Row content
+                                                                          mainAxisAlignment: MainAxisAlignment.center,
                                                                           children: [
                                                                             for (int j = 0; j < 2; j++)
                                                                               if ((i * 2 + j) < tabarakitem.items.length)
-                                                                                GestureDetector(
-                                                                                  onTap: () {
-                                                                                    if (globalcurrentusertype == "teacher") {
-
-                                                                                    // If teacher: modify
-                                                                                    List surah = tabarakitem.items[(i * 2 + j)].split('-');
-                                                                                    String surahName = surah[0];
-                                                                                    String surahAYAT = surah[1];
-                                                                                    String pagenumber = surah[2];
-
-                                                                                    bool isCompleted = false; // Track the state of the checkbox
-                                                                                    int fromAyah = 1; // Track the first dropdown value
-                                                                                    int toAyah = int.parse(surahAYAT); // Track the second dropdown value
-                                                                                    DateTime initialDate = DateTime.now();
-                                                                                    String selectedDate = "${initialDate.year}-${initialDate.month.toString().padLeft(2, '0')}-${initialDate.day.toString().padLeft(2, '0')}";
-                                                                                    String selectedType = "New";
-                                                                                    _souratshowdialog (context, surahName, isCompleted, fromAyah, toAyah, surahAYAT, selectedType, 
-                                                                                                      selectedDate, initialDate, "TABARAK",
-                                                                                                      0.0,
-                                                                                                      _tabarakscrollcontroller.offset, pagenumber);
-                                                                                  }
-                                                                                    },
-                                                                                  child: Container(
-                                                                                    width: 130, // Set width of the button
-                                                                                    margin: const EdgeInsets.all(5),
-                                                                                    height: 30,
-                                                                                    decoration: BoxDecoration(
-                                                                                      borderRadius: BorderRadius.circular(8),
-                                                                                      border: Border.all(color: const Color.fromARGB(255, 0, 0, 0)),
-                                                                                    ),
-                                                                                    child: LayoutBuilder(
-                                                                                      builder: (context, constraints) {
-                                                                                        // Calculate the available width for the container
-                                                                                        double buttonWidth = constraints.maxWidth;
-
-                                                                                        // Example: Completed and remaining portions
-                                                                                        List surah = tabarakitem.items[(i * 2 + j)].split('-');
-                                                                                        String surahAYAT = surah[1];
-                                                                                        String surat = surah[0];
-
-                                                                                        Map<String, dynamic> result = getCompletedPercentage(int.parse(surahAYAT),  widget.student.studentParts, surat, "TABARAK");
-                                                                                        double completedPercentage = result["percentage"];
-                                                                                        int toAya = result["toAya"];
-                                                                                  
-                                                                                        double completedWidth = buttonWidth * completedPercentage;
-                                                                                        double remainingWidth = buttonWidth - completedWidth;
-
-                                                                                        return Stack(
-                                                                                          children: [
-                                                                                            // Background layers (green and grey)
-                                                                                            Row(
-                                                                                              children: [
-                                                                                                // Completed portion (green)
-                                                                                                if (completedPercentage > 0)
-                                                                                                  Container(
-                                                                                                    width: completedWidth, // Green portion width based on progress
-                                                                                                    height: 35, // Height of the progress bar
-                                                                                                    decoration: BoxDecoration(
-                                                                                                      color: getColorForLevel( widget.student.studentParts, surat, "TABARAK"),
-                                                                                                      borderRadius: completedPercentage == 1
-                                                                                                          ? BorderRadius.circular(8) // Fully rounded corners if 100% completed
-                                                                                                          : const BorderRadius.only(
-                                                                                                              topRight: Radius.circular(8),
-                                                                                                              bottomRight: Radius.circular(8),
-                                                                                                            ),
-                                                                                                    ),
-                                                                                                  ),
-                                                                                                // Remaining portion (grey)
-                                                                                                if (completedPercentage < 1)
-                                                                                                  Container(
-                                                                                                    width: remainingWidth, // Remaining portion width
-                                                                                                    height: 35, // Height of the progress bar
-                                                                                                    decoration: BoxDecoration(
-                                                                                                      color: const Color.fromARGB(255, 228, 228, 228), // Grey color for remaining
-                                                                                                      borderRadius: completedPercentage == 0
-                                                                                                          ? BorderRadius.circular(8) // Fully rounded corners if 0% completed
-                                                                                                          : const BorderRadius.only(
-                                                                                                              topLeft: Radius.circular(8),
-                                                                                                              bottomLeft: Radius.circular(8),
-                                                                                                            ),
-                                                                                                    ),
-                                                                                                  ),
-                                                                                              ],
-                                                                                            ),
-                                                                                            // Center the text both vertically and horizontally
-                                                                                            Center(
-                                                                                              child: Text(
-                                                                                              "${tabarakitem.items[(i * 2 + j)].split('-')[0]} ($toAya / ${int.parse(surahAYAT)})", // Access Surah name
-
-                                                                                                style: const TextStyle(
-                                                                                                  fontSize: 14,
-                                                                                                  fontWeight: FontWeight.bold,
-                                                                                                  color: Color.fromARGB(255, 0, 0, 0), // Black text color for contrast
-                                                                                                ),
-                                                                                              ),
-                                                                                            ),
-                                                                                          ],
-                                                                                        );
-                                                                                      },
-                                                                                    ),
-                                                                                  ),
-
+                                                                                _buildSurahProgressTile(
+                                                                                  itemData: tabarakitem.items[(i * 2 + j)],
+                                                                                  juz: 'TABARAK',
+                                                                                  width: surahTileWidth,
+                                                                                  onTap: globalcurrentusertype == 'teacher'
+                                                                                      ? () {
+                                                                                          final surah = tabarakitem.items[(i * 2 + j)].split('-');
+                                                                                          final surahName = surah[0];
+                                                                                          final surahAYAT = surah[1];
+                                                                                          final pagenumber = surah[2];
+                                                                                          const isCompleted = false;
+                                                                                          const fromAyah = 1;
+                                                                                          final toAyah = int.parse(surahAYAT);
+                                                                                          final initialDate = DateTime.now();
+                                                                                          final selectedDate =
+                                                                                              '${initialDate.year}-${initialDate.month.toString().padLeft(2, '0')}-${initialDate.day.toString().padLeft(2, '0')}';
+                                                                                          const selectedType = 'New';
+                                                                                          _souratshowdialog(
+                                                                                            context,
+                                                                                            surahName,
+                                                                                            isCompleted,
+                                                                                            fromAyah,
+                                                                                            toAyah,
+                                                                                            surahAYAT,
+                                                                                            selectedType,
+                                                                                            selectedDate,
+                                                                                            initialDate,
+                                                                                            'TABARAK',
+                                                                                            0.0,
+                                                                                            _tabarakscrollcontroller.offset,
+                                                                                            pagenumber,
+                                                                                          );
+                                                                                        }
+                                                                                      : null,
                                                                                 ),
-                                                                                
                                                                           ],
                                                                         ),
                                                                     ],
                                                                   ),
                                                                 ),
-                                                            
                                                               ),
                                                                   ],
                                                                 ),
-
-                                                                
-                                                            
                                                               ),
                                                             const SizedBox(height: 10),
                                                           
-                                                            // bouton 1-28
-                                                            SizedBox(
-                                                              width: 130, // Set your desired width here
-                                                              child: Material(
-                                                                elevation: 4,
-                                                                color: Colors.transparent,
-                                                                shape: RoundedRectangleBorder(
-                                                                  borderRadius: BorderRadius.circular(8),
-                                                                ),
-                                                                child: InkWell(
-                                                                  onTap: () {
-                                                                    setState(() {
-                                                                      isOTHERPARTSVisible = !isOTHERPARTSVisible;
-                                                                    });
-                                                                  },
-                                                                  child: Container(
-                                                                    padding: const EdgeInsets.all(5),
-                                                                    decoration: BoxDecoration(
-                                                                      color: Colors.white,
-                                                                      borderRadius: BorderRadius.circular(8),
-                                                                    ),
-                                                                    child: Row(
-                                                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                                                      children: [
-                                                                        const Text(
-                                                                          'باقي الأجزاء',
-                                                                          style: TextStyle(
-                                                                            color: Color.fromARGB(255, 5, 146, 92),
-                                                                            fontSize: 18,
-                                                                            fontWeight: FontWeight.bold,
-                                                                          ),
-                                                                        ),
-                                                                        Icon(
-                                                                          isTABARAKVisible ? Icons.expand_less : Icons.expand_more,
-                                                                          color: Color.fromARGB(255, 5, 146, 92),
-                                                                        ),
-                                                                      ],
-                                                                    ),
-                                                                  ),
-                                                                ),
-                                                              ),
+                                                            GradeSectionHeader(
+                                                              title: 'باقي الأجزاء',
+                                                              expanded: isOTHERPARTSVisible,
+                                                              fontSize: layout.titleFontSize(normal: 15, compact: 14),
+                                                              onTap: () {
+                                                                setState(() {
+                                                                  isOTHERPARTSVisible = !isOTHERPARTSVisible;
+                                                                });
+                                                              },
                                                             ),
-                                                            // parts 1-28
                                                             if (isOTHERPARTSVisible)
-                                                              Container(
-                                                                margin: const EdgeInsets.only(top: 5),
-                                                                padding: const EdgeInsets.all(0),
-                                                                height: globalcurrentusertype == "student" ? 370 : 450,
+                                                              GradeSectionPanel(
+                                                                height: otherPartsHeight,
                                                                 child: SingleChildScrollView(
                                                                   controller: _otherpartscrollcontroller,
                                                                   child: Column(
                                                                     crossAxisAlignment: CrossAxisAlignment.center,
                                                                     children: [
-                                                                      for (int i = 0; i < 10; i++) // Loop for 10 rows (3 items per row for first 9, and last row with 2 items)
+                                                                      for (int i = 0; i < 10; i++)
                                                                         Row(
-                                                                          mainAxisAlignment: MainAxisAlignment.center, // Center Row content
+                                                                          mainAxisAlignment: MainAxisAlignment.center,
                                                                           children: [
-                                                                            for (int j = 0; j < 3; j++) // Loop for up to 3 columns
-                                                                              if ((i * 3 + j) < 28) // Ensure no more than 28 items are shown
-                                                                                GestureDetector(
-                                                                                  onTap: () {
-                                                                                    if (globalcurrentusertype == "teacher") {
-                                                                                    String itemName = '${(i * 3 + j + 1)}'; // Name of the item
-                                                                                    _pagesOTHERSshowdialog(context, itemName, studentId, widget.branch, widget.student.studentInfo["sectionName"],
-                                                                                    widget.student.studentInfo["teacherName"],
-                                                                                    widget.studentName, _otherpartscrollcontroller.offset);
-                                                                                  }
-                                                                                  },
-                                                                                  child: Container(
-                                                                                    width: 100,
-                                                                                    margin: const EdgeInsets.all(5),
-                                                                                    padding: const EdgeInsets.all(8),
-                                                                                    child: Column(
-                                                                                      mainAxisAlignment: MainAxisAlignment.center,
-                                                                                      children: [
-                                                                                        const SizedBox(height: 8), // Space between progress and label
-                                                                                        buildProgressBar((i * 3 + j + 1), widget.student.studentParts),
-                                                                                        const SizedBox(height: 5), // Space between progress and label
-                                                                                        Text(
-                                                                                          'الجزء  ${(i * 3 + j + 1)}', // Label showing the item number
-                                                                                          style: const TextStyle(
-                                                                                            fontSize: 16,
-                                                                                            fontWeight: FontWeight.bold,
-                                                                                          ),
-                                                                                        ),
-                                                                                      ],
-                                                                                    ),
+                                                                            for (int j = 0; j < 3; j++)
+                                                                              if ((i * 3 + j) < 28)
+                                                                                GradePartTile(
+                                                                                  label: 'الجزء ${(i * 3 + j + 1)}',
+                                                                                  fontSize: layout.bodyFontSize(normal: 13, compact: 12),
+                                                                                  progressWidget: buildProgressBar(
+                                                                                    (i * 3 + j + 1),
+                                                                                    student.studentParts,
                                                                                   ),
+                                                                                  onTap: globalcurrentusertype == 'teacher'
+                                                                                      ? () {
+                                                                                          final itemName = '${(i * 3 + j + 1)}';
+                                                                                          _pagesOTHERSshowdialog(
+                                                                                            context,
+                                                                                            itemName,
+                                                                                            studentId,
+                                                                                            widget.branch,
+                                                                                            widget.student.studentInfo['sectionName'],
+                                                                                            widget.student.studentInfo['teacherName'],
+                                                                                            widget.studentName,
+                                                                                            _otherpartscrollcontroller.offset,
+                                                                                          );
+                                                                                        }
+                                                                                      : null,
                                                                                 ),
                                                                           ],
                                                                         ),
@@ -1231,34 +735,46 @@ class _GradesPageState extends State<GradesPage> {
                                             
                       if (ismodeButtonSelected == "middle")
                         SizedBox(
-                          height: globalcurrentusertype == "student" ? 470.0 : 650, // Adjust this height as needed
+                          height: panelHeight,
                           child: SingleChildScrollView(
-                            child: Padding(
-                              padding: const EdgeInsets.all(8.0),
-                              child: buildStudytimelineDisplay(widget.student.studentParts, globalcurrentuserbranch, section, studentId,  
-                                      context, widget.student.studentInfo['teacherName'], widget.student.studentInfo['studentName'], widget.userType), 
+                            child: Container(
+                              margin: const EdgeInsets.only(top: 8),
+                              padding: const EdgeInsets.all(10),
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(color: Colors.grey.shade200),
+                              ),
+                              child: buildStudytimelineDisplay(
+                                student.studentParts,
+                                globalcurrentuserbranch,
+                                section,
+                                studentId,
+                                context,
+                                widget.student.studentInfo['teacherName'],
+                                widget.student.studentInfo['studentName'],
+                                widget.userType,
+                              ),
                             ),
                           ),
                         ),
                       
                       if (ismodeButtonSelected == "left")
-                        Row(
-                            mainAxisAlignment: MainAxisAlignment.start,
-                            children: [
-                              buildLegendItem( const Color.fromARGB(255, 28, 12, 172), 'جديد'), // "New"
-                              SizedBox(width: 10),
-                              buildLegendItem(const Color.fromARGB(255, 57, 207, 132), 'مراجعة'), // "Revision"
-                            ],
-                          ),
+                        const GradeTypeLegend(),
                       if (ismodeButtonSelected == "left")
 
                         SizedBox(
-                          height: globalcurrentusertype == "student"? 550.0 : 650, // Adjust this height as needed
+                          height: panelHeight,
                           child: SingleChildScrollView(
-                            child: Padding(
-                              padding: const EdgeInsets.all(8.0),
-                              
-                              child: buildStudyHistoryDisplay(widget.student.studentParts), 
+                            child: Container(
+                              margin: const EdgeInsets.only(top: 8),
+                              padding: const EdgeInsets.all(10),
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(color: Colors.grey.shade200),
+                              ),
+                              child: buildStudyHistoryDisplay(student.studentParts),
                             ),
                           ),
                         ),
@@ -1269,34 +785,54 @@ class _GradesPageState extends State<GradesPage> {
                 ),
               ),
             ),
+          ),
+        ),
+      ),
+    ],
+  ),
+        if (_isLoading)
+          Container(
+            color: Colors.black26,
+            child: const Center(
+              child: CircularProgressIndicator(color: AppColors.primary),
+            ),
+          ),
           ],
-        ),         
-      ),  
+        ),
+      ),
     ),
     );
   }
 
 // Helper widget to build each legend item
-Widget _buildLegendItem(Color color, String text) {
-  return Row(
-    children: [
-      Container(
-        width: 10,
-        height: 10,
-        color: color,
-      ),
-      const SizedBox(width: 8),
-      Text(
-        text,
-        style: TextStyle(
-          fontSize: 14, // Compact text size
-          color: color,
-        ),
-      ),
-    ],
+Widget _buildSurahProgressTile({
+  required String itemData,
+  required String juz,
+  required double width,
+  VoidCallback? onTap,
+}) {
+  final surah = itemData.split('-');
+  final surahAyat = surah[1];
+  final surat = surah[0];
+  final result = getCompletedPercentage(
+    int.parse(surahAyat),
+    student.studentParts,
+    surat,
+    juz,
+  );
+  final completedPercentage = (result['percentage'] as num).toDouble();
+  final toAya = result['toAya'] as int;
+
+  return GradeSurahTile(
+    width: width,
+    label: '${surah[0]} ($toAya / ${int.parse(surahAyat)})',
+    completedPercentage: completedPercentage,
+    progressColor: getColorForLevel(student.studentParts, surat, juz),
+    onTap: onTap,
   );
 }
-// Start Modify parts 1-> 30 
+
+// Helper widget to build each legend item — kept for compatibility; unused in grades UI.
   void _pagesOTHERSshowdialog(
     BuildContext context,
     String itemName,
@@ -1552,6 +1088,7 @@ if (selectedType == "AddRevision") {
     String selectedPageID = selectedPage;
     if (!pages.containsKey(selectedPageID)) {
       showToast("الصفحة المختارة غير موجودة.");
+      if (context.mounted) Navigator.of(context).pop();
       return;
     }
   } else {
@@ -2860,53 +2397,4 @@ else if (selectedType == "AddRevision") {
 
     _startTimer(); // Restart the timer from 0
   }
-  
-// bottom bar
-void _onItemTapped(int index) {
-  setState(() {
-    _selectedIndex = index;
-  });
-
-  switch (index) {
-    case 0:
-      Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (context) => GradesPage(
-            studentName: widget.studentName,
-            branch: widget.branch,
-            student: student,
-            userType: "student",
-          ),
-        ),
-      );
-      break;
-    case 1:
-      Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (context) => HomeworksPage(
-            student: student,
-            studentHomeworks: studentHomeworks,
-          ),
-        ),
-      );
-      break;
-    case 2:
-      Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (context) => AttendancePage(
-            studentName: widget.studentName,
-            student: student,
-          ),
-        ),
-      );
-      break;
-    case 3:
-      showToast("🚧 صفحة الرسائل قيد التطوير");
-      break;
-  }
-}
-
 }

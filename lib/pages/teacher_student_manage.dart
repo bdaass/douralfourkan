@@ -6,6 +6,7 @@ import '../static_classes.dart';
 import '../student_request_service.dart';
 import '../web.dart';
 import 'teacher_add_student.dart';
+import 'teacher_edit_student.dart';
 
 class TeacherStudentManagePage extends StatefulWidget {
   final String teacherName;
@@ -40,6 +41,35 @@ class _TeacherStudentManagePageState extends State<TeacherStudentManagePage> {
       ),
     );
     if (added == true && mounted) setState(() {});
+  }
+
+  Future<void> _openEditStudent(Student student) async {
+    final info = student.studentInfo;
+    final edited = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (context) => TeacherEditStudentPage(
+          teacherName: widget.teacherName,
+          branch: widget.branch,
+          section: widget.section,
+          studentDocId: info['studentID']?.toString() ?? '',
+          studentName: info['studentName']?.toString() ?? '',
+          phone: info['studentPhone']?.toString() ?? '',
+          birthday: info['birthday']?.toString() ?? '',
+          gender: info['studentGender']?.toString() ?? 'ذكر',
+        ),
+      ),
+    );
+    if (edited == true && mounted) setState(() {});
+  }
+
+  Student? _findStudent(String name) {
+    for (final student in widget.studentsList) {
+      if (student.studentInfo['studentName'] == name) {
+        return student;
+      }
+    }
+    return null;
   }
 
   Future<void> _requestRemove(String studentName) async {
@@ -147,13 +177,26 @@ class _TeacherStudentManagePageState extends State<TeacherStudentManagePage> {
                     )
                   else
                     ...widget.studentsNames.map((name) {
+                      final student = _findStudent(name);
                       return Card(
                         child: ListTile(
                           title: Text(name, textAlign: TextAlign.right),
-                          trailing: IconButton(
-                            icon: const Icon(Icons.person_remove, color: Colors.red),
-                            tooltip: 'طلب حذف',
-                            onPressed: () => _requestRemove(name),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              IconButton(
+                                icon: const Icon(Icons.edit, color: Color(0xFF2196F3)),
+                                tooltip: 'طلب تعديل',
+                                onPressed: student == null
+                                    ? null
+                                    : () => _openEditStudent(student),
+                              ),
+                              IconButton(
+                                icon: const Icon(Icons.person_remove, color: Colors.red),
+                                tooltip: 'طلب حذف',
+                                onPressed: () => _requestRemove(name),
+                              ),
+                            ],
                           ),
                         ),
                       );
@@ -216,7 +259,7 @@ class _TeacherStudentManagePageState extends State<TeacherStudentManagePage> {
           style: TextStyle(color: StudentRequestService.statusColor(status)),
         ),
         leading: Icon(
-          type == 'add' ? Icons.person_add : Icons.person_remove,
+          StudentRequestService.requestTypeIcon(type),
           color: StudentRequestService.statusColor(status),
         ),
       ),

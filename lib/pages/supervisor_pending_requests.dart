@@ -173,6 +173,7 @@ class _SupervisorPendingRequestsPageState
     final teacherName = request['teacherName']?.toString() ?? '';
     final section = request['section']?.toString() ?? '';
     final isAdd = type == 'add';
+    final isEdit = type == 'edit';
 
     return Card(
       elevation: 3,
@@ -185,8 +186,8 @@ class _SupervisorPendingRequestsPageState
             Row(
               children: [
                 Icon(
-                  isAdd ? Icons.person_add : Icons.person_remove,
-                  color: isAdd ? Colors.green : Colors.red,
+                  StudentRequestService.requestTypeIcon(type),
+                  color: StudentRequestService.requestTypeColor(type),
                   size: 32,
                 ),
                 const SizedBox(width: 12),
@@ -209,6 +210,30 @@ class _SupervisorPendingRequestsPageState
               _detailRow('الهاتف', request['phone']?.toString() ?? ''),
               _detailRow('تاريخ الميلاد', request['birthday']?.toString() ?? ''),
               _detailRow('الجنس', request['gender']?.toString() ?? ''),
+            ],
+            if (isEdit) ...[
+              const SizedBox(height: 8),
+              const Text(
+                'التغييرات المطلوبة:',
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+              ),
+              const SizedBox(height: 4),
+              if ((request['oldName']?.toString() ?? '') !=
+                  (request['newName']?.toString() ?? ''))
+                _changeRow('الاسم', request['oldName']?.toString() ?? '',
+                    request['newName']?.toString() ?? ''),
+              if ((request['oldPhone']?.toString() ?? '') !=
+                  (request['newPhone']?.toString() ?? ''))
+                _changeRow('الهاتف', request['oldPhone']?.toString() ?? '',
+                    request['newPhone']?.toString() ?? ''),
+              if ((request['oldBirthday']?.toString() ?? '') !=
+                  (request['newBirthday']?.toString() ?? ''))
+                _changeRow('تاريخ الميلاد', request['oldBirthday']?.toString() ?? '',
+                    request['newBirthday']?.toString() ?? ''),
+              if ((request['oldGender']?.toString() ?? '') !=
+                  (request['newGender']?.toString() ?? ''))
+                _changeRow('الجنس', request['oldGender']?.toString() ?? '',
+                    request['newGender']?.toString() ?? ''),
             ],
             const SizedBox(height: 16),
             if (isProcessing)
@@ -259,6 +284,50 @@ class _SupervisorPendingRequestsPageState
               value,
               textAlign: TextAlign.right,
             ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _changeRow(String label, String oldValue, String newValue) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            label,
+            style: const TextStyle(fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 2),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  oldValue,
+                  textAlign: TextAlign.right,
+                  style: TextStyle(
+                    color: Colors.grey.shade600,
+                    decoration: TextDecoration.lineThrough,
+                  ),
+                ),
+              ),
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 8),
+                child: Icon(Icons.arrow_back, size: 16, color: Colors.grey),
+              ),
+              Expanded(
+                child: Text(
+                  newValue,
+                  textAlign: TextAlign.right,
+                  style: const TextStyle(
+                    color: Color(0xFF00796B),
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
           ),
         ],
       ),

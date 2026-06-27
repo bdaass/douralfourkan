@@ -2,10 +2,10 @@
 import 'package:flutter/material.dart';
 // import 'dart:developer';
 import '../static_classes.dart';
+import '../common_functions.dart';
 import 'supervisor_detailedsection.dart';
 import 'modify_password.dart';
 import '../widget/supervisor_topmenu.dart';
-import '../widget/supervisor_card.dart';
 
 class SupSectionsPage extends StatefulWidget {
   final String supervisorName;
@@ -26,6 +26,7 @@ class _SupSectionsPageState extends State<SupSectionsPage> {
   // List<Teacher> teachersList = [];
   TextEditingController _searchController = TextEditingController();
   String searchQuery = '';
+  String selectedGender = 'all';
   List<Teacher> filteredTeachers = [];
   ScrollController _scrollController = ScrollController();
 
@@ -66,7 +67,7 @@ class _SupSectionsPageState extends State<SupSectionsPage> {
                   modifyPassword(context, supervisorName, "section");
                 },
                 logout: (supervisorID) {
-                  
+                  logout(supervisorID);
                 },
                 showBackArrow: true, // Set to true if you want the back arrow
                 onBackPressed: () {
@@ -103,11 +104,31 @@ class _SupSectionsPageState extends State<SupSectionsPage> {
             ),
           ),
           
+  // Gender filter chips
+Positioned(
+  left: 0,
+  right: 0,
+  top: 145,
+  child: Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 20.0),
+    child: Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        _genderChip('الكل', 'all'),
+        const SizedBox(width: 8),
+        _genderChip('ذكور', 'ذكر'),
+        const SizedBox(width: 8),
+        _genderChip('إناث', 'أنثى'),
+      ],
+    ),
+  ),
+),
+
   // Search Bar
 Positioned(
   left: 0,
   right: 0,
-  top: 150, // Positioned below the title
+  top: 190, // Positioned below the gender filter
   child: Padding(
     padding: const EdgeInsets.symmetric(horizontal: 20.0),
     child: Container(
@@ -137,9 +158,9 @@ Positioned(
           Positioned(
             left: 0,
             right: 0,
-            top: 200, // Positioned below the search bar
+            top: 240, // Positioned below the search bar
             child: Container(
-              height: MediaQuery.of(context).size.height - 200, // Adjust height dynamically based on the screen size
+              height: MediaQuery.of(context).size.height - 240, // Adjust height dynamically based on the screen size
               child: SingleChildScrollView(
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 0.0),
@@ -162,10 +183,11 @@ Positioned(
                                   teacherName : teacher.teacherInfo['teacherName'],
                                   directorName: "",
                                   usertype: "supervisor",
+                                  genderFilter: selectedGender,
                                 ),
                               ),
                             );
-                              };
+                              }
                             },
                             child: Container(
                               margin: const EdgeInsets.symmetric(vertical: 12.0),
@@ -242,7 +264,10 @@ Positioned(
                                                   ),
                                                 ),
                                                 Text(
-                                                  teacher.studentsList.length.toString(),
+                                                  teacherStudentCountForGender(
+                                                    teacher,
+                                                    selectedGender,
+                                                  ).toString(),
                                                   style: const TextStyle(
                                                     fontSize: 16,
                                                     fontWeight: FontWeight.bold,
@@ -275,9 +300,31 @@ Positioned(
   
 }
 
+  Widget _genderChip(String label, String value) {
+    final selected = selectedGender == value;
+    return ChoiceChip(
+      label: Text(label),
+      selected: selected,
+      onSelected: (_) {
+        setState(() {
+          selectedGender = value;
+          _filterTeachers(_searchController.text);
+        });
+      },
+      selectedColor: const Color(0xFF00796B),
+      labelStyle: TextStyle(
+        color: selected ? Colors.white : Colors.black87,
+        fontWeight: FontWeight.w600,
+      ),
+    );
+  }
+
   void _filterTeachers(String query) {
     setState(() {
       filteredTeachers = widget.supervisor.teachersList.where((teacher) {
+        if (!teacherVisibleForGenderFilter(teacher, selectedGender)) {
+          return false;
+        }
         String sectionName = teacher.teacherInfo['sectionName'] ?? '';
         String teacherName = teacher.teacherInfo['teacherName'] ?? '';
         return sectionName.contains(query) || teacherName.contains(query);

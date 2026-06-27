@@ -1,6 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart' as firestore;
 import 'package:firebase_database/firebase_database.dart' as realtimedatabase;
-import 'package:flutter/material.dart' show Color;
+import 'package:flutter/material.dart' show Color, IconData, Icons;
 
 class StudentRequestService {
   static DateTime? _requestDate(dynamic value) {
@@ -13,6 +13,21 @@ class StudentRequestService {
         .collection('branches')
         .doc(branch)
         .collection('student_requests');
+  }
+
+  static Future<bool> _hasDuplicatePendingEdit({
+    required String branch,
+    required String studentDocId,
+  }) async {
+    final snapshot = await _requestsRef(branch)
+        .where('status', isEqualTo: 'pending')
+        .get();
+
+    return snapshot.docs.any((doc) {
+      final data = doc.data() as Map<String, dynamic>;
+      return data['requestType'] == 'edit' &&
+          data['studentDocId'] == studentDocId;
+    });
   }
 
   static Future<bool> _hasDuplicatePending({
@@ -104,6 +119,177 @@ class StudentRequestService {
       'requestedAt': firestore.FieldValue.serverTimestamp(),
     });
     return null;
+  }
+
+  static Future<String?> submitEditRequest({
+    required String branch,
+    required String section,
+    required String teacherName,
+    required String studentDocId,
+    required String oldName,
+    required String newName,
+    required String oldPhone,
+    required String newPhone,
+    required String oldBirthday,
+    required String newBirthday,
+    required String oldGender,
+    required String newGender,
+  }) async {
+    if (studentDocId.trim().isEmpty) return 'معرّف الطالب مطلوب';
+    if (newName.trim().isEmpty) return 'الاسم مطلوب للطالب';
+    if (newBirthday.trim().isEmpty) return 'تاريخ الميلاد مطلوب للطالب';
+    if (newPhone.trim().isEmpty) return 'رقم الهاتف مطلوب للطالب';
+
+    final unchanged = oldName.trim() == newName.trim() &&
+        oldPhone.trim() == newPhone.trim() &&
+        oldBirthday.trim() == newBirthday.trim() &&
+        oldGender == newGender;
+    if (unchanged) return 'لم يتم تغيير أي بيانات';
+
+    if (newName.trim() != oldName.trim()) {
+      final exists = await studentExistsInSection(
+        branch: branch,
+        section: section,
+        studentName: newName.trim(),
+      );
+      if (exists) return 'الطالب باسم $newName موجود بالفعل.';
+    }
+
+    final duplicate = await _hasDuplicatePendingEdit(
+      branch: branch,
+      studentDocId: studentDocId,
+    );
+    if (duplicate) return 'يوجد طلب تعديل معلّق لهذا الطالب.';
+
+    await _requestsRef(branch).add({
+      'requestType': 'edit',
+      'status': 'pending',
+      'branch': branch,
+      'section': section,
+      'teacherName': teacherName,
+      'studentDocId': studentDocId,
+      'studentName': oldName.trim(),
+      'oldName': oldName.trim(),
+      'newName': newName.trim(),
+      'oldPhone': oldPhone.trim(),
+      'newPhone': newPhone.trim(),
+      'oldBirthday': oldBirthday.trim(),
+      'newBirthday': newBirthday.trim(),
+      'oldGender': oldGender,
+      'newGender': newGender,
+      'requestedAt': firestore.FieldValue.serverTimestamp(),
+    });
+    return null;
+  }
+
+  static Future<List<Map<String, dynamic>>> fetchTeacherRequests({
+    required String branch,
+    required String teacherName,
+  }) async {
+    final snapshot = await _requestsRef(branch)
+        .where('teacherName', isEqualTo: teacherName)
+        .limit(25)
+        .get();
+
+    final requests = snapshot.docs.map((doc) {
+      final data = doc.data() as Map<String, dynamic>;
+      return {
+        'id': doc.id,
+        ...data,
+      };
+    }).toList();
+
+    requests.sort((a, b) {
+      final aPending = a['status'] == 'pending';
+      final bPending = b['status'] == 'pending';
+      if (aPending != bPending) return aPending ? -1 : 1;
+
+      final aDate = _requestDate(a['requestedAt']);
+      final bDate = _requestDate(b['requestedAt']);
+      if (aDate == null || bDate == null) return 0;
+      return bDate.compareTo(aDate);
+    });
+
+    return requests.take(20).toList();
+  }
+
+  static int pendingCount(List<Map<String, dynamic>> requests) {
+    return requests.where((r) => r['status'] == 'pending').length;
+  }
+
+  static int completedCount(List<Map<String, dynamic>> requests) {
+    return requests
+        .where((r) => r['status'] == 'approved' || r['status'] == 'rejected')
+        .length;
+  }
+
+  static Future<String?> cancelRequest({
+    required String branch,
+    required String requestId,
+    required String teacherName,
+  }) async {
+    final docRef = _requestsRef(branch).doc(requestId);
+    final doc = await docRef.get();
+    if (!doc.exists) return 'الطلب غير موجود';
+
+    final data = doc.data() as Map<String, dynamic>;
+    if (data['teacherName']?.toString() != teacherName) {
+      return 'غير مصرح بهذا الإجراء';
+    }
+    if (data['status'] != 'pending') {
+      return 'لا يمكن إلغاء طلب تمت معالجته';
+    }
+
+    await docRef.delete();
+    return null;
+  }
+
+  static Future<String?> deleteRequest({
+    required String branch,
+    required String requestId,
+    required String teacherName,
+  }) async {
+    final docRef = _requestsRef(branch).doc(requestId);
+    final doc = await docRef.get();
+    if (!doc.exists) return 'الطلب غير موجود';
+
+    final data = doc.data() as Map<String, dynamic>;
+    if (data['teacherName']?.toString() != teacherName) {
+      return 'غير مصرح بهذا الإجراء';
+    }
+
+    final status = data['status']?.toString() ?? '';
+    if (status == 'pending') {
+      return 'استخدم إلغاء الطلب للطلبات المعلّقة';
+    }
+
+    await docRef.delete();
+    return null;
+  }
+
+  static Future<int> clearCompletedRequests({
+    required String branch,
+    required String teacherName,
+  }) async {
+    final snapshot = await _requestsRef(branch)
+        .where('teacherName', isEqualTo: teacherName)
+        .get();
+
+    final batch = firestore.FirebaseFirestore.instance.batch();
+    var deleted = 0;
+
+    for (final doc in snapshot.docs) {
+      final status = (doc.data() as Map<String, dynamic>)['status']?.toString();
+      if (status == 'approved' || status == 'rejected') {
+        batch.delete(doc.reference);
+        deleted++;
+      }
+    }
+
+    if (deleted > 0) {
+      await batch.commit();
+    }
+    return deleted;
   }
 
   static Stream<List<Map<String, dynamic>>> watchPendingRequests(String branch) {
@@ -271,6 +457,57 @@ class StudentRequestService {
     return null;
   }
 
+  static Future<String?> editStudentDirect({
+    required String branch,
+    required String section,
+    required String studentDocId,
+    required String oldName,
+    required String newName,
+    required String phone,
+    required String birthday,
+    required String gender,
+  }) async {
+    if (studentDocId.isEmpty) {
+      return 'معرّف الطالب مطلوب';
+    }
+
+    final docRef = firestore.FirebaseFirestore.instance
+        .collection('branches')
+        .doc(branch)
+        .collection('sections')
+        .doc(section)
+        .collection('students')
+        .doc(studentDocId);
+
+    final doc = await docRef.get();
+    if (!doc.exists) {
+      return 'لم يتم العثور على الطالب "$oldName".';
+    }
+
+    if (newName.trim() != oldName.trim()) {
+      final exists = await studentExistsInSection(
+        branch: branch,
+        section: section,
+        studentName: newName.trim(),
+      );
+      if (exists) return 'الطالب باسم $newName موجود بالفعل.';
+    }
+
+    final updates = <String, dynamic>{
+      'phone': phone.trim(),
+      'birthday': birthday.trim(),
+      'gender': gender,
+    };
+
+    if (newName.trim() != oldName.trim()) {
+      updates['name'] = newName.trim();
+      updates['password'] = newName.trim();
+    }
+
+    await docRef.update(updates);
+    return null;
+  }
+
   static Future<void> approveRequest({
     required String branch,
     required String requestId,
@@ -305,6 +542,18 @@ class StudentRequestService {
         studentDocId: data['studentDocId']?.toString(),
       );
       if (error != null) throw Exception(error);
+    } else if (requestType == 'edit') {
+      final error = await editStudentDirect(
+        branch: branch,
+        section: section,
+        studentDocId: data['studentDocId']?.toString() ?? '',
+        oldName: data['oldName']?.toString() ?? studentName,
+        newName: data['newName']?.toString() ?? studentName,
+        phone: data['newPhone']?.toString() ?? '',
+        birthday: data['newBirthday']?.toString() ?? '',
+        gender: data['newGender']?.toString() ?? 'ذكر',
+      );
+      if (error != null) throw Exception(error);
     } else {
       throw Exception('نوع الطلب غير معروف');
     }
@@ -331,7 +580,42 @@ class StudentRequestService {
   }
 
   static String requestTypeLabel(String type) {
-    return type == 'add' ? 'إضافة طالب' : 'حذف طالب';
+    switch (type) {
+      case 'add':
+        return 'إضافة طالب';
+      case 'remove':
+        return 'حذف طالب';
+      case 'edit':
+        return 'تعديل طالب';
+      default:
+        return type;
+    }
+  }
+
+  static IconData requestTypeIcon(String type) {
+    switch (type) {
+      case 'add':
+        return Icons.person_add;
+      case 'remove':
+        return Icons.person_remove;
+      case 'edit':
+        return Icons.edit;
+      default:
+        return Icons.help_outline;
+    }
+  }
+
+  static Color requestTypeColor(String type) {
+    switch (type) {
+      case 'add':
+        return const Color(0xFF4CAF50);
+      case 'remove':
+        return const Color(0xFFF44336);
+      case 'edit':
+        return const Color(0xFF2196F3);
+      default:
+        return const Color(0xFF757575);
+    }
   }
 
   static String statusLabel(String status) {

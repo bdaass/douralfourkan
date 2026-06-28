@@ -49,6 +49,7 @@ class _DirectorPageState extends State<DirectorPage> {
 
   bool _isLoading = false;
   bool _isRecapSyncing = false;
+  Future<void>? _activeRecapSync;
 
 
   @override
@@ -193,14 +194,33 @@ class _DirectorPageState extends State<DirectorPage> {
     for (final supervisor in supervisors) {
       for (final teacher in supervisor.teachersList) {
         for (final student in teacher.studentsList) {
-          if (student.studentRecap.isEmpty) return true;
+          if (studentRecapIsEmpty(student.studentRecap)) return true;
         }
       }
     }
     return false;
   }
 
-  Future<void> _backgroundRecapSyncIfNeeded({bool force = false}) async {
+  Director _directorFromCacheOrState() {
+    final cached = DirectorSessionCache.read(widget.directorName);
+    if (cached != null && cached.supervisorsList.isNotEmpty) {
+      return cached;
+    }
+    return _director;
+  }
+
+  Future<void> _ensureRecapSynced({bool force = false}) {
+    if (_activeRecapSync != null) return _activeRecapSync!;
+    if (!force && !_directorNeedsRecap(_director.supervisorsList)) {
+      return Future.value();
+    }
+    _activeRecapSync = _runRecapSync(force: force).whenComplete(() {
+      _activeRecapSync = null;
+    });
+    return _activeRecapSync!;
+  }
+
+  Future<void> _runRecapSync({bool force = false}) async {
     if (_isRecapSyncing) return;
     if (!force && !_directorNeedsRecap(_director.supervisorsList)) return;
 
@@ -225,6 +245,51 @@ class _DirectorPageState extends State<DirectorPage> {
     } finally {
       _isRecapSyncing = false;
       if (mounted) setState(() {});
+    }
+  }
+
+  void _backgroundRecapSyncIfNeeded({bool force = false}) {
+    unawaited(_ensureRecapSynced(force: force));
+  }
+
+  Future<void> _openRecapDependentPage(
+    Widget Function(Director director) pageBuilder,
+  ) async {
+    if (!mounted) return;
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => const Directionality(
+        textDirection: TextDirection.rtl,
+        child: Center(
+          child: Card(
+            child: Padding(
+              padding: EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  CircularProgressIndicator(color: AppColors.primary),
+                  SizedBox(height: 16),
+                  Text('جاري تحميل بيانات الختم...'),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    try {
+      await _ensureRecapSynced();
+      if (!mounted) return;
+      final director = _directorFromCacheOrState();
+      Navigator.of(context).pop();
+      if (!mounted) return;
+      await Navigator.push(
+        context,
+        MaterialPageRoute(builder: (context) => pageBuilder(director)),
+      );
+    } catch (_) {
+      if (mounted) Navigator.of(context, rootNavigator: true).maybePop();
     }
   }
 
@@ -474,51 +539,34 @@ Future<Director> _getDirectorDataFromLocalDatabase() async {
                                       icon: Icons.bar_chart_rounded,
                                       label: 'إحصائيات عامة',
                                       color: AppColors.primary,
-                                      onTap: () {
-                                        Navigator.push(
-                                          context,
-                                          MaterialPageRoute(
-                                            builder: (context) =>
-                                                DirStatisticsPage(
-                                              directorName: directorName,
-                                              director: _director,
-                                            ),
-                                          ),
-                                        );
-                                      },
+                                      onTap: () => _openRecapDependentPage(
+                                        (director) => DirStatisticsPage(
+                                          directorName: directorName,
+                                          director: director,
+                                        ),
+                                      ),
                                     ),
                                     RoleActionTile(
                                       icon: Icons.workspace_premium_rounded,
                                       label: 'الأوائل',
                                       color: const Color(0xFFFFB300),
-                                      onTap: () {
-                                        Navigator.push(
-                                          context,
-                                          MaterialPageRoute(
-                                            builder: (context) => DirTOPPage(
-                                              directorName: directorName,
-                                              director: _director,
-                                            ),
-                                          ),
-                                        );
-                                      },
+                                      onTap: () => _openRecapDependentPage(
+                                        (director) => DirTOPPage(
+                                          directorName: directorName,
+                                          director: director,
+                                        ),
+                                      ),
                                     ),
                                     RoleActionTile(
                                       icon: Icons.people_alt_rounded,
                                       label: 'الحلقات',
                                       color: const Color(0xFF29B6F6),
-                                      onTap: () {
-                                        Navigator.push(
-                                          context,
-                                          MaterialPageRoute(
-                                            builder: (context) =>
-                                                DirSectionsPage(
-                                              directorName: directorName,
-                                              director: _director,
-                                            ),
-                                          ),
-                                        );
-                                      },
+                                      onTap: () => _openRecapDependentPage(
+                                        (director) => DirSectionsPage(
+                                          directorName: directorName,
+                                          director: director,
+                                        ),
+                                      ),
                                     ),
                                     RoleActionTile(
                                       icon: Icons.mail_rounded,

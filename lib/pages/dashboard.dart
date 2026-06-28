@@ -11,6 +11,7 @@ import '../responsive_layout.dart';
 import '../web.dart';
 import '../widget/dashboard_content_editor.dart';
 import '../widget/dashboard_page_layout.dart';
+import 'branch_detail_page.dart';
 import 'login.dart';
 
 class DashboardPage extends StatefulWidget {
@@ -283,7 +284,7 @@ class _DashboardPageState extends State<DashboardPage> {
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
-                  'وضع الإدارة — يمكنك تعديل الأخبار وقائمة الحفاظ',
+                  'وضع الإدارة — يمكنك إضافة وتعديل وحذف الحفاظ والأخبار',
                   style: TextStyle(
                     color: Colors.grey.shade800,
                     fontWeight: FontWeight.w600,
@@ -304,8 +305,6 @@ class _DashboardPageState extends State<DashboardPage> {
     List<String> branches,
   ) {
     final r = context.responsive;
-    final cardHeight = r.sp(150, desktop: 168);
-    final cardWidth = r.sp(220, desktop: 240);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -335,30 +334,12 @@ class _DashboardPageState extends State<DashboardPage> {
         SizedBox(height: r.sp(16, desktop: 20)),
         if (huffaz.isEmpty)
           _emptyCard(context, 'لا توجد بيانات حالياً')
-        else if (r.isPhone)
-          SizedBox(
-            height: cardHeight,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              itemCount: huffaz.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 12),
-              itemBuilder: (context, index) => SizedBox(
-                width: cardWidth,
-                child: _huffazCard(context, huffaz[index], branches),
-              ),
-            ),
-          )
         else
-          GridView.builder(
+          ListView.separated(
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
-            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: r.gridColumns,
-              mainAxisSpacing: 14,
-              crossAxisSpacing: 14,
-              childAspectRatio: r.isWide ? 1.45 : 1.35,
-            ),
             itemCount: huffaz.length,
+            separatorBuilder: (_, __) => const SizedBox(height: 10),
             itemBuilder: (context, index) =>
                 _huffazCard(context, huffaz[index], branches),
           ),
@@ -372,102 +353,157 @@ class _DashboardPageState extends State<DashboardPage> {
     List<String> branches,
   ) {
     final r = context.responsive;
+    final year = entry.year;
 
-    return Card(
-      elevation: 0,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: BorderSide(color: Colors.grey.shade200),
+    Widget card = Container(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(18),
+        gradient: LinearGradient(
+          colors: [
+            AppColors.primary.withValues(alpha: 0.08),
+            Colors.white,
+          ],
+          begin: Alignment.centerRight,
+          end: Alignment.centerLeft,
+        ),
+        border: Border.all(color: AppColors.primary.withValues(alpha: 0.15)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.04),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
       ),
       child: Padding(
-        padding: EdgeInsets.all(r.sp(16, desktop: 18)),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        padding: EdgeInsets.all(r.sp(14, desktop: 18)),
+        child: Row(
           children: [
-            Row(
-              children: [
-                CircleAvatar(
-                  radius: r.sp(20, desktop: 22),
-                  backgroundColor: AppColors.primary.withValues(alpha: 0.15),
-                  child: Icon(
-                    Icons.person,
-                    color: AppColors.primary,
-                    size: r.sp(22, desktop: 24),
-                  ),
+            Container(
+              width: r.sp(52, desktop: 58),
+              height: r.sp(52, desktop: 58),
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: const LinearGradient(
+                  colors: [AppColors.primaryDark, AppColors.primary],
+                  begin: Alignment.topRight,
+                  end: Alignment.bottomLeft,
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
+                boxShadow: [
+                  BoxShadow(
+                    color: AppColors.primary.withValues(alpha: 0.25),
+                    blurRadius: 8,
+                    offset: const Offset(0, 3),
+                  ),
+                ],
+              ),
+              child: Icon(
+                Icons.workspace_premium,
+                color: Colors.white,
+                size: r.sp(26, desktop: 28),
+              ),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
                     entry.name,
                     style: TextStyle(
                       fontWeight: FontWeight.bold,
-                      fontSize: r.sp(16, desktop: 17),
+                      fontSize: r.sp(16, desktop: 18),
+                      color: AppColors.primaryDark,
                     ),
                   ),
-                ),
-                if (_isContentAdmin && entry.id != null) ...[
-                  IconButton(
-                    visualDensity: VisualDensity.compact,
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(),
-                    icon: const Icon(Icons.edit_outlined, size: 18),
-                    onPressed: () => _editHuffaz(entry, branches),
-                  ),
-                  IconButton(
-                    visualDensity: VisualDensity.compact,
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(),
-                    icon: const Icon(
-                      Icons.delete_outline,
-                      size: 18,
-                      color: Colors.red,
-                    ),
-                    onPressed: () => _deleteHuffaz(entry),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    children: [
+                      _chipLabel(Icons.location_on_outlined, entry.branch),
+                      _chipLabel(Icons.calendar_today_outlined, 'عام $year'),
+                    ],
                   ),
                 ],
-              ],
+              ),
             ),
-            const Spacer(),
-            Row(
-              children: [
-                Icon(
-                  Icons.location_on_outlined,
-                  size: 16,
-                  color: Colors.grey.shade600,
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFB300).withValues(alpha: 0.15),
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(
+                  color: const Color(0xFFFFB300).withValues(alpha: 0.4),
                 ),
-                const SizedBox(width: 4),
-                Expanded(
-                  child: Text(
-                    entry.branch,
-                    style: TextStyle(
-                      color: Colors.grey.shade700,
-                      fontSize: r.sp(13, desktop: 14),
-                    ),
-                  ),
+              ),
+              child: Text(
+                year,
+                style: TextStyle(
+                  fontWeight: FontWeight.bold,
+                  color: Colors.orange.shade800,
+                  fontSize: r.sp(13, desktop: 14),
                 ),
-              ],
+              ),
             ),
-            const SizedBox(height: 4),
-            Row(
-              children: [
-                Icon(
-                  Icons.calendar_today_outlined,
-                  size: 16,
-                  color: Colors.grey.shade600,
-                ),
-                const SizedBox(width: 4),
-                Text(
-                  'عام ${entry.year}',
-                  style: TextStyle(
-                    color: Colors.grey.shade700,
-                    fontSize: r.sp(13, desktop: 14),
-                  ),
-                ),
-              ],
-            ),
+            if (_isContentAdmin && entry.id != null) ...[
+              const SizedBox(width: 4),
+              PopupMenuButton<String>(
+                icon: Icon(Icons.more_vert, color: Colors.grey.shade600),
+                onSelected: (value) {
+                  if (value == 'edit') {
+                    _editHuffaz(entry, branches);
+                  } else if (value == 'delete') {
+                    _deleteHuffaz(entry);
+                  }
+                },
+                itemBuilder: (context) => const [
+                  PopupMenuItem(value: 'edit', child: Text('تعديل')),
+                  PopupMenuItem(value: 'delete', child: Text('حذف')),
+                ],
+              ),
+            ],
           ],
         ),
       ),
+    );
+
+    if (_isContentAdmin && entry.id != null) {
+      return Dismissible(
+        key: ValueKey(entry.id),
+        direction: DismissDirection.endToStart,
+        background: Container(
+          alignment: Alignment.centerLeft,
+          padding: const EdgeInsets.only(left: 20),
+          decoration: BoxDecoration(
+            color: Colors.red.shade400,
+            borderRadius: BorderRadius.circular(18),
+          ),
+          child: const Icon(Icons.delete_outline, color: Colors.white),
+        ),
+        confirmDismiss: (_) => DashboardContentEditor.confirmDelete(
+          context,
+          'حذف ${entry.name} من قائمة الحفاظ؟',
+        ),
+        onDismissed: (_) => _deleteHuffaz(entry),
+        child: card,
+      );
+    }
+
+    return card;
+  }
+
+  Widget _chipLabel(IconData icon, String text) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 14, color: Colors.grey.shade600),
+        const SizedBox(width: 4),
+        Text(
+          text,
+          style: TextStyle(color: Colors.grey.shade700, fontSize: 13),
+        ),
+      ],
     );
   }
 
@@ -503,12 +539,19 @@ class _DashboardPageState extends State<DashboardPage> {
   Widget _newsCard(BuildContext context, NewsItem item) {
     final r = context.responsive;
 
-    return Card(
-      elevation: 0,
+    Widget card = Container(
       margin: EdgeInsets.only(bottom: r.sp(12, desktop: 14)),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: BorderSide(color: Colors.grey.shade200),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: Colors.grey.shade200),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.04),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
       ),
       child: Padding(
         padding: EdgeInsets.all(r.sp(16, desktop: 20)),
@@ -516,53 +559,71 @@ class _DashboardPageState extends State<DashboardPage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Expanded(
-                  child: Text(
-                    item.title,
-                    style: TextStyle(
-                      fontWeight: FontWeight.bold,
-                      fontSize: r.sp(16, desktop: 18),
-                      color: AppColors.primaryDark,
-                    ),
-                  ),
-                ),
                 Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 4,
-                  ),
+                  padding: const EdgeInsets.all(10),
                   decoration: BoxDecoration(
                     color: AppColors.primary.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(20),
+                    borderRadius: BorderRadius.circular(12),
                   ),
-                  child: Text(
-                    item.date,
-                    style: TextStyle(
-                      fontSize: r.sp(12, desktop: 13),
-                      color: AppColors.primary,
-                    ),
+                  child: const Icon(
+                    Icons.campaign_outlined,
+                    color: AppColors.primary,
                   ),
                 ),
-                if (_isContentAdmin && item.id != null) ...[
-                  IconButton(
-                    visualDensity: VisualDensity.compact,
-                    icon: const Icon(Icons.edit_outlined, size: 18),
-                    onPressed: () => _editNews(item),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        item.title,
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: r.sp(16, desktop: 18),
+                          color: AppColors.primaryDark,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppColors.primary.withValues(alpha: 0.08),
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Text(
+                          item.date,
+                          style: TextStyle(
+                            fontSize: r.sp(12, desktop: 13),
+                            color: AppColors.primary,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                  IconButton(
-                    visualDensity: VisualDensity.compact,
-                    icon: const Icon(
-                      Icons.delete_outline,
-                      size: 18,
-                      color: Colors.red,
-                    ),
-                    onPressed: () => _deleteNews(item),
+                ),
+                if (_isContentAdmin && item.id != null)
+                  PopupMenuButton<String>(
+                    icon: Icon(Icons.more_vert, color: Colors.grey.shade600),
+                    onSelected: (value) {
+                      if (value == 'edit') {
+                        _editNews(item);
+                      } else if (value == 'delete') {
+                        _deleteNews(item);
+                      }
+                    },
+                    itemBuilder: (context) => const [
+                      PopupMenuItem(value: 'edit', child: Text('تعديل')),
+                      PopupMenuItem(value: 'delete', child: Text('حذف')),
+                    ],
                   ),
-                ],
               ],
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 12),
             Text(
               item.body,
               style: TextStyle(
@@ -575,6 +636,30 @@ class _DashboardPageState extends State<DashboardPage> {
         ),
       ),
     );
+
+    if (_isContentAdmin && item.id != null) {
+      return Dismissible(
+        key: ValueKey(item.id),
+        direction: DismissDirection.endToStart,
+        background: Container(
+          alignment: Alignment.centerLeft,
+          padding: const EdgeInsets.only(left: 20),
+          decoration: BoxDecoration(
+            color: Colors.red.shade400,
+            borderRadius: BorderRadius.circular(18),
+          ),
+          child: const Icon(Icons.delete_outline, color: Colors.white),
+        ),
+        confirmDismiss: (_) => DashboardContentEditor.confirmDelete(
+          context,
+          'حذف الخبر «${item.title}»؟',
+        ),
+        onDismissed: (_) => _deleteNews(item),
+        child: card,
+      );
+    }
+
+    return card;
   }
 
   Widget _buildBranchesSection(BuildContext context, List<String> branches) {
@@ -610,25 +695,9 @@ class _DashboardPageState extends State<DashboardPage> {
                         'جاري تحميل الفروع...',
                         style: TextStyle(fontSize: r.sp(14, desktop: 15)),
                       )
-                    : Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
+                    : Column(
                         children: branches
-                            .map(
-                              (branch) => Chip(
-                                label: Text(
-                                  branch,
-                                  style: TextStyle(
-                                    fontSize: r.sp(13, desktop: 14),
-                                  ),
-                                ),
-                                backgroundColor:
-                                    AppColors.primary.withValues(alpha: 0.1),
-                                side: BorderSide(
-                                  color: AppColors.primary.withValues(alpha: 0.3),
-                                ),
-                              ),
-                            )
+                            .map((branch) => _branchTile(context, branch))
                             .toList(),
                       ),
               ),
@@ -636,6 +705,77 @@ class _DashboardPageState extends State<DashboardPage> {
           ),
         ),
       ],
+    );
+  }
+
+  Widget _branchTile(BuildContext context, String branch) {
+    final r = context.responsive;
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Material(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        child: InkWell(
+          onTap: () {
+            Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (context) => BranchDetailPage(branchName: branch),
+              ),
+            );
+          },
+          borderRadius: BorderRadius.circular(14),
+          child: Container(
+            padding: EdgeInsets.symmetric(
+              horizontal: r.sp(14, desktop: 16),
+              vertical: r.sp(14, desktop: 16),
+            ),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: AppColors.primary.withValues(alpha: 0.2),
+              ),
+              gradient: LinearGradient(
+                colors: [
+                  AppColors.primary.withValues(alpha: 0.06),
+                  Colors.white,
+                ],
+              ),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: AppColors.primary.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: const Icon(
+                    Icons.location_city,
+                    color: AppColors.primary,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    branch,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      fontSize: r.sp(15, desktop: 16),
+                    ),
+                  ),
+                ),
+                Icon(
+                  Icons.arrow_back_ios_new,
+                  size: 16,
+                  color: Colors.grey.shade500,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 

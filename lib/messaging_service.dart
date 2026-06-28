@@ -1,8 +1,10 @@
 import 'package:cloud_firestore/cloud_firestore.dart' as firestore;
 import 'dart:async';
 
-import 'notification_service.dart';
 import 'user_identity.dart';
+
+/// In-app messages older than this are expired server-side and hidden client-side.
+const int messageRetentionDays = 60;
 
 class Announcement {
   final String id;
@@ -31,7 +33,9 @@ class Announcement {
     required this.expiresAt,
   });
 
-  factory Announcement.fromDoc(firestore.DocumentSnapshot<Map<String, dynamic>> doc) {
+  factory Announcement.fromDoc(
+    firestore.DocumentSnapshot<Map<String, dynamic>> doc,
+  ) {
     final data = doc.data() ?? {};
     final created = data['createdAt'];
     final expires = data['expiresAt'];
@@ -51,7 +55,7 @@ class Announcement {
       expiresAt: expires is firestore.Timestamp
           ? expires.toDate()
           : DateTime.tryParse(expires?.toString() ?? '') ??
-              DateTime.now().add(const Duration(days: 365)),
+              DateTime.now().add(const Duration(days: messageRetentionDays)),
     );
   }
 
@@ -82,6 +86,18 @@ class Announcement {
   }
 }
 
+class InboxMessage {
+  final Announcement announcement;
+  final bool isRead;
+
+  const InboxMessage({
+    required this.announcement,
+    required this.isRead,
+  });
+
+  bool get isUnread => !isRead;
+}
+
 class MessageTargetOption {
   final String id;
   final String label;
@@ -95,10 +111,10 @@ class MessageTargetOption {
 }
 
 class MessagingService {
-  static const _retentionDays = 365;
+  static const _inboxLimit = 40;
   static final _db = firestore.FirebaseFirestore.instance;
   static final _announcements = _db.collection('announcements');
-  static final _reads = _db.collection('announcement_reads');
+  static final _messageState = _db.collection('message_state');
 
   static String userKey({
     required String role,
@@ -107,24 +123,234 @@ class MessagingService {
   }) =>
       appUserKey(role: role, name: name, branch: branch);
 
-  static bool matchesRecipient(
-    Announcement message, {
+  /// Stable token for branch/section names (FCM-safe, ASCII).
+  static String stablePart(String value) {
+    if (value.isEmpty) return 'x';
+    if (value == 'all') return 'all';
+    var h = 0;
+    for (final c in value.codeUnits) {
+      h = 0x1fffffff & (h + c);
+      h = 0x1fffffff & (h + ((0x0007ffff & h) << 10));
+      h ^= (h >> 6);
+    }
+    h = 0x1fffffff & (h + ((0x03ffffff & h) << 3));
+    h ^= (h >> 11);
+    h = 0x1fffffff & (h + ((0x00003fff & h) << 15));
+    return h.toRadixString(36);
+  }
+
+  static String audienceKey({
     required String role,
     required String branch,
     String? section,
   }) {
-    if (message.expiresAt.isBefore(DateTime.now())) return false;
-    if (!message.targetRoles.contains(role)) return false;
-    if (message.targetBranch != 'all' && message.targetBranch != branch) {
-      return false;
+    final r = stablePart(role);
+    final b = stablePart(branch);
+    if (section != null && section.isNotEmpty) {
+      return 'r${r}_b${b}_s${stablePart(section)}';
     }
-    final targetSection = message.targetSection;
-    if (targetSection != null && targetSection.isNotEmpty) {
-      if (section == null || section.isEmpty || targetSection != section) {
-        return false;
+    return 'r${r}_b$b';
+  }
+
+  static String fcmTopicForAudienceKey(String key) => 'm_$key';
+
+  static List<String> inboxAudienceKeysForUser({
+    required String role,
+    required String branch,
+    String? section,
+  }) {
+    final keys = <String>{
+      audienceKey(role: role, branch: 'all'),
+      audienceKey(role: role, branch: branch),
+    };
+    if (section != null && section.isNotEmpty) {
+      keys.add(audienceKey(role: role, branch: branch, section: section));
+    }
+    return keys.toList();
+  }
+
+  static List<String> audienceKeysForTarget({
+    required List<String> roles,
+    required String branch,
+    String? section,
+  }) {
+    final keys = <String>{};
+    for (final role in roles) {
+      if (section != null && section.isNotEmpty) {
+        keys.add(audienceKey(role: role, branch: branch, section: section));
+      } else if (branch == 'all') {
+        keys.add(audienceKey(role: role, branch: 'all'));
+      } else {
+        keys.add(audienceKey(role: role, branch: branch));
       }
     }
-    return true;
+    return keys.toList();
+  }
+
+  static List<String> fcmTopicsForUser({
+    required String role,
+    required String branch,
+    String? section,
+  }) {
+    return inboxAudienceKeysForUser(
+      role: role,
+      branch: branch,
+      section: section,
+    ).map(fcmTopicForAudienceKey).toList();
+  }
+
+  static List<String> fcmTopicsForAudienceKeys(List<String> audienceKeys) {
+    return audienceKeys.map(fcmTopicForAudienceKey).toList();
+  }
+
+  static bool _isActive(Announcement message) {
+    return message.expiresAt.isAfter(DateTime.now());
+  }
+
+  static Set<String> _readIdsFromState(
+    firestore.DocumentSnapshot<Map<String, dynamic>>? doc,
+  ) {
+    if (doc == null || !doc.exists) return {};
+    final data = doc.data() ?? {};
+    return (data['readIds'] as List? ?? const [])
+        .map((e) => e.toString())
+        .where((id) => id.isNotEmpty)
+        .toSet();
+  }
+
+  static Set<String> _hiddenIdsFromState(
+    firestore.DocumentSnapshot<Map<String, dynamic>>? doc,
+  ) {
+    if (doc == null || !doc.exists) return {};
+    final data = doc.data() ?? {};
+    return (data['hiddenIds'] as List? ?? const [])
+        .map((e) => e.toString())
+        .where((id) => id.isNotEmpty)
+        .toSet();
+  }
+
+  static List<InboxMessage> _mergeInbox({
+    required List<Announcement> announcements,
+    required Set<String> readIds,
+    required Set<String> hiddenIds,
+  }) {
+    return announcements
+        .where(_isActive)
+        .where((m) => !hiddenIds.contains(m.id))
+        .map(
+          (m) => InboxMessage(
+            announcement: m,
+            isRead: readIds.contains(m.id),
+          ),
+        )
+        .toList();
+  }
+
+  static Stream<List<InboxMessage>> watchInbox({
+    required String userKey,
+    required String role,
+    required String branch,
+    String? section,
+  }) {
+    final audienceKeys = inboxAudienceKeysForUser(
+      role: role,
+      branch: branch,
+      section: section,
+    );
+    final stateRef = _messageState.doc(userKey);
+
+    final controller = StreamController<List<InboxMessage>>.broadcast();
+    firestore.QuerySnapshot<Map<String, dynamic>>? latestAnnouncements;
+    firestore.DocumentSnapshot<Map<String, dynamic>>? latestState;
+
+    void emit() {
+      if (latestAnnouncements == null) return;
+      final announcements =
+          latestAnnouncements!.docs.map(Announcement.fromDoc).toList();
+      controller.add(
+        _mergeInbox(
+          announcements: announcements,
+          readIds: _readIdsFromState(latestState),
+          hiddenIds: _hiddenIdsFromState(latestState),
+        ),
+      );
+    }
+
+    final annSub = _announcements
+        .where('audienceKeys', arrayContainsAny: audienceKeys)
+        .orderBy('createdAt', descending: true)
+        .limit(_inboxLimit)
+        .snapshots()
+        .listen(
+      (snap) {
+        latestAnnouncements = snap;
+        emit();
+      },
+      onError: controller.addError,
+    );
+
+    final stateSub = stateRef.snapshots().listen(
+      (snap) {
+        latestState = snap;
+        emit();
+      },
+      onError: controller.addError,
+    );
+
+    controller.onCancel = () async {
+      await annSub.cancel();
+      await stateSub.cancel();
+    };
+
+    return controller.stream;
+  }
+
+  static Stream<int> watchUnreadCount({
+    required String userKey,
+    required String role,
+    required String branch,
+    String? section,
+  }) {
+    return watchInbox(
+      userKey: userKey,
+      role: role,
+      branch: branch,
+      section: section,
+    ).map((items) => items.where((m) => m.isUnread).length);
+  }
+
+  static Stream<List<Announcement>> watchSent({
+    required String role,
+    required String senderName,
+  }) {
+    return _announcements
+        .where('senderRole', isEqualTo: role)
+        .where('senderName', isEqualTo: senderName)
+        .orderBy('createdAt', descending: true)
+        .limit(50)
+        .snapshots()
+        .map((snap) => snap.docs.map(Announcement.fromDoc).toList());
+  }
+
+  static Future<void> markRead({
+    required String announcementId,
+    required String userKey,
+  }) async {
+    await _messageState.doc(userKey).set({
+      'readIds': firestore.FieldValue.arrayUnion([announcementId]),
+      'updatedAt': firestore.FieldValue.serverTimestamp(),
+    }, firestore.SetOptions(merge: true));
+  }
+
+  static Future<void> hideFromInbox({
+    required String announcementId,
+    required String userKey,
+  }) async {
+    await _messageState.doc(userKey).set({
+      'hiddenIds': firestore.FieldValue.arrayUnion([announcementId]),
+      'readIds': firestore.FieldValue.arrayUnion([announcementId]),
+      'updatedAt': firestore.FieldValue.serverTimestamp(),
+    }, firestore.SetOptions(merge: true));
   }
 
   static List<MessageTargetOption> targetsForRole(String role) {
@@ -226,66 +452,6 @@ class MessagingService {
     }
   }
 
-  static Stream<List<Announcement>> watchInbox({
-    required String role,
-    required String branch,
-    String? section,
-  }) {
-    return _announcements
-        .orderBy('createdAt', descending: true)
-        .limit(250)
-        .snapshots()
-        .map(
-          (snap) => snap.docs
-              .map(Announcement.fromDoc)
-              .where(
-                (m) => matchesRecipient(
-                  m,
-                  role: role,
-                  branch: branch,
-                  section: section,
-                ),
-              )
-              .toList(),
-        );
-  }
-
-  static Stream<List<Announcement>> watchSent({
-    required String role,
-    required String senderName,
-  }) {
-    return _announcements
-        .where('senderRole', isEqualTo: role)
-        .where('senderName', isEqualTo: senderName)
-        .orderBy('createdAt', descending: true)
-        .limit(100)
-        .snapshots()
-        .map((snap) => snap.docs.map(Announcement.fromDoc).toList());
-  }
-
-  static Stream<Set<String>> watchReadIds(String userKey) {
-    return _reads
-        .where('userKey', isEqualTo: userKey)
-        .snapshots()
-        .map(
-          (snap) => snap.docs
-              .map((d) => d.data()['announcementId']?.toString() ?? '')
-              .where((id) => id.isNotEmpty)
-              .toSet(),
-        );
-  }
-
-  static Future<void> markRead({
-    required String announcementId,
-    required String userKey,
-  }) async {
-    await _reads.doc('${userKey}__$announcementId').set({
-      'userKey': userKey,
-      'announcementId': announcementId,
-      'readAt': firestore.FieldValue.serverTimestamp(),
-    });
-  }
-
   static Future<void> sendAnnouncement({
     required String senderRole,
     required String senderName,
@@ -306,6 +472,12 @@ class MessagingService {
       throw Exception('هدف الرسالة غير صالح');
     }
 
+    final audienceKeys = audienceKeysForTarget(
+      roles: target.roles,
+      branch: target.branch,
+      section: target.section,
+    );
+
     final now = DateTime.now();
     await _announcements.add({
       'senderRole': senderRole,
@@ -315,64 +487,14 @@ class MessagingService {
       'targetBranch': target.branch,
       if (target.section != null && target.section!.isNotEmpty)
         'targetSection': target.section,
+      'audienceKeys': audienceKeys,
       'title': title.trim(),
       'body': body.trim(),
       'createdAt': firestore.Timestamp.fromDate(now),
       'expiresAt': firestore.Timestamp.fromDate(
-        now.add(const Duration(days: _retentionDays)),
+        now.add(const Duration(days: messageRetentionDays)),
       ),
     });
-
-    // Notifications are delivered by the Cloud Function on announcement create.
-    // Fire-and-forget fallback if functions are not deployed yet.
-    final preview = body.trim();
-    final shortBody = preview.length > 100
-        ? '${preview.substring(0, 100)}...'
-        : preview;
-    unawaited(
-      NotificationService.notifyMessageBroadcast(
-        title: title.trim(),
-        body: shortBody.isEmpty ? 'رسالة جديدة' : shortBody,
-        targetRoles: target.roles,
-        targetBranch: target.branch,
-        targetSection: target.section,
-        senderName: senderName,
-      ),
-    );
-  }
-
-  static Future<void> purgeExpired() async {
-    final snap = await _announcements
-        .where(
-          'expiresAt',
-          isLessThan: firestore.Timestamp.fromDate(DateTime.now()),
-        )
-        .limit(200)
-        .get();
-
-    if (snap.docs.isEmpty) return;
-
-    final batch = _db.batch();
-    for (final doc in snap.docs) {
-      batch.delete(doc.reference);
-    }
-    await batch.commit();
-
-    final readSnap = await _reads.limit(500).get();
-    final readBatch = _db.batch();
-    var readDeletes = 0;
-    for (final doc in readSnap.docs) {
-      final announcementId = doc.data()['announcementId']?.toString() ?? '';
-      if (announcementId.isEmpty) continue;
-      final stillExists = await _announcements.doc(announcementId).get();
-      if (!stillExists.exists) {
-        readBatch.delete(doc.reference);
-        readDeletes++;
-        if (readDeletes >= 400) break;
-      }
-    }
-    if (readDeletes > 0) {
-      await readBatch.commit();
-    }
+    // Push notifications are sent by the onAnnouncementCreated Cloud Function.
   }
 }

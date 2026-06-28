@@ -5,6 +5,7 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
+import 'messaging_service.dart';
 import 'static_classes.dart';
 import 'user_identity.dart';
 
@@ -87,6 +88,7 @@ class NotificationService {
         'name': data['name'],
         'branch': data['branch'],
         if (data['section'] != null) 'section': data['section'],
+        if (data['audienceKeys'] != null) 'audienceKeys': data['audienceKeys'],
         'updatedAt': firestore.FieldValue.serverTimestamp(),
       }, firestore.SetOptions(merge: true));
     } catch (e) {
@@ -99,16 +101,21 @@ class NotificationService {
   }
 
   static Future<void> _onForegroundMessage(RemoteMessage message) async {
-    final title = message.notification?.title ?? message.data['title'] ?? '';
-    final body = message.notification?.body ?? message.data['body'] ?? '';
+    final title =
+        message.notification?.title ?? message.data['title']?.toString() ?? '';
+    final body =
+        message.notification?.body ?? message.data['body']?.toString() ?? '';
     if (title.isEmpty && body.isEmpty) return;
 
-    final dedupeId =
-        message.data['itemId'] ?? '${title.hashCode}_${body.hashCode}';
-    if (_shownInAppIds.contains(dedupeId)) return;
-    _shownInAppIds.add(dedupeId);
-
-    await _showLocal(title: title, body: body, payload: message.data['type']);
+    final dedupeId = message.data['announcementId'] ??
+        message.data['itemId'] ??
+        '${title.hashCode}_${body.hashCode}';
+    await _showMessageNotification(
+      dedupeId: dedupeId,
+      title: title,
+      body: body,
+      payload: message.data['type']?.toString() ?? 'message',
+    );
   }
 
   static Future<void> _onOpenedFromTray(RemoteMessage message) async {
@@ -127,6 +134,8 @@ class NotificationService {
     required String branch,
     String? section,
   }) async {
+    await init();
+
     final key = userKey(role: role, name: name, branch: branch);
     if (_boundUserKey == key) {
       await _saveToken(role: role, name: name, branch: branch, section: section);
@@ -137,6 +146,22 @@ class NotificationService {
     _boundUserKey = key;
     await _saveToken(role: role, name: name, branch: branch, section: section);
     _listenInApp(key);
+  }
+
+  /// Re-register FCM token and audience keys (e.g. after app resume).
+  static Future<void> refreshRegistration({
+    required String role,
+    required String name,
+    required String branch,
+    String? section,
+  }) async {
+    await init();
+    await _saveToken(
+      role: role,
+      name: name,
+      branch: branch,
+      section: section,
+    );
   }
 
   static Future<void> unbindUser() async {
@@ -164,6 +189,12 @@ class NotificationService {
       final token = await _messaging.getToken();
       if (token == null || token.isEmpty) return;
 
+      final audienceKeys = MessagingService.inboxAudienceKeysForUser(
+        role: role,
+        branch: branch,
+        section: section,
+      );
+
       final key = userKey(role: role, name: name, branch: branch);
       await _db.collection('device_tokens').doc(key).set({
         'token': token,
@@ -171,6 +202,7 @@ class NotificationService {
         'name': name,
         'branch': branch,
         if (section != null && section.isNotEmpty) 'section': section,
+        'audienceKeys': audienceKeys,
         'updatedAt': firestore.FieldValue.serverTimestamp(),
       }, firestore.SetOptions(merge: true));
     } catch (e) {
@@ -180,6 +212,7 @@ class NotificationService {
 
   static void _listenInApp(String userKey) {
     _inboxSubscription?.cancel();
+    var skipInitial = true;
     _inboxSubscription = _db
         .collection('user_notifications')
         .doc(userKey)
@@ -188,31 +221,47 @@ class NotificationService {
         .limit(25)
         .snapshots()
         .listen((snap) async {
+      if (skipInitial) {
+        skipInitial = false;
+        return;
+      }
+
       for (final change in snap.docChanges) {
         if (change.type != firestore.DocumentChangeType.added) continue;
-        final id = change.doc.id;
-        if (_shownInAppIds.contains(id)) continue;
-        _shownInAppIds.add(id);
 
         final data = change.doc.data();
         if (data == null) continue;
         if (data['read'] == true) continue;
 
-        final createdAt = data['createdAt'];
-        if (createdAt is firestore.Timestamp) {
-          final age = DateTime.now().difference(createdAt.toDate());
-          if (age.inMinutes > 2) continue;
-        }
+        final dedupeId = data['announcementId']?.toString().isNotEmpty == true
+            ? data['announcementId'].toString()
+            : change.doc.id;
 
         final title = data['title']?.toString() ?? 'إشعار';
         final body = data['body']?.toString() ?? '';
-        await _showLocal(
+        await _showMessageNotification(
+          dedupeId: dedupeId,
           title: title,
           body: body,
           payload: data['type']?.toString(),
         );
       }
     });
+  }
+
+  static Future<void> _showMessageNotification({
+    required String dedupeId,
+    required String title,
+    required String body,
+    String? payload,
+  }) async {
+    if (_shownInAppIds.contains(dedupeId)) return;
+    _shownInAppIds.add(dedupeId);
+    await _showLocal(
+      title: title.isEmpty ? 'رسالة جديدة' : title,
+      body: body,
+      payload: payload,
+    );
   }
 
   static Future<void> _showLocal({
@@ -285,28 +334,6 @@ class NotificationService {
       body: body.isEmpty ? 'لديك واجب أو ملاحظة جديدة' : body,
       data: {'section': section},
     );
-  }
-
-  static Future<void> notifyMessageBroadcast({
-    required String title,
-    required String body,
-    required List<String> targetRoles,
-    required String targetBranch,
-    String? targetSection,
-    required String senderName,
-  }) async {
-    await _db.collection('notification_broadcasts').add({
-      'type': 'message',
-      'title': title,
-      'body': body,
-      'targetRoles': targetRoles,
-      'targetBranch': targetBranch,
-      if (targetSection != null && targetSection.isNotEmpty)
-        'targetSection': targetSection,
-      'senderName': senderName,
-      'processed': false,
-      'createdAt': firestore.FieldValue.serverTimestamp(),
-    });
   }
 
   static Future<void> bindFromGlobals({String? section}) async {

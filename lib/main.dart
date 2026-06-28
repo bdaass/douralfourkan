@@ -10,7 +10,6 @@ import 'app_theme.dart';
 import 'responsive_layout.dart';
 import 'common_functions.dart';
 import 'static_classes.dart';
-import 'messaging_service.dart';
 import 'notification_service.dart';
 import 'pages/dashboard.dart';
 
@@ -22,7 +21,6 @@ void main() async {
   );
 
   enableOfflinePersistence();
-  unawaited(MessagingService.purgeExpired());
   unawaited(NotificationService.init());
 
   if (!kIsWeb) {

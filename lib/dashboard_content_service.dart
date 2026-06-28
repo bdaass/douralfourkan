@@ -60,6 +60,60 @@ class NewsItem {
       };
 }
 
+class BranchProfile {
+  final String name;
+  final String startDate;
+  final String location;
+  final String phone;
+  final String email;
+  final String imageAsset;
+  final String? description;
+
+  const BranchProfile({
+    required this.name,
+    required this.startDate,
+    required this.location,
+    required this.phone,
+    required this.email,
+    this.imageAsset = 'assets/branches_list.jpg',
+    this.description,
+  });
+
+  factory BranchProfile.fromMap(String name, Map<String, dynamic> data) {
+    return BranchProfile(
+      name: name,
+      startDate: data['startDate']?.toString() ?? '—',
+      location: data['location']?.toString() ?? 'عكار — لبنان',
+      phone: data['phone']?.toString() ?? defaultAboutInfo.phone,
+      email: data['email']?.toString() ?? defaultAboutInfo.email,
+      imageAsset: data['imageAsset']?.toString() ?? 'assets/branches_list.jpg',
+      description: data['description']?.toString(),
+    );
+  }
+
+  factory BranchProfile.fallback(String name) {
+    return BranchProfile(
+      name: name,
+      startDate: '—',
+      location: 'عكار — لبنان',
+      phone: defaultAboutInfo.phone,
+      email: defaultAboutInfo.email,
+    );
+  }
+}
+
+class BranchStats {
+  final int studentCount;
+  final int teacherCount;
+  final int huffazCount;
+
+  const BranchStats({
+    this.studentCount = 0,
+    this.teacherCount = 0,
+    this.huffazCount = 0,
+  });
+}
+
 class AboutInfo {
   final String title;
   final String description;
@@ -156,10 +210,12 @@ class DashboardContentService {
           .collection('dashboard_huffaz')
           .get();
       if (snapshot.docs.isEmpty) return defaultHuffazList;
-      return snapshot.docs
+      final list = snapshot.docs
           .map((doc) => HuffazEntry.fromMap(doc.data(), id: doc.id))
           .where((e) => e.name.isNotEmpty)
           .toList();
+      list.sort((a, b) => b.year.compareTo(a.year));
+      return list;
     } catch (_) {
       return defaultHuffazList;
     }
@@ -171,10 +227,12 @@ class DashboardContentService {
           .collection('dashboard_news')
           .get();
       if (snapshot.docs.isEmpty) return defaultNewsList;
-      return snapshot.docs
+      final list = snapshot.docs
           .map((doc) => NewsItem.fromMap(doc.data(), id: doc.id))
           .where((e) => e.title.isNotEmpty)
           .toList();
+      list.sort((a, b) => b.date.compareTo(a.date));
+      return list;
     } catch (_) {
       return defaultNewsList;
     }
@@ -251,5 +309,56 @@ class DashboardContentService {
         .collection('dashboard_news')
         .doc(id)
         .delete();
+  }
+
+  static String _branchDocId(String branchName) =>
+      branchName.replaceAll('/', '_').trim();
+
+  static Future<BranchProfile> fetchBranchProfile(String branchName) async {
+    try {
+      final doc = await firestore.FirebaseFirestore.instance
+          .collection('dashboard_branches')
+          .doc(_branchDocId(branchName))
+          .get();
+      if (!doc.exists) return BranchProfile.fallback(branchName);
+      return BranchProfile.fromMap(branchName, doc.data() ?? {});
+    } catch (_) {
+      return BranchProfile.fallback(branchName);
+    }
+  }
+
+  static Future<BranchStats> fetchBranchStats(String branchName) async {
+    try {
+      final sections = await firestore.FirebaseFirestore.instance
+          .collection('branches')
+          .doc(branchName)
+          .collection('sections')
+          .get();
+
+      var students = 0;
+      var teachers = 0;
+      for (final section in sections.docs) {
+        final counts = await Future.wait([
+          section.reference.collection('students').count().get(),
+          section.reference.collection('teachers').count().get(),
+        ]);
+        students += counts[0].count ?? 0;
+        teachers += counts[1].count ?? 0;
+      }
+
+      final huffazCount = await firestore.FirebaseFirestore.instance
+          .collection('dashboard_huffaz')
+          .where('branch', isEqualTo: branchName)
+          .count()
+          .get();
+
+      return BranchStats(
+        studentCount: students,
+        teacherCount: teachers,
+        huffazCount: huffazCount.count ?? 0,
+      );
+    } catch (_) {
+      return const BranchStats();
+    }
   }
 }

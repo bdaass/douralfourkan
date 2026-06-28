@@ -389,23 +389,16 @@ class StudentPageState extends State<StudentPage> {
                                 builder: (context, constraints) {
                                   final crossAxisCount =
                                       context.responsive.gridColumns;
-                                  return StreamBuilder<Set<String>>(
-                                    stream: MessagingService.watchReadIds(userKey),
-                                    builder: (context, readSnap) {
-                                      final readIds = readSnap.data ?? {};
-                                      return StreamBuilder<List<Announcement>>(
-                                        stream: MessagingService.watchInbox(
-                                          role: 'student',
-                                          branch: widget.branch,
-                                          section: section,
-                                        ),
-                                        builder: (context, inboxSnap) {
-                                          final unread = (inboxSnap.data ?? [])
-                                              .where(
-                                                (m) => !readIds.contains(m.id),
-                                              )
-                                              .length;
-                                          return GridView.count(
+                                  return StreamBuilder<int>(
+                                    stream: MessagingService.watchUnreadCount(
+                                      userKey: userKey,
+                                      role: 'student',
+                                      branch: widget.branch,
+                                      section: section,
+                                    ),
+                                    builder: (context, unreadSnap) {
+                                      final unread = unreadSnap.data ?? 0;
+                                      return GridView.count(
                                             shrinkWrap: true,
                                             physics:
                                                 const NeverScrollableScrollPhysics(),
@@ -442,8 +435,6 @@ class StudentPageState extends State<StudentPage> {
                                               ),
                                             ],
                                           );
-                                        },
-                                      );
                                     },
                                   );
                                 },

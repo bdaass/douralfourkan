@@ -45,6 +45,7 @@ class _SupervisorPageState extends State<SupervisorPage> {
   late Supervisor _supervisor = Supervisor(teachersList: teachersList, supervisorInfo : supervisorInfo);
   bool _isLoading = false;
   bool _isRecapSyncing = false;
+  Future<void>? _activeRecapSync;
 
     DateTime? lastUpdateTime;
     Timer? updateTimer;
@@ -155,13 +156,41 @@ class _SupervisorPageState extends State<SupervisorPage> {
   bool _supervisorNeedsRecap(List<Teacher> teachers) {
     for (final teacher in teachers) {
       for (final student in teacher.studentsList) {
-        if (student.studentRecap.isEmpty) return true;
+        if (studentRecapIsEmpty(student.studentRecap)) return true;
       }
     }
     return false;
   }
 
-  Future<void> _backgroundRecapSyncIfNeeded({bool force = false}) async {
+  Supervisor _supervisorFromCacheOrState() {
+    final cached =
+        SupervisorSessionCache.read(widget.branch, widget.supervisorName);
+    if (cached != null) {
+      final teachers = cached['teachersList'] as List? ?? [];
+      if (teachers.isNotEmpty) {
+        return Supervisor(
+          teachersList: List<Teacher>.from(teachers),
+          supervisorInfo: Map<String, dynamic>.from(
+            cached['supervisorInfo'] as Map? ?? {},
+          ),
+        );
+      }
+    }
+    return _supervisor;
+  }
+
+  Future<void> _ensureRecapSynced({bool force = false}) {
+    if (_activeRecapSync != null) return _activeRecapSync!;
+    if (!force && !_supervisorNeedsRecap(_supervisor.teachersList)) {
+      return Future.value();
+    }
+    _activeRecapSync = _runRecapSync(force: force).whenComplete(() {
+      _activeRecapSync = null;
+    });
+    return _activeRecapSync!;
+  }
+
+  Future<void> _runRecapSync({bool force = false}) async {
     if (_isRecapSyncing) return;
     if (!force && !_supervisorNeedsRecap(_supervisor.teachersList)) return;
 
@@ -196,6 +225,51 @@ class _SupervisorPageState extends State<SupervisorPage> {
     } finally {
       _isRecapSyncing = false;
       if (mounted) setState(() {});
+    }
+  }
+
+  void _backgroundRecapSyncIfNeeded({bool force = false}) {
+    unawaited(_ensureRecapSynced(force: force));
+  }
+
+  Future<void> _openRecapDependentPage(
+    Widget Function(Supervisor supervisor) pageBuilder,
+  ) async {
+    if (!mounted) return;
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => const Directionality(
+        textDirection: TextDirection.rtl,
+        child: Center(
+          child: Card(
+            child: Padding(
+              padding: EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  CircularProgressIndicator(color: AppColors.primary),
+                  SizedBox(height: 16),
+                  Text('جاري تحميل بيانات الختم...'),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    try {
+      await _ensureRecapSynced();
+      if (!mounted) return;
+      final supervisor = _supervisorFromCacheOrState();
+      Navigator.of(context).pop();
+      if (!mounted) return;
+      await Navigator.push(
+        context,
+        MaterialPageRoute(builder: (context) => pageBuilder(supervisor)),
+      );
+    } catch (_) {
+      if (mounted) Navigator.of(context, rootNavigator: true).maybePop();
     }
   }
 
@@ -513,54 +587,37 @@ class _SupervisorPageState extends State<SupervisorPage> {
                                           icon: Icons.bar_chart_rounded,
                                           label: 'إحصائيات عامة',
                                           color: AppColors.primary,
-                                          onTap: () {
-                                            Navigator.push(
-                                              context,
-                                              MaterialPageRoute(
-                                                builder: (context) =>
-                                                    SupStatisticsPage(
-                                                  supervisorName:
-                                                      widget.supervisorName,
-                                                  supervisor: _supervisor,
-                                                ),
-                                              ),
-                                            );
-                                          },
+                                          onTap: () => _openRecapDependentPage(
+                                            (supervisor) => SupStatisticsPage(
+                                              supervisorName:
+                                                  widget.supervisorName,
+                                              supervisor: supervisor,
+                                            ),
+                                          ),
                                         ),
                                         RoleActionTile(
                                           icon: Icons.workspace_premium_rounded,
                                           label: 'الأوائل',
                                           color: const Color(0xFFFFB300),
-                                          onTap: () {
-                                            Navigator.push(
-                                              context,
-                                              MaterialPageRoute(
-                                                builder: (context) => SupTOPPage(
-                                                  supervisorName:
-                                                      widget.supervisorName,
-                                                  supervisor: _supervisor,
-                                                ),
-                                              ),
-                                            );
-                                          },
+                                          onTap: () => _openRecapDependentPage(
+                                            (supervisor) => SupTOPPage(
+                                              supervisorName:
+                                                  widget.supervisorName,
+                                              supervisor: supervisor,
+                                            ),
+                                          ),
                                         ),
                                         RoleActionTile(
                                           icon: Icons.people_alt_rounded,
                                           label: 'الحلقات',
                                           color: const Color(0xFF29B6F6),
-                                          onTap: () {
-                                            Navigator.push(
-                                              context,
-                                              MaterialPageRoute(
-                                                builder: (context) =>
-                                                    SupSectionsPage(
-                                                  supervisorName:
-                                                      widget.supervisorName,
-                                                  supervisor: _supervisor,
-                                                ),
-                                              ),
-                                            );
-                                          },
+                                          onTap: () => _openRecapDependentPage(
+                                            (supervisor) => SupSectionsPage(
+                                              supervisorName:
+                                                  widget.supervisorName,
+                                              supervisor: supervisor,
+                                            ),
+                                          ),
                                         ),
                                         RoleActionTile(
                                           icon: Icons.pending_actions_rounded,
@@ -581,42 +638,31 @@ class _SupervisorPageState extends State<SupervisorPage> {
                                             );
                                           },
                                         ),
-                                        StreamBuilder<Set<String>>(
-                                          stream: MessagingService.watchReadIds(
-                                            MessagingService.userKey(
+                                        StreamBuilder<int>(
+                                          stream: MessagingService.watchUnreadCount(
+                                            userKey: MessagingService.userKey(
                                               role: 'supervisor',
                                               name: widget.supervisorName,
                                               branch: widget.branch,
                                             ),
+                                            role: 'supervisor',
+                                            branch: widget.branch,
                                           ),
-                                          builder: (context, readSnap) {
-                                            final readIds = readSnap.data ?? {};
-                                            return StreamBuilder<List<Announcement>>(
-                                              stream: MessagingService.watchInbox(
-                                                role: 'supervisor',
+                                          builder: (context, unreadSnap) {
+                                            final unread = unreadSnap.data ?? 0;
+                                            return RoleActionTile(
+                                              icon: Icons.mail_rounded,
+                                              label: 'الرسائل',
+                                              color: const Color(0xFF7E57C2),
+                                              badgeCount:
+                                                  unread > 0 ? unread : null,
+                                              onTap: () => openMessagesPage(
+                                                context,
+                                                userRole: 'supervisor',
+                                                userName:
+                                                    widget.supervisorName,
                                                 branch: widget.branch,
                                               ),
-                                              builder: (context, inboxSnap) {
-                                                final unread =
-                                                    (inboxSnap.data ?? [])
-                                                        .where((m) =>
-                                                            !readIds.contains(m.id))
-                                                        .length;
-                                                return RoleActionTile(
-                                                  icon: Icons.mail_rounded,
-                                                  label: 'الرسائل',
-                                                  color: const Color(0xFF7E57C2),
-                                                  badgeCount:
-                                                      unread > 0 ? unread : null,
-                                                  onTap: () => openMessagesPage(
-                                                    context,
-                                                    userRole: 'supervisor',
-                                                    userName:
-                                                        widget.supervisorName,
-                                                    branch: widget.branch,
-                                                  ),
-                                                );
-                                              },
                                             );
                                           },
                                         ),

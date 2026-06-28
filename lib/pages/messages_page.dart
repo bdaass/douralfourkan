@@ -53,8 +53,7 @@ class _MessagesPageState extends State<MessagesPage>
   late TabController _tabs;
   List<String> _branches = [];
   String? _composeBranch;
-  late final Stream<List<Announcement>> _inboxStream;
-  late final Stream<Set<String>> _readIdsStream;
+  late final Stream<List<InboxMessage>> _inboxStream;
   late final Stream<List<Announcement>> _sentStream;
 
   String get _userKey => MessagingService.userKey(
@@ -76,11 +75,11 @@ class _MessagesPageState extends State<MessagesPage>
     final tabCount = _isDirector ? 1 : (_canSend ? 2 : 1);
     _tabs = TabController(length: tabCount, vsync: this);
     _inboxStream = MessagingService.watchInbox(
+      userKey: _userKey,
       role: widget.userRole,
       branch: widget.branch,
       section: widget.section,
     );
-    _readIdsStream = MessagingService.watchReadIds(_userKey);
     _sentStream = MessagingService.watchSent(
       role: widget.userRole,
       senderName: widget.userName,
@@ -148,112 +147,110 @@ class _MessagesPageState extends State<MessagesPage>
                 onBranchChanged: (b) => setState(() => _composeBranch = b),
               )
             : _canSend
-            ? TabBarView(
-                controller: _tabs,
-                children: [
-                  _InboxTab(
+                ? TabBarView(
+                    controller: _tabs,
+                    children: [
+                      _InboxTab(
+                        inboxStream: _inboxStream,
+                        userKey: _userKey,
+                      ),
+                      _ComposeTab(
+                        userRole: widget.userRole,
+                        userName: widget.userName,
+                        branch: widget.branch,
+                        section: widget.section,
+                        branches: _branches,
+                        selectedBranch: _composeBranch,
+                        sentStream: _sentStream,
+                        onBranchChanged: (b) => setState(() => _composeBranch = b),
+                      ),
+                    ],
+                  )
+                : _InboxTab(
                     inboxStream: _inboxStream,
-                    readIdsStream: _readIdsStream,
                     userKey: _userKey,
                   ),
-                  _ComposeTab(
-                    userRole: widget.userRole,
-                    userName: widget.userName,
-                    branch: widget.branch,
-                    section: widget.section,
-                    branches: _branches,
-                    selectedBranch: _composeBranch,
-                    sentStream: _sentStream,
-                    onBranchChanged: (b) => setState(() => _composeBranch = b),
-                  ),
-                ],
-              )
-            : _InboxTab(
-                inboxStream: _inboxStream,
-                readIdsStream: _readIdsStream,
-                userKey: _userKey,
-              ),
       ),
     );
   }
 }
 
 class _InboxTab extends StatelessWidget {
-  final Stream<List<Announcement>> inboxStream;
-  final Stream<Set<String>> readIdsStream;
+  final Stream<List<InboxMessage>> inboxStream;
   final String userKey;
 
   const _InboxTab({
     required this.inboxStream,
-    required this.readIdsStream,
     required this.userKey,
   });
 
   @override
   Widget build(BuildContext context) {
-    return StreamBuilder<Set<String>>(
-      stream: readIdsStream,
-      builder: (context, readSnap) {
-        final readIds = readSnap.data ?? {};
-        return StreamBuilder<List<Announcement>>(
-          stream: inboxStream,
-          builder: (context, snapshot) {
-            if (snapshot.hasError) {
-              return Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Text(
-                    'تعذر تحميل الرسائل.\n${snapshot.error}',
-                    textAlign: TextAlign.center,
+    return StreamBuilder<List<InboxMessage>>(
+      stream: inboxStream,
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Text(
+                'تعذر تحميل الرسائل.\n${snapshot.error}',
+                textAlign: TextAlign.center,
+              ),
+            ),
+          );
+        }
+
+        if (snapshot.connectionState == ConnectionState.waiting &&
+            !snapshot.hasData) {
+          return const Center(
+            child: CircularProgressIndicator(color: AppColors.primary),
+          );
+        }
+
+        final messages = snapshot.data ?? [];
+        if (messages.isEmpty) {
+          return Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.inbox_outlined,
+                  size: 64,
+                  color: Colors.grey.shade400,
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  'لا توجد رسائل',
+                  style: TextStyle(
+                    color: Colors.grey.shade600,
+                    fontSize: 16,
                   ),
                 ),
-              );
-            }
-
-            if (snapshot.connectionState == ConnectionState.waiting &&
-                !snapshot.hasData) {
-              return const Center(
-                child: CircularProgressIndicator(color: AppColors.primary),
-              );
-            }
-
-            final messages = snapshot.data ?? [];
-            if (messages.isEmpty) {
-              return Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      Icons.inbox_outlined,
-                      size: 64,
-                      color: Colors.grey.shade400,
-                    ),
-                    const SizedBox(height: 12),
-                    Text(
-                      'لا توجد رسائل',
-                      style: TextStyle(
-                        color: Colors.grey.shade600,
-                        fontSize: 16,
-                      ),
-                    ),
-                  ],
+                const SizedBox(height: 8),
+                Text(
+                  'تُحذف الرسائل الأقدم من شهرين تلقائياً',
+                  style: TextStyle(
+                    color: Colors.grey.shade500,
+                    fontSize: 13,
+                  ),
                 ),
-              );
-            }
+              ],
+            ),
+          );
+        }
 
-            return ListView.separated(
-              padding: const EdgeInsets.all(16),
-              itemCount: messages.length,
-              separatorBuilder: (_, __) => const SizedBox(height: 10),
-              itemBuilder: (context, index) {
-                final message = messages[index];
-                final isUnread = !readIds.contains(message.id);
-                return _MessageCard(
-                  message: message,
-                  isUnread: isUnread,
-                  onTap: () => _openDetail(context, message, isUnread),
-                );
-              },
+        return ListView.separated(
+          padding: const EdgeInsets.all(16),
+          itemCount: messages.length,
+          separatorBuilder: (_, __) => const SizedBox(height: 10),
+          itemBuilder: (context, index) {
+            final item = messages[index];
+            return _MessageCard(
+              message: item.announcement,
+              isUnread: item.isUnread,
+              onTap: () => _openDetail(context, item),
+              onDelete: () => _confirmDelete(context, item),
             );
           },
         );
@@ -261,14 +258,40 @@ class _InboxTab extends StatelessWidget {
     );
   }
 
-  void _openDetail(
-    BuildContext context,
-    Announcement message,
-    bool isUnread,
-  ) async {
-    if (isUnread) {
+  Future<void> _confirmDelete(BuildContext context, InboxMessage item) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('حذف الرسالة'),
+        content: const Text(
+          'ستُزال هذه الرسالة من صندوق واردك فقط ولن تظهر لك مجدداً.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('إلغاء'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('حذف', style: TextStyle(color: Colors.red)),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    await MessagingService.hideFromInbox(
+      announcementId: item.announcement.id,
+      userKey: userKey,
+    );
+    if (context.mounted) {
+      showToast('تم حذف الرسالة من الوارد');
+    }
+  }
+
+  void _openDetail(BuildContext context, InboxMessage item) async {
+    if (item.isUnread) {
       await MessagingService.markRead(
-        announcementId: message.id,
+        announcementId: item.announcement.id,
         userKey: userKey,
       );
     }
@@ -277,7 +300,17 @@ class _InboxTab extends StatelessWidget {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (ctx) => _MessageDetailSheet(message: message),
+      builder: (ctx) => _MessageDetailSheet(
+        message: item.announcement,
+        onDelete: () async {
+          Navigator.pop(ctx);
+          await MessagingService.hideFromInbox(
+            announcementId: item.announcement.id,
+            userKey: userKey,
+          );
+          if (context.mounted) showToast('تم حذف الرسالة من الوارد');
+        },
+      ),
     );
   }
 }
@@ -286,11 +319,13 @@ class _MessageCard extends StatelessWidget {
   final Announcement message;
   final bool isUnread;
   final VoidCallback onTap;
+  final VoidCallback onDelete;
 
   const _MessageCard({
     required this.message,
     required this.isUnread,
     required this.onTap,
+    required this.onDelete,
   });
 
   @override
@@ -393,6 +428,11 @@ class _MessageCard extends StatelessWidget {
                   ],
                 ),
               ),
+              IconButton(
+                tooltip: 'حذف من الوارد',
+                icon: Icon(Icons.delete_outline, color: Colors.grey.shade500),
+                onPressed: onDelete,
+              ),
             ],
           ),
         ),
@@ -403,8 +443,12 @@ class _MessageCard extends StatelessWidget {
 
 class _MessageDetailSheet extends StatelessWidget {
   final Announcement message;
+  final VoidCallback onDelete;
 
-  const _MessageDetailSheet({required this.message});
+  const _MessageDetailSheet({
+    required this.message,
+    required this.onDelete,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -458,6 +502,19 @@ class _MessageDetailSheet extends StatelessWidget {
                   fontSize: 16,
                   height: 1.7,
                   color: Colors.grey.shade800,
+                ),
+              ),
+              const SizedBox(height: 24),
+              OutlinedButton.icon(
+                onPressed: onDelete,
+                icon: const Icon(Icons.delete_outline, color: Colors.red),
+                label: const Text(
+                  'حذف من صندوق الوارد',
+                  style: TextStyle(color: Colors.red),
+                ),
+                style: OutlinedButton.styleFrom(
+                  side: BorderSide(color: Colors.red.shade200),
+                  padding: const EdgeInsets.symmetric(vertical: 14),
                 ),
               ),
             ],
@@ -609,7 +666,7 @@ class _ComposeTabState extends State<_ComposeTab> {
                 const SizedBox(width: 12),
                 Expanded(
                   child: Text(
-                    'تُحفظ الرسائل لمدة سنة واحدة ثم تُحذف تلقائيًا',
+                    'تُحفظ الرسائل لمدة شهرين ثم تُحذف تلقائيًا من النظام',
                     style: TextStyle(
                       color: Colors.grey.shade800,
                       fontWeight: FontWeight.w500,

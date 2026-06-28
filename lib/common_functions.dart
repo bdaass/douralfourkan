@@ -2633,7 +2633,7 @@ Future<Map<String, dynamic>> fetchAndSaveRecap({
   return recapData;
 }
 
-bool _studentRecapIsEmpty(Map<String, dynamic>? recap) {
+bool studentRecapIsEmpty(Map<String, dynamic>? recap) {
   if (recap == null || recap.isEmpty) return true;
   for (final yearData in recap.values) {
     if (yearData is Map && yearData.isNotEmpty) return false;
@@ -2672,7 +2672,7 @@ Future<Map<String, dynamic>> _downloadSupervisorRecapOnly({
       final existingRecap =
           Map<String, dynamic>.from(job['existingRecap'] as Map? ?? {});
 
-      if (!forceRecapRefresh && !_studentRecapIsEmpty(existingRecap)) {
+      if (!forceRecapRefresh && !studentRecapIsEmpty(existingRecap)) {
         return MapEntry(studentId, existingRecap);
       }
 
@@ -2683,7 +2683,7 @@ Future<Map<String, dynamic>> _downloadSupervisorRecapOnly({
         branch: globalcurrentuserbranch,
         sqlBatchOut: recapSqlBatch,
         writeSql: false,
-        preferCache: !forceRecapRefresh,
+        preferCache: false,
       );
       return MapEntry(studentId, recap);
     },
@@ -2765,7 +2765,7 @@ Future<Director> _downloadDirectorRecapOnly({
           Map<String, dynamic>.from(job['existingRecap'] as Map? ?? {});
       final key = '$branch::$studentId';
 
-      if (!forceRecapRefresh && !_studentRecapIsEmpty(existingRecap)) {
+      if (!forceRecapRefresh && !studentRecapIsEmpty(existingRecap)) {
         return MapEntry(key, existingRecap);
       }
 
@@ -2776,7 +2776,7 @@ Future<Director> _downloadDirectorRecapOnly({
         branch: branch,
         sqlBatchOut: recapSqlBatch,
         writeSql: false,
-        preferCache: !forceRecapRefresh,
+        preferCache: false,
       );
       return MapEntry(key, recap);
     },
@@ -3272,7 +3272,7 @@ Future<Map<String, dynamic>> downloadSupervisorDatabase({
         Map<String, dynamic> recapData;
         if (lightSync) {
           recapData = Map<String, dynamic>.from(existing?.studentRecap ?? {});
-        } else if (!_studentRecapIsEmpty(existing?.studentRecap)) {
+        } else if (!studentRecapIsEmpty(existing?.studentRecap)) {
           recapData = Map<String, dynamic>.from(existing!.studentRecap);
         } else {
           recapData = await fetchAndSaveRecap(

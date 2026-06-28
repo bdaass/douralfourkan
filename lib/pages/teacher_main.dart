@@ -504,21 +504,16 @@ class _TeacherPageState extends State<TeacherPage> {
       branch: widget.branch,
     );
 
-    return StreamBuilder<Set<String>>(
-      stream: MessagingService.watchReadIds(userKey),
-      builder: (context, readSnap) {
-        final readIds = readSnap.data ?? {};
-        return StreamBuilder<List<Announcement>>(
-          stream: MessagingService.watchInbox(
-            role: 'teacher',
-            branch: widget.branch,
-            section: section,
-          ),
-          builder: (context, inboxSnap) {
-            final unread = (inboxSnap.data ?? [])
-                .where((m) => !readIds.contains(m.id))
-                .length;
-            return Material(
+    return StreamBuilder<int>(
+      stream: MessagingService.watchUnreadCount(
+        userKey: userKey,
+        role: 'teacher',
+        branch: widget.branch,
+        section: section,
+      ),
+      builder: (context, unreadSnap) {
+        final unread = unreadSnap.data ?? 0;
+        return Material(
               color: Colors.white,
               borderRadius: BorderRadius.circular(16),
               child: InkWell(
@@ -616,8 +611,6 @@ class _TeacherPageState extends State<TeacherPage> {
                 ),
               ),
             );
-          },
-        );
       },
     );
   }

@@ -13,19 +13,24 @@ import '../widget/dashboard_content_editor.dart';
 
 class BranchDetailPage extends StatefulWidget {
   final String branchName;
+  final BranchProfile? initialProfile;
 
-  const BranchDetailPage({super.key, required this.branchName});
+  const BranchDetailPage({
+    super.key,
+    required this.branchName,
+    this.initialProfile,
+  });
 
   @override
   State<BranchDetailPage> createState() => _BranchDetailPageState();
 }
 
 class _BranchDetailPageState extends State<BranchDetailPage> {
-  late Future<({BranchProfile profile, BranchStats stats})> _dataFuture;
+  late BranchProfile _profile;
+  BranchStats? _stats;
+  bool _loadingStats = true;
   bool _isAdmin = false;
   bool _uploadingImage = false;
-  List<String> _sections = [];
-  String? _selectedSection;
   String _gender = 'ذكر';
   bool _submitting = false;
 
@@ -37,10 +42,14 @@ class _BranchDetailPageState extends State<BranchDetailPage> {
   @override
   void initState() {
     super.initState();
+    _profile = widget.initialProfile ??
+        BranchProfile.fallback(widget.branchName);
     _isAdmin = globalcurrentusertype == 'admin';
     _loadAdminSession();
-    _load();
-    _loadSections();
+    _loadStats();
+    if (widget.initialProfile == null) {
+      _loadProfile();
+    }
   }
 
   @override
@@ -58,40 +67,41 @@ class _BranchDetailPageState extends State<BranchDetailPage> {
     }
   }
 
-  void _load() {
-    _dataFuture = Future.wait([
-      DashboardContentService.fetchBranchProfile(widget.branchName),
-      DashboardContentService.fetchBranchStats(widget.branchName),
-    ]).then((results) => (
-          profile: results[0] as BranchProfile,
-          stats: results[1] as BranchStats,
-        ));
+  Future<void> _loadProfile() async {
+    final profile =
+        await DashboardContentService.fetchBranchProfile(widget.branchName);
+    if (mounted) setState(() => _profile = profile);
   }
 
-  Future<void> _reload() async {
-    setState(_load);
-    await _loadSections();
-  }
-
-  Future<void> _loadSections() async {
-    final sections =
-        await DashboardContentService.fetchSectionsForBranch(widget.branchName);
+  Future<void> _loadStats() async {
+    setState(() => _loadingStats = true);
+    final stats = await DashboardContentService.fetchBranchStats(
+      widget.branchName,
+      profile: _profile,
+    );
     if (!mounted) return;
     setState(() {
-      _sections = sections;
-      _selectedSection = sections.isNotEmpty ? sections.first : null;
+      _stats = stats;
+      _loadingStats = false;
     });
   }
 
-  Future<void> _launch(Uri uri) async {
-    if (await canLaunchUrl(uri)) await launchUrl(uri);
+  Future<void> _reload() async {
+    await _loadProfile();
+    await _loadStats();
   }
 
-  Future<void> _editBranch(BranchProfile profile) async {
+  Future<void> _launch(Uri uri) async {
+    if (await canLaunchUrl(uri)) {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    }
+  }
+
+  Future<void> _editBranch() async {
     final saved = await DashboardContentEditor.showBranchDialog(
       context,
       branchName: widget.branchName,
-      existing: profile,
+      existing: _profile,
     );
     if (saved) _reload();
   }
@@ -115,19 +125,18 @@ class _BranchDetailPageState extends State<BranchDetailPage> {
       );
       if (url == null) return;
 
-      final profile =
-          await DashboardContentService.fetchBranchProfile(widget.branchName);
       final storageKey =
           DashboardContentService.branchStorageKey(widget.branchName);
       await DashboardContentService.saveBranchProfile(
         widget.branchName,
-        location: profile.location,
-        phone: profile.phone,
-        email: profile.email,
-        startDate: profile.startDate,
-        description: profile.description,
+        location: _profile.location,
+        phone: _profile.phone,
+        email: _profile.email,
+        description: _profile.description,
         storageKey: storageKey,
         imageUrl: url,
+        latitude: _profile.latitude,
+        longitude: _profile.longitude,
       );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -148,17 +157,10 @@ class _BranchDetailPageState extends State<BranchDetailPage> {
 
   Future<void> _submitRegistration() async {
     if (!_formKey.currentState!.validate()) return;
-    if (_selectedSection == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('لا توجد حلقات في هذا الفرع')),
-      );
-      return;
-    }
 
     setState(() => _submitting = true);
     final error = await DashboardRegistrationService.submitPublicRegistration(
       branch: widget.branchName,
-      section: _selectedSection!,
       studentName: _nameCtrl.text.trim(),
       phone: _phoneCtrl.text.trim(),
       birthday: _birthdayCtrl.text.trim(),
@@ -182,168 +184,221 @@ class _BranchDetailPageState extends State<BranchDetailPage> {
     );
   }
 
-  Widget _heroImage(BranchProfile profile) {
-    if (profile.imageUrl != null && profile.imageUrl!.isNotEmpty) {
+  Widget _heroImage() {
+    if (_profile.imageUrl != null && _profile.imageUrl!.isNotEmpty) {
       return Image.network(
-        profile.imageUrl!,
+        _profile.imageUrl!,
         fit: BoxFit.cover,
         errorBuilder: (_, __, ___) => Image.asset(
-          profile.imageAsset,
+          _profile.imageAsset,
           fit: BoxFit.cover,
         ),
       );
     }
-    return Image.asset(profile.imageAsset, fit: BoxFit.cover);
+    return Image.asset(_profile.imageAsset, fit: BoxFit.cover);
   }
 
   @override
   Widget build(BuildContext context) {
     final r = context.responsive;
+    final stats = _stats ?? const BranchStats();
 
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
         backgroundColor: const Color(0xFFF5F7FA),
-        body: FutureBuilder<({BranchProfile profile, BranchStats stats})>(
-          future: _dataFuture,
-          builder: (context, snapshot) {
-            if (snapshot.connectionState == ConnectionState.waiting) {
-              return const Center(
-                child: CircularProgressIndicator(color: AppColors.primary),
-              );
-            }
-
-            final data = snapshot.data;
-            final profile =
-                data?.profile ?? BranchProfile.fallback(widget.branchName);
-            final stats = data?.stats ?? const BranchStats();
-
-            return CustomScrollView(
-              slivers: [
-                SliverAppBar(
-                  expandedHeight: r.sp(220, desktop: 280),
-                  pinned: true,
-                  backgroundColor: AppColors.primaryDark,
-                  foregroundColor: Colors.white,
-                  actions: [
-                    if (_isAdmin)
-                      IconButton(
-                        tooltip: 'تعديل البيانات',
-                        onPressed: () => _editBranch(profile),
-                        icon: const Icon(Icons.edit_outlined),
-                      ),
-                    if (_isAdmin && !kIsWeb)
-                      IconButton(
-                        tooltip: 'تغيير الصورة',
-                        onPressed: _uploadingImage ? null : _changeImage,
-                        icon: _uploadingImage
-                            ? const SizedBox(
-                                width: 20,
-                                height: 20,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: Colors.white,
-                                ),
-                              )
-                            : const Icon(Icons.photo_camera_outlined),
-                      ),
-                  ],
-                  flexibleSpace: FlexibleSpaceBar(
-                    title: Text(
-                      profile.name,
-                      style: TextStyle(
-                        fontSize: r.sp(16, desktop: 18),
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    background: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        _heroImage(profile),
-                        Container(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.topCenter,
-                              end: Alignment.bottomCenter,
-                              colors: [
-                                Colors.transparent,
-                                Colors.black.withValues(alpha: 0.55),
-                              ],
+        body: CustomScrollView(
+          slivers: [
+            SliverAppBar(
+              expandedHeight: r.sp(220, desktop: 280),
+              pinned: true,
+              backgroundColor: AppColors.primaryDark,
+              foregroundColor: Colors.white,
+              actions: [
+                if (_isAdmin)
+                  IconButton(
+                    tooltip: 'تعديل البيانات',
+                    onPressed: _editBranch,
+                    icon: const Icon(Icons.edit_outlined),
+                  ),
+                if (_isAdmin && !kIsWeb)
+                  IconButton(
+                    tooltip: 'تغيير الصورة',
+                    onPressed: _uploadingImage ? null : _changeImage,
+                    icon: _uploadingImage
+                        ? const SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
                             ),
-                          ),
-                        ),
-                      ],
-                    ),
+                          )
+                        : const Icon(Icons.photo_camera_outlined),
                   ),
-                ),
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: EdgeInsets.all(r.horizontalPadding),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        const SizedBox(height: 20),
-                        _statsRow(context, stats),
-                        const SizedBox(height: 20),
-                        _infoCard(
-                          context,
-                          icon: Icons.event_outlined,
-                          title: 'تاريخ الافتتاح',
-                          value: profile.startDate,
-                        ),
-                        const SizedBox(height: 12),
-                        _infoCard(
-                          context,
-                          icon: Icons.location_on_outlined,
-                          title: 'العنوان',
-                          value: profile.location,
-                        ),
-                        if (profile.description != null &&
-                            profile.description!.isNotEmpty) ...[
-                          const SizedBox(height: 12),
-                          _infoCard(
-                            context,
-                            icon: Icons.info_outline,
-                            title: 'عن الفرع',
-                            value: profile.description!,
-                          ),
-                        ],
-                        const SizedBox(height: 20),
-                        Text(
-                          'التواصل',
-                          style: TextStyle(
-                            fontWeight: FontWeight.bold,
-                            fontSize: r.sp(18, desktop: 20),
-                            color: AppColors.primaryDark,
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        _contactTile(
-                          context,
-                          icon: Icons.phone_outlined,
-                          label: profile.phone,
-                          onTap: () =>
-                              _launch(Uri(scheme: 'tel', path: profile.phone)),
-                        ),
-                        const SizedBox(height: 8),
-                        _contactTile(
-                          context,
-                          icon: Icons.email_outlined,
-                          label: profile.email,
-                          onTap: () => _launch(
-                            Uri(scheme: 'mailto', path: profile.email),
-                          ),
-                        ),
-                        const SizedBox(height: 28),
-                        _registrationForm(context),
-                        const SizedBox(height: 32),
-                      ],
-                    ),
-                  ),
-                ),
               ],
-            );
-          },
+              flexibleSpace: FlexibleSpaceBar(
+                title: Text(
+                  _profile.name,
+                  style: TextStyle(
+                    fontSize: r.sp(16, desktop: 18),
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                background: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    _heroImage(),
+                    Container(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [
+                            Colors.transparent,
+                            Colors.black.withValues(alpha: 0.55),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: EdgeInsets.all(r.horizontalPadding),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const SizedBox(height: 20),
+                    if (_loadingStats)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 24),
+                        child: Center(
+                          child: CircularProgressIndicator(
+                            color: AppColors.primary,
+                          ),
+                        ),
+                      )
+                    else
+                      _statsRow(context, stats),
+                    const SizedBox(height: 20),
+                    _mapsCard(context),
+                    if (_profile.description != null &&
+                        _profile.description!.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      _infoCard(
+                        context,
+                        icon: Icons.info_outline,
+                        title: 'عن الفرع',
+                        value: _profile.description!,
+                      ),
+                    ],
+                    const SizedBox(height: 20),
+                    Text(
+                      'التواصل',
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: r.sp(18, desktop: 20),
+                        color: AppColors.primaryDark,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    _contactTile(
+                      context,
+                      icon: Icons.phone_outlined,
+                      label: _profile.phone,
+                      onTap: () =>
+                          _launch(Uri(scheme: 'tel', path: _profile.phone)),
+                    ),
+                    const SizedBox(height: 8),
+                    _contactTile(
+                      context,
+                      icon: Icons.email_outlined,
+                      label: _profile.email,
+                      onTap: () => _launch(
+                        Uri(scheme: 'mailto', path: _profile.email),
+                      ),
+                    ),
+                    const SizedBox(height: 28),
+                    _registrationForm(context),
+                    const SizedBox(height: 32),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _mapsCard(BuildContext context) {
+    final r = context.responsive;
+
+    return Material(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(16),
+      child: InkWell(
+        onTap: () => _launch(_profile.mapsUri),
+        borderRadius: BorderRadius.circular(16),
+        child: Container(
+          padding: EdgeInsets.all(r.sp(16, desktop: 20)),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: Colors.grey.shade200),
+          ),
+          child: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF34A853).withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: const Icon(
+                  Icons.map_outlined,
+                  color: Color(0xFF34A853),
+                  size: 28,
+                ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'الموقع على الخريطة',
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: r.sp(15, desktop: 16),
+                        color: AppColors.primaryDark,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      _profile.location,
+                      style: TextStyle(
+                        color: Colors.grey.shade700,
+                        height: 1.5,
+                        fontSize: r.sp(14, desktop: 15),
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'اضغط لفتح الخرائط',
+                      style: TextStyle(
+                        color: const Color(0xFF34A853),
+                        fontSize: r.sp(12, desktop: 13),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Icon(Icons.open_in_new, color: Colors.grey.shade500, size: 20),
+            ],
+          ),
         ),
       ),
     );
@@ -385,6 +440,11 @@ class _BranchDetailPageState extends State<BranchDetailPage> {
                 ),
               ],
             ),
+            const SizedBox(height: 8),
+            Text(
+              'سيتم تحديد الحلقة من قبل المشرف بعد موافقة الإدارة',
+              style: TextStyle(color: Colors.grey.shade600, fontSize: 13),
+            ),
             const SizedBox(height: 16),
             TextFormField(
               controller: _nameCtrl,
@@ -392,22 +452,6 @@ class _BranchDetailPageState extends State<BranchDetailPage> {
               validator: (v) =>
                   v == null || v.trim().isEmpty ? 'الاسم مطلوب' : null,
             ),
-            const SizedBox(height: 12),
-            if (_sections.isEmpty)
-              Text(
-                'لا توجد حلقات متاحة حالياً في هذا الفرع',
-                style: TextStyle(color: Colors.grey.shade600),
-              )
-            else
-              DropdownButtonFormField<String>(
-                value: _selectedSection,
-                decoration: const InputDecoration(labelText: 'الحلقة'),
-                items: _sections
-                    .map((s) => DropdownMenuItem(value: s, child: Text(s)))
-                    .toList(),
-                onChanged: (v) => setState(() => _selectedSection = v),
-                validator: (v) => v == null ? 'اختر الحلقة' : null,
-              ),
             const SizedBox(height: 12),
             TextFormField(
               controller: _phoneCtrl,
@@ -427,7 +471,7 @@ class _BranchDetailPageState extends State<BranchDetailPage> {
             ),
             const SizedBox(height: 12),
             DropdownButtonFormField<String>(
-              value: _gender,
+              initialValue: _gender,
               decoration: const InputDecoration(labelText: 'الجنس'),
               items: const [
                 DropdownMenuItem(value: 'ذكر', child: Text('ذكر')),

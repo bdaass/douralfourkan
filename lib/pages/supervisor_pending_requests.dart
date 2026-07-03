@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 
 import '../common_functions.dart';
+import '../dashboard_content_service.dart';
 import '../dashboard_registration_service.dart';
 import '../student_request_service.dart';
 import '../web.dart';
@@ -114,7 +115,7 @@ class _SupervisorPendingRequestsPageState
   Widget build(BuildContext context) {
     return ResponsiveScaffold(
       body: DefaultTabController(
-        length: 2,
+        length: 3,
         child: Scaffold(
           appBar: AppBar(
             title: const Text('الطلبات'),
@@ -124,8 +125,10 @@ class _SupervisorPendingRequestsPageState
               labelColor: Colors.white,
               unselectedLabelColor: Colors.white70,
               indicatorColor: Colors.white,
+              isScrollable: true,
               tabs: [
                 Tab(text: 'طلاب'),
+                Tab(text: 'تسجيل'),
                 Tab(text: 'إدارية'),
               ],
             ),
@@ -133,6 +136,7 @@ class _SupervisorPendingRequestsPageState
           body: TabBarView(
             children: [
               _buildStudentRequestsTab(),
+              _buildRegistrationRequestsTab(),
               _buildAdminRequestsTab(),
             ],
           ),
@@ -182,6 +186,59 @@ class _SupervisorPendingRequestsPageState
             final request = requests[index];
             return _buildRequestCard(request);
           },
+        );
+      },
+    );
+  }
+
+  Widget _buildRegistrationRequestsTab() {
+    return StreamBuilder<List<DashboardRegistration>>(
+      stream: DashboardRegistrationService.watchPendingRegistrationsForBranch(
+        widget.branch,
+      ),
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return const Center(child: CircularProgressIndicator());
+        }
+
+        if (snapshot.hasError) {
+          return const Center(
+            child: Padding(
+              padding: EdgeInsets.all(24),
+              child: Text(
+                'تعذر تحميل طلبات التسجيل',
+                textAlign: TextAlign.center,
+              ),
+            ),
+          );
+        }
+
+        final requests = snapshot.data ?? [];
+        if (requests.isEmpty) {
+          return const Center(
+            child: Padding(
+              padding: EdgeInsets.all(24),
+              child: Text(
+                'لا توجد طلبات تسجيل بانتظار تحديد الحلقة',
+                style: TextStyle(fontSize: 18),
+                textAlign: TextAlign.center,
+              ),
+            ),
+          );
+        }
+
+        return ListView.builder(
+          padding: const EdgeInsets.all(12),
+          itemCount: requests.length,
+          itemBuilder: (context, index) =>
+              _RegistrationApprovalCard(
+            registration: requests[index],
+            branch: widget.branch,
+            supervisorName: widget.supervisorName,
+            processingId: _processingId,
+            onProcessing: (id) => setState(() => _processingId = id),
+            onDone: () => setState(() => _processingId = null),
+          ),
         );
       },
     );
@@ -454,6 +511,160 @@ class _SupervisorPendingRequestsPageState
             ],
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _RegistrationApprovalCard extends StatefulWidget {
+  final DashboardRegistration registration;
+  final String branch;
+  final String supervisorName;
+  final String? processingId;
+  final ValueChanged<String> onProcessing;
+  final VoidCallback onDone;
+
+  const _RegistrationApprovalCard({
+    required this.registration,
+    required this.branch,
+    required this.supervisorName,
+    required this.processingId,
+    required this.onProcessing,
+    required this.onDone,
+  });
+
+  @override
+  State<_RegistrationApprovalCard> createState() =>
+      _RegistrationApprovalCardState();
+}
+
+class _RegistrationApprovalCardState extends State<_RegistrationApprovalCard> {
+  List<String> _sections = [];
+  String? _selectedSection;
+  bool _loadingSections = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadSections();
+  }
+
+  Future<void> _loadSections() async {
+    final sections =
+        await DashboardContentService.fetchSectionsForBranch(widget.branch);
+    if (!mounted) return;
+    setState(() {
+      _sections = sections;
+      _selectedSection = sections.isNotEmpty ? sections.first : null;
+      _loadingSections = false;
+    });
+  }
+
+  Future<void> _approve() async {
+    if (_selectedSection == null) {
+      showToast('اختر الحلقة');
+      return;
+    }
+    widget.onProcessing(widget.registration.id);
+    try {
+      final error =
+          await DashboardRegistrationService.supervisorApproveRegistration(
+        reg: widget.registration,
+        section: _selectedSection!,
+        supervisorName: widget.supervisorName,
+      );
+      if (error != null) {
+        showToast(error);
+      } else {
+        showToast('تمت الموافقة وإضافة الطلب لقائمة الطلاب');
+      }
+    } catch (e) {
+      showToast('خطأ: $e');
+    } finally {
+      widget.onDone();
+    }
+  }
+
+  Future<void> _reject() async {
+    widget.onProcessing(widget.registration.id);
+    try {
+      await DashboardRegistrationService.rejectRegistration(
+        widget.registration.id,
+      );
+      showToast('تم رفض الطلب');
+    } catch (e) {
+      showToast('خطأ: $e');
+    } finally {
+      widget.onDone();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final reg = widget.registration;
+    final isProcessing = widget.processingId == reg.id;
+
+    return Card(
+      elevation: 3,
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              reg.studentName,
+              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+            ),
+            const Divider(),
+            Text('الهاتف: ${reg.phone}'),
+            Text('تاريخ الميلاد: ${reg.birthday}'),
+            Text('الجنس: ${reg.gender}'),
+            const SizedBox(height: 12),
+            if (_loadingSections)
+              const Center(child: CircularProgressIndicator())
+            else if (_sections.isEmpty)
+              const Text('لا توجد حلقات في هذا الفرع')
+            else
+              DropdownButtonFormField<String>(
+                initialValue: _selectedSection,
+                decoration: const InputDecoration(labelText: 'اختر الحلقة'),
+                items: _sections
+                    .map((s) => DropdownMenuItem(value: s, child: Text(s)))
+                    .toList(),
+                onChanged: (v) => setState(() => _selectedSection = v),
+              ),
+            const SizedBox(height: 16),
+            if (isProcessing)
+              const Center(child: CircularProgressIndicator())
+            else
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: _reject,
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: Colors.red,
+                        side: const BorderSide(color: Colors.red),
+                      ),
+                      child: const Text('رفض'),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: ElevatedButton(
+                      onPressed: _sections.isEmpty ? null : _approve,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF00796B),
+                        foregroundColor: Colors.white,
+                      ),
+                      child: const Text('موافقة'),
+                    ),
+                  ),
+                ],
+              ),
+          ],
+        ),
       ),
     );
   }

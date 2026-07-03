@@ -5,6 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../app_theme.dart';
 import '../dashboard_content_service.dart';
+import '../news_image_service.dart';
 import '../common_functions.dart';
 import '../static_classes.dart';
 import '../responsive_layout.dart';
@@ -137,6 +138,11 @@ class _DashboardPageState extends State<DashboardPage> {
       'حذف الخبر "${item.title}"؟',
     );
     if (!confirmed) return;
+    if (item.imageStoragePaths.isNotEmpty) {
+      await NewsImageService.deleteNewsImages(item.imageStoragePaths);
+    } else {
+      await NewsImageService.deleteNewsFolder(item.id!);
+    }
     await DashboardContentService.deleteNews(item.id!);
     _reloadContent();
   }
@@ -182,12 +188,13 @@ class _DashboardPageState extends State<DashboardPage> {
                 }
 
                 final content = snapshot.data ??
-                    DashboardContent(
-                      huffaz: defaultHuffazList,
-                      news: defaultNewsList,
-                      branches: const [],
+                    const DashboardContent(
+                      huffaz: [],
+                      news: [],
+                      branches: [],
+                      branchProfiles: {},
                       about: defaultAboutInfo,
-                      stats: const DashboardStats(),
+                      stats: DashboardStats(),
                     );
 
                 return CustomScrollView(
@@ -251,7 +258,7 @@ class _DashboardPageState extends State<DashboardPage> {
         SizedBox(height: context.responsive.sp(28, tablet: 32)),
         _buildNewsSection(context, content.news),
         const SizedBox(height: 28),
-        _buildBranchesSection(context, content.branches),
+        _buildBranchesSection(context, content.branches, content.branchProfiles),
         const SizedBox(height: 28),
         _buildHuffazSection(context, content.huffaz, content.branches),
         const SizedBox(height: 28),
@@ -273,7 +280,7 @@ class _DashboardPageState extends State<DashboardPage> {
         SizedBox(height: r.sp(36, desktop: 48)),
         _buildNewsSection(context, content.news),
         SizedBox(height: r.sp(36, desktop: 48)),
-        _buildBranchesSection(context, content.branches),
+        _buildBranchesSection(context, content.branches, content.branchProfiles),
         SizedBox(height: r.sp(36, desktop: 48)),
         _buildHuffazSection(context, content.huffaz, content.branches),
         SizedBox(height: r.sp(36, desktop: 48)),
@@ -342,7 +349,7 @@ class _DashboardPageState extends State<DashboardPage> {
     return DashboardFoldableSection(
       title: 'من أتمّوا الحفظ',
       icon: Icons.workspace_premium,
-      initiallyExpanded: true,
+      initiallyExpanded: false,
       trailing: _isContentAdmin
           ? IconButton(
               tooltip: 'إضافة حافظ',
@@ -365,7 +372,7 @@ class _DashboardPageState extends State<DashboardPage> {
           ),
           SizedBox(height: r.sp(16, desktop: 20)),
           if (huffaz.isEmpty)
-            _emptyCard(context, 'لا توجد بيانات حالياً')
+            _emptyCard(context, 'لا توجد بيانات في القائمة')
           else
             ListView.separated(
               shrinkWrap: true,
@@ -562,7 +569,7 @@ class _DashboardPageState extends State<DashboardPage> {
         ),
         SizedBox(height: r.sp(16, desktop: 20)),
         if (news.isEmpty)
-          _emptyCard(context, 'لا توجد أخبار حالياً')
+          _emptyCard(context, 'لا توجد بيانات في القائمة')
         else
           ...news.map((item) => _newsCard(context, item)),
       ],
@@ -657,6 +664,25 @@ class _DashboardPageState extends State<DashboardPage> {
               ],
             ),
             const SizedBox(height: 12),
+            if (item.imageUrls.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              SizedBox(
+                height: r.sp(140, desktop: 160),
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  itemCount: item.imageUrls.length,
+                  separatorBuilder: (_, __) => const SizedBox(width: 8),
+                  itemBuilder: (_, i) => ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: Image.network(
+                      item.imageUrls[i],
+                      width: r.sp(180, desktop: 220),
+                      fit: BoxFit.cover,
+                    ),
+                  ),
+                ),
+              ),
+            ],
             Text(
               item.body,
               style: TextStyle(
@@ -695,13 +721,17 @@ class _DashboardPageState extends State<DashboardPage> {
     return card;
   }
 
-  Widget _buildBranchesSection(BuildContext context, List<String> branches) {
+  Widget _buildBranchesSection(
+    BuildContext context,
+    List<String> branches,
+    Map<String, BranchProfile> profiles,
+  ) {
     final r = context.responsive;
 
     return DashboardFoldableSection(
       title: 'فروع الدور',
       icon: Icons.location_city,
-      initiallyExpanded: true,
+      initiallyExpanded: false,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -720,13 +750,23 @@ class _DashboardPageState extends State<DashboardPage> {
               style: TextStyle(fontSize: r.sp(14, desktop: 15)),
             )
           else
-            ...branches.map((branch) => _branchTile(context, branch)),
+            ...branches.map(
+              (branch) => _branchTile(
+                context,
+                branch,
+                profiles[branch],
+              ),
+            ),
         ],
       ),
     );
   }
 
-  Widget _branchTile(BuildContext context, String branch) {
+  Widget _branchTile(
+    BuildContext context,
+    String branch,
+    BranchProfile? profile,
+  ) {
     final r = context.responsive;
 
     return Padding(
@@ -739,7 +779,10 @@ class _DashboardPageState extends State<DashboardPage> {
             Navigator.push(
               context,
               MaterialPageRoute(
-                builder: (context) => BranchDetailPage(branchName: branch),
+                builder: (context) => BranchDetailPage(
+                  branchName: branch,
+                  initialProfile: profile,
+                ),
               ),
             );
           },

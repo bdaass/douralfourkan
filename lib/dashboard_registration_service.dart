@@ -107,27 +107,31 @@ class DashboardRegistrationService {
 
   static Future<String?> submitPublicRegistration({
     required String branch,
-    required String section,
     required String studentName,
     required String phone,
     required String birthday,
     required String gender,
   }) async {
     if (studentName.trim().isEmpty) return 'الاسم مطلوب';
-    if (section.trim().isEmpty) return 'اختر الحلقة';
     if (phone.trim().isEmpty) return 'رقم الهاتف مطلوب';
     if (birthday.trim().isEmpty) return 'تاريخ الميلاد مطلوب';
 
-    final exists = await StudentRequestService.studentExistsInSection(
-      branch: branch,
-      section: section,
-      studentName: studentName.trim(),
+    final duplicate = await _registrations
+        .where('branch', isEqualTo: branch)
+        .where('status', whereIn: ['pending_admin', 'pending_supervisor'])
+        .get();
+    final nameTaken = duplicate.docs.any(
+      (doc) =>
+          (doc.data()['studentName']?.toString() ?? '').trim() ==
+          studentName.trim(),
     );
-    if (exists) return 'يوجد طالب بهذا الاسم في الحلقة';
+    if (nameTaken) {
+      return 'يوجد طلب تسجيل معلّق بهذا الاسم';
+    }
 
     await _registrations.add({
       'branch': branch,
-      'section': section,
+      'section': '',
       'studentName': studentName.trim(),
       'phone': phone.trim(),
       'birthday': birthday.trim(),
@@ -149,11 +153,45 @@ class DashboardRegistrationService {
         );
   }
 
+  static Stream<List<DashboardRegistration>> watchPendingRegistrationsForBranch(
+    String branch,
+  ) {
+    return _registrations
+        .where('status', isEqualTo: 'pending_supervisor')
+        .where('branch', isEqualTo: branch)
+        .orderBy('requestedAt', descending: true)
+        .limit(30)
+        .snapshots()
+        .map((snap) => snap.docs.map(DashboardRegistration.fromDoc).toList());
+  }
+
   static Future<String?> approveRegistration(DashboardRegistration reg) async {
-    final teacherName = await _defaultTeacherForSection(reg.branch, reg.section);
+    await _registrations.doc(reg.id).update({
+      'status': 'pending_supervisor',
+      'reviewedAt': firestore.FieldValue.serverTimestamp(),
+    });
+    return null;
+  }
+
+  static Future<String?> supervisorApproveRegistration({
+    required DashboardRegistration reg,
+    required String section,
+    required String supervisorName,
+  }) async {
+    if (section.trim().isEmpty) return 'اختر الحلقة';
+
+    final exists = await StudentRequestService.studentExistsInSection(
+      branch: reg.branch,
+      section: section,
+      studentName: reg.studentName,
+    );
+    if (exists) return 'يوجد طالب بهذا الاسم في الحلقة';
+
+    final teacherName =
+        await _defaultTeacherForSection(reg.branch, section.trim());
     final error = await StudentRequestService.submitAddRequest(
       branch: reg.branch,
-      section: reg.section,
+      section: section.trim(),
       teacherName: teacherName,
       studentName: reg.studentName,
       phone: reg.phone,
@@ -163,8 +201,10 @@ class DashboardRegistrationService {
     if (error != null) return error;
 
     await _registrations.doc(reg.id).update({
-      'status': 'sent_to_supervisor',
-      'reviewedAt': firestore.FieldValue.serverTimestamp(),
+      'status': 'approved',
+      'section': section.trim(),
+      'supervisorName': supervisorName,
+      'supervisorApprovedAt': firestore.FieldValue.serverTimestamp(),
     });
     return null;
   }

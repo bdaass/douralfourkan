@@ -1,7 +1,10 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../app_theme.dart';
 import '../dashboard_content_service.dart';
+import '../news_image_service.dart';
 
 class DashboardContentEditor {
   static Future<bool> confirmDelete(BuildContext context, String message) async {
@@ -149,83 +152,222 @@ class DashboardContentEditor {
       text: existing?.date ?? DateTime.now().toIso8601String().split('T').first,
     );
     final formKey = GlobalKey<FormState>();
+    var imageUrls = List<String>.from(existing?.imageUrls ?? []);
+    var storagePaths = List<String>.from(existing?.imageStoragePaths ?? []);
+    var uploading = false;
+    String? draftNewsId = existing?.id;
 
     final saved = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(existing == null ? 'إضافة خبر' : 'تعديل الخبر'),
-        content: SizedBox(
-          width: 400,
-          child: Form(
-            key: formKey,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  TextFormField(
-                    controller: titleController,
-                    decoration: const InputDecoration(labelText: 'العنوان'),
-                    validator: (v) =>
-                        v == null || v.trim().isEmpty ? 'أدخل العنوان' : null,
-                  ),
-                  const SizedBox(height: 12),
-                  TextFormField(
-                    controller: dateController,
-                    decoration: const InputDecoration(
-                      labelText: 'التاريخ (YYYY-MM-DD)',
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: Text(existing == null ? 'إضافة خبر' : 'تعديل الخبر'),
+          content: SizedBox(
+            width: 420,
+            child: Form(
+              key: formKey,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TextFormField(
+                      controller: titleController,
+                      decoration: const InputDecoration(labelText: 'العنوان'),
+                      validator: (v) =>
+                          v == null || v.trim().isEmpty ? 'أدخل العنوان' : null,
                     ),
-                    validator: (v) =>
-                        v == null || v.trim().isEmpty ? 'أدخل التاريخ' : null,
-                  ),
-                  const SizedBox(height: 12),
-                  TextFormField(
-                    controller: bodyController,
-                    decoration: const InputDecoration(labelText: 'النص'),
-                    maxLines: 4,
-                    validator: (v) =>
-                        v == null || v.trim().isEmpty ? 'أدخل النص' : null,
-                  ),
-                ],
+                    const SizedBox(height: 12),
+                    TextFormField(
+                      controller: dateController,
+                      decoration: const InputDecoration(
+                        labelText: 'التاريخ (YYYY-MM-DD)',
+                      ),
+                      validator: (v) =>
+                          v == null || v.trim().isEmpty ? 'أدخل التاريخ' : null,
+                    ),
+                    const SizedBox(height: 12),
+                    TextFormField(
+                      controller: bodyController,
+                      decoration: const InputDecoration(labelText: 'النص'),
+                      maxLines: 4,
+                      validator: (v) =>
+                          v == null || v.trim().isEmpty ? 'أدخل النص' : null,
+                    ),
+                    if (!kIsWeb) ...[
+                      const SizedBox(height: 16),
+                      OutlinedButton.icon(
+                        onPressed: uploading
+                            ? null
+                            : () async {
+                                final source =
+                                    await NewsImageService.askImageSource(ctx);
+                                if (source == null) return;
+                                setDialogState(() => uploading = true);
+                                try {
+                                  draftNewsId ??= await DashboardContentService.addNews(
+                                    title: titleController.text.trim().isEmpty
+                                        ? 'مسودة'
+                                        : titleController.text.trim(),
+                                    body: bodyController.text.trim().isEmpty
+                                        ? ' '
+                                        : bodyController.text.trim(),
+                                    date: dateController.text.trim().isEmpty
+                                        ? DateTime.now()
+                                            .toIso8601String()
+                                            .split('T')
+                                            .first
+                                        : dateController.text.trim(),
+                                  );
+                                  final uploaded =
+                                      await NewsImageService.pickAndUploadNewsImages(
+                                    newsId: draftNewsId!,
+                                    source: source,
+                                    allowMultiple: source == ImageSource.gallery,
+                                  );
+                                  imageUrls = [...imageUrls, ...uploaded.urls];
+                                  storagePaths = [
+                                    ...storagePaths,
+                                    ...uploaded.paths,
+                                  ];
+                                  await DashboardContentService.updateNews(
+                                    draftNewsId!,
+                                    title: titleController.text.trim().isEmpty
+                                        ? 'مسودة'
+                                        : titleController.text.trim(),
+                                    body: bodyController.text.trim().isEmpty
+                                        ? ' '
+                                        : bodyController.text.trim(),
+                                    date: dateController.text.trim().isEmpty
+                                        ? DateTime.now()
+                                            .toIso8601String()
+                                            .split('T')
+                                            .first
+                                        : dateController.text.trim(),
+                                    imageUrls: imageUrls,
+                                    imageStoragePaths: storagePaths,
+                                  );
+                                } catch (e) {
+                                  if (ctx.mounted) {
+                                    ScaffoldMessenger.of(ctx).showSnackBar(
+                                      SnackBar(content: Text('خطأ: $e')),
+                                    );
+                                  }
+                                } finally {
+                                  if (ctx.mounted) {
+                                    setDialogState(() => uploading = false);
+                                  }
+                                }
+                              },
+                        icon: uploading
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : const Icon(Icons.add_photo_alternate_outlined),
+                        label: const Text('إضافة صور'),
+                      ),
+                    ],
+                    if (imageUrls.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      SizedBox(
+                        height: 80,
+                        child: ListView.separated(
+                          scrollDirection: Axis.horizontal,
+                          itemCount: imageUrls.length,
+                          separatorBuilder: (_, __) => const SizedBox(width: 8),
+                          itemBuilder: (_, i) => Stack(
+                            children: [
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(8),
+                                child: Image.network(
+                                  imageUrls[i],
+                                  width: 80,
+                                  height: 80,
+                                  fit: BoxFit.cover,
+                                ),
+                              ),
+                              Positioned(
+                                top: 0,
+                                left: 0,
+                                child: IconButton(
+                                  padding: EdgeInsets.zero,
+                                  constraints: const BoxConstraints(),
+                                  icon: const Icon(
+                                    Icons.close,
+                                    color: Colors.red,
+                                    size: 18,
+                                  ),
+                                  onPressed: () async {
+                                    if (i < storagePaths.length) {
+                                      await NewsImageService.deleteNewsImages(
+                                        [storagePaths[i]],
+                                      );
+                                    }
+                                    setDialogState(() {
+                                      imageUrls = List.from(imageUrls)
+                                        ..removeAt(i);
+                                      if (i < storagePaths.length) {
+                                        storagePaths = List.from(storagePaths)
+                                          ..removeAt(i);
+                                      }
+                                    });
+                                  },
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
               ),
             ),
           ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('إلغاء'),
+            ),
+            FilledButton(
+              onPressed: uploading
+                  ? null
+                  : () async {
+                      if (!formKey.currentState!.validate()) return;
+                      try {
+                        if (draftNewsId != null) {
+                          await DashboardContentService.updateNews(
+                            draftNewsId!,
+                            title: titleController.text.trim(),
+                            body: bodyController.text.trim(),
+                            date: dateController.text.trim(),
+                            imageUrls: imageUrls,
+                            imageStoragePaths: storagePaths,
+                          );
+                        } else {
+                          await DashboardContentService.addNews(
+                            title: titleController.text.trim(),
+                            body: bodyController.text.trim(),
+                            date: dateController.text.trim(),
+                            imageUrls: imageUrls,
+                            imageStoragePaths: storagePaths,
+                          );
+                        }
+                        if (ctx.mounted) Navigator.pop(ctx, true);
+                      } catch (e) {
+                        if (ctx.mounted) {
+                          ScaffoldMessenger.of(ctx).showSnackBar(
+                            SnackBar(content: Text('خطأ: $e')),
+                          );
+                        }
+                      }
+                    },
+              style: FilledButton.styleFrom(backgroundColor: AppColors.primary),
+              child: const Text('حفظ'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('إلغاء'),
-          ),
-          FilledButton(
-            onPressed: () async {
-              if (!formKey.currentState!.validate()) return;
-              try {
-                if (existing?.id != null) {
-                  await DashboardContentService.updateNews(
-                    existing!.id!,
-                    title: titleController.text.trim(),
-                    body: bodyController.text.trim(),
-                    date: dateController.text.trim(),
-                  );
-                } else {
-                  await DashboardContentService.addNews(
-                    title: titleController.text.trim(),
-                    body: bodyController.text.trim(),
-                    date: dateController.text.trim(),
-                  );
-                }
-                if (ctx.mounted) Navigator.pop(ctx, true);
-              } catch (e) {
-                if (ctx.mounted) {
-                  ScaffoldMessenger.of(ctx).showSnackBar(
-                    SnackBar(content: Text('خطأ: $e')),
-                  );
-                }
-              }
-            },
-            style: FilledButton.styleFrom(backgroundColor: AppColors.primary),
-            child: const Text('حفظ'),
-          ),
-        ],
       ),
     );
 
@@ -339,7 +481,12 @@ class DashboardContentEditor {
     final locationCtrl = TextEditingController(text: profile.location);
     final phoneCtrl = TextEditingController(text: profile.phone);
     final emailCtrl = TextEditingController(text: profile.email);
-    final startCtrl = TextEditingController(text: profile.startDate);
+    final latCtrl = TextEditingController(
+      text: profile.latitude?.toString() ?? '',
+    );
+    final lngCtrl = TextEditingController(
+      text: profile.longitude?.toString() ?? '',
+    );
     final descCtrl = TextEditingController(text: profile.description ?? '');
     final formKey = GlobalKey<FormState>();
 
@@ -363,8 +510,23 @@ class DashboardContentEditor {
                   ),
                   const SizedBox(height: 12),
                   TextFormField(
-                    controller: startCtrl,
-                    decoration: const InputDecoration(labelText: 'تاريخ الافتتاح'),
+                    controller: latCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'خط العرض (اختياري للخرائط)',
+                    ),
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: lngCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'خط الطول (اختياري للخرائط)',
+                    ),
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
                   ),
                   const SizedBox(height: 12),
                   TextFormField(
@@ -403,10 +565,11 @@ class DashboardContentEditor {
                   location: locationCtrl.text.trim(),
                   phone: phoneCtrl.text.trim(),
                   email: emailCtrl.text.trim(),
-                  startDate: startCtrl.text.trim(),
                   description: descCtrl.text.trim(),
                   storageKey: profile.storageKey,
                   imageUrl: profile.imageUrl,
+                  latitude: double.tryParse(latCtrl.text.trim()),
+                  longitude: double.tryParse(lngCtrl.text.trim()),
                 );
                 if (ctx.mounted) Navigator.pop(ctx, true);
               } catch (e) {
@@ -427,7 +590,8 @@ class DashboardContentEditor {
     locationCtrl.dispose();
     phoneCtrl.dispose();
     emailCtrl.dispose();
-    startCtrl.dispose();
+    latCtrl.dispose();
+    lngCtrl.dispose();
     descCtrl.dispose();
     return saved ?? false;
   }

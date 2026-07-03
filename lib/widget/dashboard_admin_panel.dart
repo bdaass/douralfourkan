@@ -25,7 +25,7 @@ class DashboardAdminPanel extends StatelessWidget {
         DashboardFoldableSection(
           title: 'طلبات التسجيل',
           icon: Icons.person_add_outlined,
-          initiallyExpanded: true,
+          initiallyExpanded: false,
           child: StreamBuilder<List<DashboardRegistration>>(
             stream: DashboardRegistrationService.watchPendingRegistrations(),
             builder: (context, snapshot) {
@@ -80,7 +80,8 @@ class DashboardAdminPanel extends StatelessWidget {
             runSpacing: 4,
             children: [
               _meta(Icons.location_city, reg.branch),
-              _meta(Icons.groups_outlined, reg.section),
+              if (reg.section.isNotEmpty)
+                _meta(Icons.groups_outlined, reg.section),
               _meta(Icons.phone_outlined, reg.phone),
               _meta(Icons.cake_outlined, reg.birthday),
             ],

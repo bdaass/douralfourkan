@@ -333,7 +333,7 @@ class DashboardFoldableSection extends StatefulWidget {
     required this.icon,
     required this.child,
     this.trailing,
-    this.initiallyExpanded = true,
+    this.initiallyExpanded = false,
   });
 
   @override

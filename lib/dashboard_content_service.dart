@@ -67,6 +67,8 @@ class BranchProfile {
   final String phone;
   final String email;
   final String imageAsset;
+  final String? imageUrl;
+  final String? storageKey;
   final String? description;
 
   const BranchProfile({
@@ -76,6 +78,8 @@ class BranchProfile {
     required this.phone,
     required this.email,
     this.imageAsset = 'assets/branches_list.jpg',
+    this.imageUrl,
+    this.storageKey,
     this.description,
   });
 
@@ -87,6 +91,8 @@ class BranchProfile {
       phone: data['phone']?.toString() ?? defaultAboutInfo.phone,
       email: data['email']?.toString() ?? defaultAboutInfo.email,
       imageAsset: data['imageAsset']?.toString() ?? 'assets/branches_list.jpg',
+      imageUrl: data['imageUrl']?.toString(),
+      storageKey: data['storageKey']?.toString(),
       description: data['description']?.toString(),
     );
   }
@@ -98,8 +104,25 @@ class BranchProfile {
       location: 'عكار — لبنان',
       phone: defaultAboutInfo.phone,
       email: defaultAboutInfo.email,
+      storageKey: DashboardContentService.branchStorageKey(name),
     );
   }
+}
+
+class DashboardStats {
+  final int branchCount;
+  final int studentCount;
+  final int huffazCount;
+
+  const DashboardStats({
+    this.branchCount = 0,
+    this.studentCount = 0,
+    this.huffazCount = 0,
+  });
+
+  String get branchLabel => branchCount > 0 ? '+$branchCount' : '—';
+  String get studentLabel => studentCount > 0 ? '+$studentCount' : '—';
+  String get huffazLabel => huffazCount > 0 ? '+$huffazCount' : '—';
 }
 
 class BranchStats {
@@ -135,6 +158,13 @@ class AboutInfo {
       phone: data['phone']?.toString() ?? defaultAboutInfo.phone,
     );
   }
+
+  Map<String, dynamic> toMap() => {
+        'title': title,
+        'description': description,
+        'email': email,
+        'phone': phone,
+      };
 }
 
 class DashboardContent {
@@ -142,12 +172,14 @@ class DashboardContent {
   final List<NewsItem> news;
   final List<String> branches;
   final AboutInfo about;
+  final DashboardStats stats;
 
   const DashboardContent({
     required this.huffaz,
     required this.news,
     required this.branches,
     required this.about,
+    required this.stats,
   });
 }
 
@@ -189,11 +221,13 @@ const List<NewsItem> defaultNewsList = [
 
 class DashboardContentService {
   static Future<DashboardContent> load() async {
+    final branchesFuture = fetchBranchesData();
     final results = await Future.wait([
       _fetchHuffaz(),
       _fetchNews(),
-      fetchBranchesData(),
+      branchesFuture,
       _fetchAbout(),
+      _fetchStats(branchesFuture),
     ]);
 
     return DashboardContent(
@@ -201,7 +235,88 @@ class DashboardContentService {
       news: results[1] as List<NewsItem>,
       branches: results[2] as List<String>,
       about: results[3] as AboutInfo,
+      stats: results[4] as DashboardStats,
     );
+  }
+
+  static Future<DashboardStats> _fetchStats(
+    Future<List<String>> branchesFuture,
+  ) async {
+    try {
+      final branches = await branchesFuture;
+      final counts = await Future.wait([
+        firestore.FirebaseFirestore.instance
+            .collectionGroup('students')
+            .count()
+            .get(),
+        firestore.FirebaseFirestore.instance
+            .collection('dashboard_huffaz')
+            .count()
+            .get(),
+      ]);
+      return DashboardStats(
+        branchCount: branches.length,
+        studentCount: counts[0].count ?? 0,
+        huffazCount: counts[1].count ?? 0,
+      );
+    } catch (_) {
+      final branches = await branchesFuture;
+      return DashboardStats(branchCount: branches.length);
+    }
+  }
+
+  static String _branchDocId(String branchName) =>
+      branchName.replaceAll('/', '_').trim();
+
+  static String branchStorageKey(String branchName, {String? stored}) {
+    if (stored != null && stored.isNotEmpty) return stored;
+    return _branchDocId(branchName).toLowerCase();
+  }
+
+  static Future<List<String>> fetchSectionsForBranch(String branchName) async {
+    try {
+      final snap = await firestore.FirebaseFirestore.instance
+          .collection('branches')
+          .doc(branchName)
+          .collection('sections')
+          .get();
+      return snap.docs.map((d) => d.id).toList()..sort();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  static Future<void> saveBranchProfile(
+    String branchName, {
+    required String location,
+    required String phone,
+    required String email,
+    String? startDate,
+    String? description,
+    String? storageKey,
+    String? imageUrl,
+  }) async {
+    await firestore.FirebaseFirestore.instance
+        .collection('dashboard_branches')
+        .doc(_branchDocId(branchName))
+        .set({
+      'name': branchName,
+      'location': location,
+      'phone': phone,
+      'email': email,
+      if (startDate != null) 'startDate': startDate,
+      if (description != null) 'description': description,
+      if (storageKey != null) 'storageKey': storageKey,
+      if (imageUrl != null) 'imageUrl': imageUrl,
+      'updatedAt': firestore.FieldValue.serverTimestamp(),
+    }, firestore.SetOptions(merge: true));
+  }
+
+  static Future<void> updateAbout(AboutInfo about) async {
+    await firestore.FirebaseFirestore.instance
+        .collection('dashboard_about')
+        .doc('info')
+        .set(about.toMap(), firestore.SetOptions(merge: true));
   }
 
   static Future<List<HuffazEntry>> _fetchHuffaz() async {
@@ -310,9 +425,6 @@ class DashboardContentService {
         .doc(id)
         .delete();
   }
-
-  static String _branchDocId(String branchName) =>
-      branchName.replaceAll('/', '_').trim();
 
   static Future<BranchProfile> fetchBranchProfile(String branchName) async {
     try {

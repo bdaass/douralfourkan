@@ -1,9 +1,15 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../app_theme.dart';
+import '../branch_image_service.dart';
 import '../dashboard_content_service.dart';
+import '../dashboard_registration_service.dart';
 import '../responsive_layout.dart';
+import '../static_classes.dart';
+import '../widget/dashboard_content_editor.dart';
 
 class BranchDetailPage extends StatefulWidget {
   final String branchName;
@@ -16,11 +22,40 @@ class BranchDetailPage extends StatefulWidget {
 
 class _BranchDetailPageState extends State<BranchDetailPage> {
   late Future<({BranchProfile profile, BranchStats stats})> _dataFuture;
+  bool _isAdmin = false;
+  bool _uploadingImage = false;
+  List<String> _sections = [];
+  String? _selectedSection;
+  String _gender = 'ذكر';
+  bool _submitting = false;
+
+  final _nameCtrl = TextEditingController();
+  final _phoneCtrl = TextEditingController();
+  final _birthdayCtrl = TextEditingController();
+  final _formKey = GlobalKey<FormState>();
 
   @override
   void initState() {
     super.initState();
+    _isAdmin = globalcurrentusertype == 'admin';
+    _loadAdminSession();
     _load();
+    _loadSections();
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _phoneCtrl.dispose();
+    _birthdayCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadAdminSession() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (prefs.getString('userType') == 'admin' && mounted) {
+      setState(() => _isAdmin = true);
+    }
   }
 
   void _load() {
@@ -33,8 +68,132 @@ class _BranchDetailPageState extends State<BranchDetailPage> {
         ));
   }
 
+  Future<void> _reload() async {
+    setState(_load);
+    await _loadSections();
+  }
+
+  Future<void> _loadSections() async {
+    final sections =
+        await DashboardContentService.fetchSectionsForBranch(widget.branchName);
+    if (!mounted) return;
+    setState(() {
+      _sections = sections;
+      _selectedSection = sections.isNotEmpty ? sections.first : null;
+    });
+  }
+
   Future<void> _launch(Uri uri) async {
     if (await canLaunchUrl(uri)) await launchUrl(uri);
+  }
+
+  Future<void> _editBranch(BranchProfile profile) async {
+    final saved = await DashboardContentEditor.showBranchDialog(
+      context,
+      branchName: widget.branchName,
+      existing: profile,
+    );
+    if (saved) _reload();
+  }
+
+  Future<void> _changeImage() async {
+    if (kIsWeb) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('رفع الصور متاح على الهاتف فقط')),
+      );
+      return;
+    }
+
+    final source = await BranchImageService.askImageSource(context);
+    if (source == null) return;
+
+    setState(() => _uploadingImage = true);
+    try {
+      final url = await BranchImageService.pickAndUploadBranchImage(
+        branchName: widget.branchName,
+        source: source,
+      );
+      if (url == null) return;
+
+      final profile =
+          await DashboardContentService.fetchBranchProfile(widget.branchName);
+      final storageKey =
+          DashboardContentService.branchStorageKey(widget.branchName);
+      await DashboardContentService.saveBranchProfile(
+        widget.branchName,
+        location: profile.location,
+        phone: profile.phone,
+        email: profile.email,
+        startDate: profile.startDate,
+        description: profile.description,
+        storageKey: storageKey,
+        imageUrl: url,
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('تم تحديث صورة الفرع')),
+        );
+        _reload();
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('خطأ: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _uploadingImage = false);
+    }
+  }
+
+  Future<void> _submitRegistration() async {
+    if (!_formKey.currentState!.validate()) return;
+    if (_selectedSection == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('لا توجد حلقات في هذا الفرع')),
+      );
+      return;
+    }
+
+    setState(() => _submitting = true);
+    final error = await DashboardRegistrationService.submitPublicRegistration(
+      branch: widget.branchName,
+      section: _selectedSection!,
+      studentName: _nameCtrl.text.trim(),
+      phone: _phoneCtrl.text.trim(),
+      birthday: _birthdayCtrl.text.trim(),
+      gender: _gender,
+    );
+    if (!mounted) return;
+    setState(() => _submitting = false);
+
+    if (error != null) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error)));
+      return;
+    }
+
+    _nameCtrl.clear();
+    _phoneCtrl.clear();
+    _birthdayCtrl.clear();
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('تم إرسال طلب التسجيل — سيتم مراجعته من الإدارة'),
+      ),
+    );
+  }
+
+  Widget _heroImage(BranchProfile profile) {
+    if (profile.imageUrl != null && profile.imageUrl!.isNotEmpty) {
+      return Image.network(
+        profile.imageUrl!,
+        fit: BoxFit.cover,
+        errorBuilder: (_, __, ___) => Image.asset(
+          profile.imageAsset,
+          fit: BoxFit.cover,
+        ),
+      );
+    }
+    return Image.asset(profile.imageAsset, fit: BoxFit.cover);
   }
 
   @override
@@ -55,7 +214,8 @@ class _BranchDetailPageState extends State<BranchDetailPage> {
             }
 
             final data = snapshot.data;
-            final profile = data?.profile ?? BranchProfile.fallback(widget.branchName);
+            final profile =
+                data?.profile ?? BranchProfile.fallback(widget.branchName);
             final stats = data?.stats ?? const BranchStats();
 
             return CustomScrollView(
@@ -65,6 +225,29 @@ class _BranchDetailPageState extends State<BranchDetailPage> {
                   pinned: true,
                   backgroundColor: AppColors.primaryDark,
                   foregroundColor: Colors.white,
+                  actions: [
+                    if (_isAdmin)
+                      IconButton(
+                        tooltip: 'تعديل البيانات',
+                        onPressed: () => _editBranch(profile),
+                        icon: const Icon(Icons.edit_outlined),
+                      ),
+                    if (_isAdmin && !kIsWeb)
+                      IconButton(
+                        tooltip: 'تغيير الصورة',
+                        onPressed: _uploadingImage ? null : _changeImage,
+                        icon: _uploadingImage
+                            ? const SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : const Icon(Icons.photo_camera_outlined),
+                      ),
+                  ],
                   flexibleSpace: FlexibleSpaceBar(
                     title: Text(
                       profile.name,
@@ -76,10 +259,7 @@ class _BranchDetailPageState extends State<BranchDetailPage> {
                     background: Stack(
                       fit: StackFit.expand,
                       children: [
-                        Image.asset(
-                          profile.imageAsset,
-                          fit: BoxFit.cover,
-                        ),
+                        _heroImage(profile),
                         Container(
                           decoration: BoxDecoration(
                             gradient: LinearGradient(
@@ -115,7 +295,7 @@ class _BranchDetailPageState extends State<BranchDetailPage> {
                         _infoCard(
                           context,
                           icon: Icons.location_on_outlined,
-                          title: 'الموقع',
+                          title: 'العنوان',
                           value: profile.location,
                         ),
                         if (profile.description != null &&
@@ -134,6 +314,7 @@ class _BranchDetailPageState extends State<BranchDetailPage> {
                           style: TextStyle(
                             fontWeight: FontWeight.bold,
                             fontSize: r.sp(18, desktop: 20),
+                            color: AppColors.primaryDark,
                           ),
                         ),
                         const SizedBox(height: 12),
@@ -141,15 +322,20 @@ class _BranchDetailPageState extends State<BranchDetailPage> {
                           context,
                           icon: Icons.phone_outlined,
                           label: profile.phone,
-                          onTap: () => _launch(Uri(scheme: 'tel', path: profile.phone)),
+                          onTap: () =>
+                              _launch(Uri(scheme: 'tel', path: profile.phone)),
                         ),
                         const SizedBox(height: 8),
                         _contactTile(
                           context,
                           icon: Icons.email_outlined,
                           label: profile.email,
-                          onTap: () => _launch(Uri(scheme: 'mailto', path: profile.email)),
+                          onTap: () => _launch(
+                            Uri(scheme: 'mailto', path: profile.email),
+                          ),
                         ),
+                        const SizedBox(height: 28),
+                        _registrationForm(context),
                         const SizedBox(height: 32),
                       ],
                     ),
@@ -158,6 +344,116 @@ class _BranchDetailPageState extends State<BranchDetailPage> {
               ],
             );
           },
+        ),
+      ),
+    );
+  }
+
+  Widget _registrationForm(BuildContext context) {
+    final r = context.responsive;
+
+    return Container(
+      padding: EdgeInsets.all(r.sp(18, desktop: 22)),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: Colors.grey.shade200),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.04),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Form(
+        key: _formKey,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.person_add_alt_1, color: AppColors.primary),
+                const SizedBox(width: 8),
+                Text(
+                  'تسجيل طالب جديد',
+                  style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: r.sp(18, desktop: 20),
+                    color: AppColors.primaryDark,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            TextFormField(
+              controller: _nameCtrl,
+              decoration: const InputDecoration(labelText: 'اسم الطالب'),
+              validator: (v) =>
+                  v == null || v.trim().isEmpty ? 'الاسم مطلوب' : null,
+            ),
+            const SizedBox(height: 12),
+            if (_sections.isEmpty)
+              Text(
+                'لا توجد حلقات متاحة حالياً في هذا الفرع',
+                style: TextStyle(color: Colors.grey.shade600),
+              )
+            else
+              DropdownButtonFormField<String>(
+                value: _selectedSection,
+                decoration: const InputDecoration(labelText: 'الحلقة'),
+                items: _sections
+                    .map((s) => DropdownMenuItem(value: s, child: Text(s)))
+                    .toList(),
+                onChanged: (v) => setState(() => _selectedSection = v),
+                validator: (v) => v == null ? 'اختر الحلقة' : null,
+              ),
+            const SizedBox(height: 12),
+            TextFormField(
+              controller: _phoneCtrl,
+              decoration: const InputDecoration(labelText: 'رقم الهاتف'),
+              keyboardType: TextInputType.phone,
+              validator: (v) =>
+                  v == null || v.trim().isEmpty ? 'رقم الهاتف مطلوب' : null,
+            ),
+            const SizedBox(height: 12),
+            TextFormField(
+              controller: _birthdayCtrl,
+              decoration: const InputDecoration(
+                labelText: 'تاريخ الميلاد (YYYY-MM-DD)',
+              ),
+              validator: (v) =>
+                  v == null || v.trim().isEmpty ? 'تاريخ الميلاد مطلوب' : null,
+            ),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<String>(
+              value: _gender,
+              decoration: const InputDecoration(labelText: 'الجنس'),
+              items: const [
+                DropdownMenuItem(value: 'ذكر', child: Text('ذكر')),
+                DropdownMenuItem(value: 'أنثى', child: Text('أنثى')),
+              ],
+              onChanged: (v) => setState(() => _gender = v ?? 'ذكر'),
+            ),
+            const SizedBox(height: 20),
+            FilledButton(
+              onPressed: _submitting ? null : _submitRegistration,
+              style: FilledButton.styleFrom(
+                backgroundColor: AppColors.primary,
+                padding: const EdgeInsets.symmetric(vertical: 14),
+              ),
+              child: _submitting
+                  ? const SizedBox(
+                      height: 22,
+                      width: 22,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Text('إرسال طلب التسجيل'),
+            ),
+          ],
         ),
       ),
     );
@@ -287,6 +583,7 @@ class _BranchDetailPageState extends State<BranchDetailPage> {
                   style: TextStyle(
                     fontWeight: FontWeight.bold,
                     fontSize: r.sp(15, desktop: 16),
+                    color: AppColors.primaryDark,
                   ),
                 ),
                 const SizedBox(height: 6),

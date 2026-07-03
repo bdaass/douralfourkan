@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 
 import '../common_functions.dart';
+import '../dashboard_registration_service.dart';
 import '../student_request_service.dart';
 import '../web.dart';
 
@@ -112,54 +113,177 @@ class _SupervisorPendingRequestsPageState
   @override
   Widget build(BuildContext context) {
     return ResponsiveScaffold(
-      body: Scaffold(
-        appBar: AppBar(
-          title: const Text('طلبات الطلاب'),
-          backgroundColor: const Color(0xFF00796B),
-          foregroundColor: Colors.white,
+      body: DefaultTabController(
+        length: 2,
+        child: Scaffold(
+          appBar: AppBar(
+            title: const Text('الطلبات'),
+            backgroundColor: const Color(0xFF00796B),
+            foregroundColor: Colors.white,
+            bottom: const TabBar(
+              labelColor: Colors.white,
+              unselectedLabelColor: Colors.white70,
+              indicatorColor: Colors.white,
+              tabs: [
+                Tab(text: 'طلاب'),
+                Tab(text: 'إدارية'),
+              ],
+            ),
+          ),
+          body: TabBarView(
+            children: [
+              _buildStudentRequestsTab(),
+              _buildAdminRequestsTab(),
+            ],
+          ),
         ),
-        body: StreamBuilder<List<Map<String, dynamic>>>(
-          stream: StudentRequestService.watchPendingRequests(widget.branch),
-          builder: (context, snapshot) {
-            if (snapshot.connectionState == ConnectionState.waiting) {
-              return const Center(child: CircularProgressIndicator());
-            }
+      ),
+    );
+  }
 
-            if (snapshot.hasError) {
-              return Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Text(
-                    'تعذر تحميل الطلبات.\nقد تحتاج إلى إنشاء فهرس Firestore لهذا الاستعلام.',
-                    textAlign: TextAlign.center,
-                  ),
-                ),
-              );
-            }
+  Widget _buildStudentRequestsTab() {
+    return StreamBuilder<List<Map<String, dynamic>>>(
+      stream: StudentRequestService.watchPendingRequests(widget.branch),
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return const Center(child: CircularProgressIndicator());
+        }
 
-            final requests = snapshot.data ?? [];
-            if (requests.isEmpty) {
-              return const Center(
-                child: Padding(
-                  padding: EdgeInsets.all(24),
-                  child: Text(
-                    'لا توجد طلبات بانتظار الموافقة',
-                    style: TextStyle(fontSize: 18),
-                    textAlign: TextAlign.center,
-                  ),
-                ),
-              );
-            }
+        if (snapshot.hasError) {
+          return Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Text(
+                'تعذر تحميل الطلبات.\nقد تحتاج إلى إنشاء فهرس Firestore لهذا الاستعلام.',
+                textAlign: TextAlign.center,
+              ),
+            ),
+          );
+        }
 
-            return ListView.builder(
-              padding: const EdgeInsets.all(12),
-              itemCount: requests.length,
-              itemBuilder: (context, index) {
-                final request = requests[index];
-                return _buildRequestCard(request);
-              },
-            );
+        final requests = snapshot.data ?? [];
+        if (requests.isEmpty) {
+          return const Center(
+            child: Padding(
+              padding: EdgeInsets.all(24),
+              child: Text(
+                'لا توجد طلبات طلاب بانتظار الموافقة',
+                style: TextStyle(fontSize: 18),
+                textAlign: TextAlign.center,
+              ),
+            ),
+          );
+        }
+
+        return ListView.builder(
+          padding: const EdgeInsets.all(12),
+          itemCount: requests.length,
+          itemBuilder: (context, index) {
+            final request = requests[index];
+            return _buildRequestCard(request);
           },
+        );
+      },
+    );
+  }
+
+  Widget _buildAdminRequestsTab() {
+    return StreamBuilder<List<DashboardAdminRequest>>(
+      stream: DashboardRegistrationService.watchPendingAdminRequestsForBranch(
+        widget.branch,
+      ),
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return const Center(child: CircularProgressIndicator());
+        }
+
+        if (snapshot.hasError) {
+          return const Center(
+            child: Padding(
+              padding: EdgeInsets.all(24),
+              child: Text(
+                'تعذر تحميل الطلبات الإدارية',
+                textAlign: TextAlign.center,
+              ),
+            ),
+          );
+        }
+
+        final requests = snapshot.data ?? [];
+        if (requests.isEmpty) {
+          return const Center(
+            child: Padding(
+              padding: EdgeInsets.all(24),
+              child: Text(
+                'لا توجد طلبات إدارية لهذا الفرع',
+                style: TextStyle(fontSize: 18),
+                textAlign: TextAlign.center,
+              ),
+            ),
+          );
+        }
+
+        return ListView.builder(
+          padding: const EdgeInsets.all(12),
+          itemCount: requests.length,
+          itemBuilder: (context, index) =>
+              _buildAdminRequestCard(requests[index]),
+        );
+      },
+    );
+  }
+
+  Future<void> _acknowledgeAdminRequest(String id) async {
+    setState(() => _processingId = id);
+    try {
+      await DashboardRegistrationService.markAdminRequestHandled(id);
+      showToast('تم تسجيل الطلب كمُعالَج');
+    } catch (e) {
+      showToast('خطأ: $e');
+    } finally {
+      if (mounted) setState(() => _processingId = null);
+    }
+  }
+
+  Widget _buildAdminRequestCard(DashboardAdminRequest request) {
+    final isProcessing = _processingId == request.id;
+
+    return Card(
+      elevation: 3,
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              request.typeLabel,
+              style: const TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            const Divider(),
+            _detailRow('الفرع', request.branch),
+            if (request.section != null)
+              _detailRow('الحلقة', request.section!),
+            if (request.teacherName != null)
+              _detailRow('المعلم', request.teacherName!),
+            if (request.details != null && request.details!.isNotEmpty)
+              _detailRow('ملاحظات', request.details!),
+            const SizedBox(height: 16),
+            if (isProcessing)
+              const Center(child: CircularProgressIndicator())
+            else
+              ElevatedButton(
+                onPressed: () => _acknowledgeAdminRequest(request.id),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF00796B),
+                  foregroundColor: Colors.white,
+                ),
+                child: const Text('تمت المعالجة'),
+              ),
+          ],
         ),
       ),
     );

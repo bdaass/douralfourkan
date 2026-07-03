@@ -152,11 +152,16 @@ class DashboardSiteHeader extends StatelessWidget {
   }
 }
 
-/// Hero section — stacked on phone, side-by-side on desktop.
+/// Hero section with live stats from Firestore.
 class DashboardHeroSection extends StatelessWidget {
   final AboutInfo about;
+  final DashboardStats stats;
 
-  const DashboardHeroSection({super.key, required this.about});
+  const DashboardHeroSection({
+    super.key,
+    required this.about,
+    required this.stats,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -175,10 +180,10 @@ class DashboardHeroSection extends StatelessWidget {
       height: 1.6,
     );
 
-    final stats = [
-      _HeroStatData('15+', 'فرعًا'),
-      _HeroStatData('1500+', 'طالب وطالبة'),
-      _HeroStatData('25', 'حافظًا سنويًا'),
+    final statsRow = [
+      _HeroStatData(stats.branchLabel, 'فرعًا'),
+      _HeroStatData(stats.studentLabel, 'طالب وطالبة'),
+      _HeroStatData(stats.huffazLabel, 'حافظ/حافظة'),
     ];
 
     if (r.isPhone) {
@@ -190,7 +195,7 @@ class DashboardHeroSection extends StatelessWidget {
             const SizedBox(height: 12),
             Text('حفظ وتلاوة القرآن الكريم في عكار - لبنان', style: subtitleStyle),
             const SizedBox(height: 24),
-            Wrap(spacing: 12, runSpacing: 12, children: stats.map(_statChip).toList()),
+            Wrap(spacing: 12, runSpacing: 12, children: statsRow.map(_statChip).toList()),
           ],
         ),
         r: r,
@@ -227,7 +232,7 @@ class DashboardHeroSection extends StatelessWidget {
           Expanded(
             flex: 2,
             child: Row(
-              children: stats
+              children: statsRow
                   .map(
                     (s) => Expanded(
                       child: Padding(
@@ -312,6 +317,99 @@ class _HeroStatData {
   final String value;
   final String label;
   const _HeroStatData(this.value, this.label);
+}
+
+/// Collapsible section with dark title text (not on white-on-white).
+class DashboardFoldableSection extends StatefulWidget {
+  final String title;
+  final IconData icon;
+  final Widget? trailing;
+  final Widget child;
+  final bool initiallyExpanded;
+
+  const DashboardFoldableSection({
+    super.key,
+    required this.title,
+    required this.icon,
+    required this.child,
+    this.trailing,
+    this.initiallyExpanded = true,
+  });
+
+  @override
+  State<DashboardFoldableSection> createState() =>
+      _DashboardFoldableSectionState();
+}
+
+class _DashboardFoldableSectionState extends State<DashboardFoldableSection> {
+  late bool _expanded;
+
+  @override
+  void initState() {
+    super.initState();
+    _expanded = widget.initiallyExpanded;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final r = context.responsive;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Material(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(16),
+          child: InkWell(
+            onTap: () => setState(() => _expanded = !_expanded),
+            borderRadius: BorderRadius.circular(16),
+            child: Container(
+              padding: EdgeInsets.symmetric(
+                horizontal: r.sp(14, desktop: 16),
+                vertical: r.sp(14, desktop: 16),
+              ),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: Colors.grey.shade200),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: AppColors.primary.withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Icon(widget.icon, color: AppColors.primary),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      widget.title,
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: r.sp(18, desktop: 20),
+                        color: AppColors.primaryDark,
+                      ),
+                    ),
+                  ),
+                  if (widget.trailing != null) widget.trailing!,
+                  Icon(
+                    _expanded ? Icons.expand_less : Icons.expand_more,
+                    color: Colors.grey.shade600,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        if (_expanded) ...[
+          const SizedBox(height: 12),
+          widget.child,
+        ],
+      ],
+    );
+  }
 }
 
 /// Section title with icon — responsive sizing.

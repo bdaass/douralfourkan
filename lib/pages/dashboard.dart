@@ -9,6 +9,7 @@ import '../common_functions.dart';
 import '../static_classes.dart';
 import '../responsive_layout.dart';
 import '../web.dart';
+import '../widget/dashboard_admin_panel.dart';
 import '../widget/dashboard_content_editor.dart';
 import '../widget/dashboard_page_layout.dart';
 import 'branch_detail_page.dart';
@@ -110,6 +111,25 @@ class _DashboardPageState extends State<DashboardPage> {
     if (saved) _reloadContent();
   }
 
+  Future<void> _editAbout(AboutInfo about) async {
+    final saved = await DashboardContentEditor.showAboutDialog(
+      context,
+      existing: about,
+    );
+    if (saved) _reloadContent();
+  }
+
+  Future<void> _editBranch(String branch) async {
+    final profile = await DashboardContentService.fetchBranchProfile(branch);
+    if (!mounted) return;
+    final saved = await DashboardContentEditor.showBranchDialog(
+      context,
+      branchName: branch,
+      existing: profile,
+    );
+    if (saved) _reloadContent();
+  }
+
   Future<void> _deleteNews(NewsItem item) async {
     if (item.id == null) return;
     final confirmed = await DashboardContentEditor.confirmDelete(
@@ -167,6 +187,7 @@ class _DashboardPageState extends State<DashboardPage> {
                       news: defaultNewsList,
                       branches: const [],
                       about: defaultAboutInfo,
+                      stats: const DashboardStats(),
                     );
 
                 return CustomScrollView(
@@ -177,8 +198,26 @@ class _DashboardPageState extends State<DashboardPage> {
                       onLogin: _openLogin,
                       onLogout: _adminLogout,
                     ),
-                    if (_isContentAdmin)
+                    if (_isContentAdmin) ...[
                       SliverToBoxAdapter(child: _buildAdminBanner(context)),
+                      SliverToBoxAdapter(
+                        child: Center(
+                          child: ConstrainedBox(
+                            constraints:
+                                BoxConstraints(maxWidth: r.shellMaxWidth),
+                            child: Padding(
+                              padding: EdgeInsets.symmetric(
+                                horizontal: r.horizontalPadding,
+                              ),
+                              child: DashboardAdminPanel(
+                                branches: content.branches,
+                                onChanged: _reloadContent,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                     SliverToBoxAdapter(
                       child: Center(
                         child: ConstrainedBox(
@@ -208,15 +247,17 @@ class _DashboardPageState extends State<DashboardPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        DashboardHeroSection(about: content.about),
+        DashboardHeroSection(about: content.about, stats: content.stats),
         SizedBox(height: context.responsive.sp(28, tablet: 32)),
-        _buildHuffazSection(context, content.huffaz, content.branches),
-        const SizedBox(height: 28),
         _buildNewsSection(context, content.news),
         const SizedBox(height: 28),
         _buildBranchesSection(context, content.branches),
         const SizedBox(height: 28),
+        _buildHuffazSection(context, content.huffaz, content.branches),
+        const SizedBox(height: 28),
         _buildAboutSection(context, content.about),
+        const SizedBox(height: 28),
+        _buildContactsSection(context, content.about),
         const SizedBox(height: 40),
       ],
     );
@@ -228,25 +269,17 @@ class _DashboardPageState extends State<DashboardPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        DashboardHeroSection(about: content.about),
+        DashboardHeroSection(about: content.about, stats: content.stats),
+        SizedBox(height: r.sp(36, desktop: 48)),
+        _buildNewsSection(context, content.news),
+        SizedBox(height: r.sp(36, desktop: 48)),
+        _buildBranchesSection(context, content.branches),
         SizedBox(height: r.sp(36, desktop: 48)),
         _buildHuffazSection(context, content.huffaz, content.branches),
         SizedBox(height: r.sp(36, desktop: 48)),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              flex: 2,
-              child: _buildNewsSection(context, content.news),
-            ),
-            SizedBox(width: r.sp(24, desktop: 32)),
-            Expanded(
-              child: _buildBranchesSection(context, content.branches),
-            ),
-          ],
-        ),
-        SizedBox(height: r.sp(36, desktop: 48)),
         _buildAboutSection(context, content.about),
+        SizedBox(height: r.sp(36, desktop: 48)),
+        _buildContactsSection(context, content.about),
         SizedBox(height: r.sp(48, desktop: 64)),
       ],
     );
@@ -284,7 +317,7 @@ class _DashboardPageState extends State<DashboardPage> {
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
-                  'وضع الإدارة — يمكنك إضافة وتعديل وحذف الحفاظ والأخبار',
+                  'وضع الإدارة — يمكنك تعديل الأخبار والحفاظ والفروع واعتماد التسجيلات',
                   style: TextStyle(
                     color: Colors.grey.shade800,
                     fontWeight: FontWeight.w600,
@@ -306,44 +339,44 @@ class _DashboardPageState extends State<DashboardPage> {
   ) {
     final r = context.responsive;
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        DashboardSectionTitle(
-          title: 'من أتمّوا الحفظ',
-          icon: Icons.workspace_premium,
-          trailing: _isContentAdmin
-              ? IconButton(
-                  tooltip: 'إضافة حافظ',
-                  onPressed: () => _addHuffaz(branches),
-                  icon: const Icon(
-                    Icons.add_circle_outline,
-                    color: AppColors.primary,
-                  ),
-                )
-              : null,
-        ),
-        const SizedBox(height: 8),
-        Text(
-          'قائمة بحفاظ وحافظات الدور الذين أتموا حفظ القرآن الكريم',
-          style: TextStyle(
-            color: Colors.grey.shade600,
-            fontSize: r.sp(14, desktop: 15),
+    return DashboardFoldableSection(
+      title: 'من أتمّوا الحفظ',
+      icon: Icons.workspace_premium,
+      initiallyExpanded: true,
+      trailing: _isContentAdmin
+          ? IconButton(
+              tooltip: 'إضافة حافظ',
+              onPressed: () => _addHuffaz(branches),
+              icon: const Icon(
+                Icons.add_circle_outline,
+                color: AppColors.primary,
+              ),
+            )
+          : null,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'قائمة بحفاظ وحافظات الدور الذين أتموا حفظ القرآن الكريم',
+            style: TextStyle(
+              color: Colors.grey.shade600,
+              fontSize: r.sp(14, desktop: 15),
+            ),
           ),
-        ),
-        SizedBox(height: r.sp(16, desktop: 20)),
-        if (huffaz.isEmpty)
-          _emptyCard(context, 'لا توجد بيانات حالياً')
-        else
-          ListView.separated(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            itemCount: huffaz.length,
-            separatorBuilder: (_, __) => const SizedBox(height: 10),
-            itemBuilder: (context, index) =>
-                _huffazCard(context, huffaz[index], branches),
-          ),
-      ],
+          SizedBox(height: r.sp(16, desktop: 20)),
+          if (huffaz.isEmpty)
+            _emptyCard(context, 'لا توجد بيانات حالياً')
+          else
+            ListView.separated(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              itemCount: huffaz.length,
+              separatorBuilder: (_, __) => const SizedBox(height: 10),
+              itemBuilder: (context, index) =>
+                  _huffazCard(context, huffaz[index], branches),
+            ),
+        ],
+      ),
     );
   }
 
@@ -665,46 +698,31 @@ class _DashboardPageState extends State<DashboardPage> {
   Widget _buildBranchesSection(BuildContext context, List<String> branches) {
     final r = context.responsive;
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const DashboardSectionTitle(
-          title: 'فروع الدور',
-          icon: Icons.location_city,
-        ),
-        SizedBox(height: r.sp(16, desktop: 20)),
-        Card(
-          elevation: 0,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-            side: BorderSide(color: Colors.grey.shade200),
+    return DashboardFoldableSection(
+      title: 'فروع الدور',
+      icon: Icons.location_city,
+      initiallyExpanded: true,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(14),
+            child: Image.asset(
+              AppAssets.branchesMap,
+              height: r.sp(160, desktop: 200),
+              fit: BoxFit.cover,
+            ),
           ),
-          clipBehavior: Clip.antiAlias,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Image.asset(
-                AppAssets.branchesMap,
-                height: r.sp(180, desktop: 220),
-                fit: BoxFit.cover,
-              ),
-              Padding(
-                padding: EdgeInsets.all(r.sp(16, desktop: 20)),
-                child: branches.isEmpty
-                    ? Text(
-                        'جاري تحميل الفروع...',
-                        style: TextStyle(fontSize: r.sp(14, desktop: 15)),
-                      )
-                    : Column(
-                        children: branches
-                            .map((branch) => _branchTile(context, branch))
-                            .toList(),
-                      ),
-              ),
-            ],
-          ),
-        ),
-      ],
+          SizedBox(height: r.sp(14, desktop: 16)),
+          if (branches.isEmpty)
+            Text(
+              'جاري تحميل الفروع...',
+              style: TextStyle(fontSize: r.sp(14, desktop: 15)),
+            )
+          else
+            ...branches.map((branch) => _branchTile(context, branch)),
+        ],
+      ),
     );
   }
 
@@ -763,9 +781,16 @@ class _DashboardPageState extends State<DashboardPage> {
                     style: TextStyle(
                       fontWeight: FontWeight.w600,
                       fontSize: r.sp(15, desktop: 16),
+                      color: AppColors.primaryDark,
                     ),
                   ),
                 ),
+                if (_isContentAdmin)
+                  IconButton(
+                    tooltip: 'تعديل الفرع',
+                    onPressed: () => _editBranch(branch),
+                    icon: Icon(Icons.edit_outlined, color: Colors.grey.shade600),
+                  ),
                 Icon(
                   Icons.arrow_back_ios_new,
                   size: 16,
@@ -793,45 +818,25 @@ class _DashboardPageState extends State<DashboardPage> {
             fontSize: r.sp(15, desktop: 16),
           ),
         ),
-        SizedBox(height: r.sp(24, desktop: 28)),
-        const Divider(),
-        SizedBox(height: r.sp(16, desktop: 20)),
-        Row(
-          children: [
-            Icon(Icons.contact_mail_outlined, color: AppColors.primary),
-            const SizedBox(width: 8),
-            Text(
-              'تواصل معنا',
-              style: TextStyle(
-                fontWeight: FontWeight.bold,
-                fontSize: r.sp(18, desktop: 20),
-              ),
-            ),
-          ],
-        ),
-        SizedBox(height: r.sp(16, desktop: 20)),
-        _contactTile(
-          context,
-          icon: Icons.email_outlined,
-          label: about.email,
-          onTap: () => _launchEmail(about.email),
-        ),
-        const SizedBox(height: 8),
-        _contactTile(
-          context,
-          icon: Icons.phone_outlined,
-          label: about.phone,
-          onTap: () => _launchPhone(about.phone),
-        ),
       ],
     );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const DashboardSectionTitle(
+        DashboardSectionTitle(
           title: 'من نحن',
           icon: Icons.info_outline,
+          trailing: _isContentAdmin
+              ? IconButton(
+                  tooltip: 'تعديل',
+                  onPressed: () => _editAbout(about),
+                  icon: const Icon(
+                    Icons.edit_outlined,
+                    color: AppColors.primary,
+                  ),
+                )
+              : null,
         ),
         SizedBox(height: r.sp(16, desktop: 20)),
         if (r.isPhone)
@@ -875,6 +880,48 @@ class _DashboardPageState extends State<DashboardPage> {
               ),
             ),
           ),
+      ],
+    );
+  }
+
+  Widget _buildContactsSection(BuildContext context, AboutInfo about) {
+    final r = context.responsive;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const DashboardSectionTitle(
+          title: 'تواصل معنا',
+          icon: Icons.contact_mail_outlined,
+        ),
+        SizedBox(height: r.sp(16, desktop: 20)),
+        Card(
+          elevation: 0,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: BorderSide(color: Colors.grey.shade200),
+          ),
+          child: Padding(
+            padding: EdgeInsets.all(r.sp(16, desktop: 20)),
+            child: Column(
+              children: [
+                _contactTile(
+                  context,
+                  icon: Icons.email_outlined,
+                  label: about.email,
+                  onTap: () => _launchEmail(about.email),
+                ),
+                const SizedBox(height: 8),
+                _contactTile(
+                  context,
+                  icon: Icons.phone_outlined,
+                  label: about.phone,
+                  onTap: () => _launchPhone(about.phone),
+                ),
+              ],
+            ),
+          ),
+        ),
       ],
     );
   }

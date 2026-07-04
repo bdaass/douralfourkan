@@ -8,7 +8,7 @@ import '../responsive_layout.dart';
 import 'dashboard_content_editor.dart';
 import 'dashboard_page_layout.dart';
 
-/// الأخبار والنشاطات — horizontal cards, tap for detail, admin CRUD.
+/// Fixed-size image slider — tap opens detail page with title and description.
 class DashboardNewsSection extends StatefulWidget {
   final List<NewsItem> news;
   final bool isAdmin;
@@ -26,20 +26,22 @@ class DashboardNewsSection extends StatefulWidget {
 }
 
 class _DashboardNewsSectionState extends State<DashboardNewsSection> {
+  static const double _slideAspectRatio = 16 / 9;
+
   late final PageController _pageController;
   int _page = 0;
 
   @override
   void initState() {
     super.initState();
-    _pageController = PageController(viewportFraction: 0.9);
+    _pageController = PageController();
   }
 
   @override
   void didUpdateWidget(DashboardNewsSection oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.news.length != oldWidget.news.length && _page >= widget.news.length) {
-      final next = (widget.news.length - 1).clamp(0, 999);
+    if (_page >= widget.news.length && widget.news.isNotEmpty) {
+      final next = widget.news.length - 1;
       _page = next;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (_pageController.hasClients) {
@@ -57,9 +59,7 @@ class _DashboardNewsSectionState extends State<DashboardNewsSection> {
 
   Future<void> _openEditor([NewsItem? existing]) async {
     final saved = await Navigator.of(context).push<bool>(
-      MaterialPageRoute(
-        builder: (_) => NewsEditorPage(existing: existing),
-      ),
+      MaterialPageRoute(builder: (_) => NewsEditorPage(existing: existing)),
     );
     if (!mounted) return;
     if (saved == true) widget.onChanged();
@@ -87,7 +87,6 @@ class _DashboardNewsSectionState extends State<DashboardNewsSection> {
   Widget build(BuildContext context) {
     final r = context.responsive;
     final items = widget.news;
-    final carouselHeight = r.sp(380, desktop: 420);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -106,59 +105,33 @@ class _DashboardNewsSectionState extends State<DashboardNewsSection> {
                 )
               : null,
         ),
-        SizedBox(height: r.sp(16, desktop: 20)),
+        SizedBox(height: r.sp(12, desktop: 16)),
         if (items.isEmpty)
-          _EmptyNewsCard(isAdmin: widget.isAdmin, onAdd: () => _openEditor())
+          AspectRatio(
+            aspectRatio: _slideAspectRatio,
+            child: _EmptyNewsCard(isAdmin: widget.isAdmin, onAdd: () => _openEditor()),
+          )
         else ...[
-          if (items.length > 1)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(
-                    Icons.swipe_rounded,
-                    size: 18,
-                    color: AppColors.primary.withValues(alpha: 0.8),
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    'اسحب للتنقل بين الأخبار',
-                    style: TextStyle(
-                      color: Colors.grey.shade600,
-                      fontSize: r.sp(13, desktop: 14),
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          SizedBox(
-            height: carouselHeight,
-            child: NotificationListener<ScrollNotification>(
-              onNotification: (n) => n.metrics.axis == Axis.horizontal,
-              child: PageView.builder(
-                controller: _pageController,
-                itemCount: items.length,
-                onPageChanged: (i) => setState(() => _page = i),
-                itemBuilder: (context, index) {
-                  final item = items[index];
-                  return Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 6),
-                    child: _NewsCard(
-                      item: item,
-                      isAdmin: widget.isAdmin,
-                      onTap: () => _openDetail(item),
-                      onEdit: () => _openEditor(item),
-                      onDelete: () => _delete(item),
-                    ),
-                  );
-                },
-              ),
+          AspectRatio(
+            aspectRatio: _slideAspectRatio,
+            child: PageView.builder(
+              controller: _pageController,
+              itemCount: items.length,
+              onPageChanged: (i) => setState(() => _page = i),
+              itemBuilder: (context, index) {
+                final item = items[index];
+                return _NewsImageSlide(
+                  item: item,
+                  isAdmin: widget.isAdmin,
+                  onTap: () => _openDetail(item),
+                  onEdit: () => _openEditor(item),
+                  onDelete: () => _delete(item),
+                );
+              },
             ),
           ),
           if (items.length > 1) ...[
-            SizedBox(height: r.sp(16, desktop: 20)),
+            SizedBox(height: r.sp(10, desktop: 12)),
             Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: List.generate(items.length, (i) {
@@ -167,13 +140,13 @@ class _DashboardNewsSectionState extends State<DashboardNewsSection> {
                   duration: const Duration(milliseconds: 280),
                   curve: Curves.easeOutCubic,
                   margin: const EdgeInsets.symmetric(horizontal: 4),
-                  width: active ? 28 : 8,
-                  height: 8,
+                  width: active ? 24 : 7,
+                  height: 7,
                   decoration: BoxDecoration(
                     color: active
                         ? AppColors.primary
-                        : AppColors.primary.withValues(alpha: 0.2),
-                    borderRadius: BorderRadius.circular(8),
+                        : AppColors.primary.withValues(alpha: 0.25),
+                    borderRadius: BorderRadius.circular(7),
                   ),
                 );
               }),
@@ -194,26 +167,19 @@ class _EmptyNewsCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(vertical: 48, horizontal: 24),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(24),
+        borderRadius: BorderRadius.circular(16),
         border: Border.all(color: Colors.grey.shade200),
       ),
       child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(
-            Icons.campaign_outlined,
-            size: 48,
-            color: Colors.grey.shade400,
-          ),
+          Icon(Icons.campaign_outlined, size: 48, color: Colors.grey.shade400),
           const SizedBox(height: 12),
           Text(
             'لا توجد أخبار حالياً',
-            style: TextStyle(
-              color: Colors.grey.shade600,
-              fontSize: 16,
-            ),
+            style: TextStyle(color: Colors.grey.shade600, fontSize: 16),
           ),
           if (isAdmin) ...[
             const SizedBox(height: 16),
@@ -221,9 +187,7 @@ class _EmptyNewsCard extends StatelessWidget {
               onPressed: onAdd,
               icon: const Icon(Icons.add),
               label: const Text('إضافة أول خبر'),
-              style: FilledButton.styleFrom(
-                backgroundColor: AppColors.primary,
-              ),
+              style: FilledButton.styleFrom(backgroundColor: AppColors.primary),
             ),
           ],
         ],
@@ -232,14 +196,15 @@ class _EmptyNewsCard extends StatelessWidget {
   }
 }
 
-class _NewsCard extends StatelessWidget {
+/// Image-only slide inside the fixed viewport.
+class _NewsImageSlide extends StatelessWidget {
   final NewsItem item;
   final bool isAdmin;
   final VoidCallback onTap;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
 
-  const _NewsCard({
+  const _NewsImageSlide({
     required this.item,
     required this.isAdmin,
     required this.onTap,
@@ -249,13 +214,12 @@ class _NewsCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final r = context.responsive;
     final imageUrl = item.imageUrl;
 
     return Material(
-      elevation: 8,
-      shadowColor: AppColors.primary.withValues(alpha: 0.2),
-      borderRadius: BorderRadius.circular(28),
+      elevation: 4,
+      shadowColor: Colors.black26,
+      borderRadius: BorderRadius.circular(16),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
@@ -268,105 +232,59 @@ class _NewsCard extends StatelessWidget {
                 child: Image.network(
                   imageUrl,
                   fit: BoxFit.cover,
+                  width: double.infinity,
+                  height: double.infinity,
                   errorBuilder: (_, __, ___) => _noImage(),
                 ),
               )
             else
               _noImage(),
-            DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    Colors.black.withValues(alpha: 0.1),
-                    Colors.black.withValues(alpha: 0.82),
-                  ],
-                  stops: const [0.4, 1],
-                ),
-              ),
-            ),
-            Positioned(
-              top: 14,
-              right: 14,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.92),
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Text(
-                  item.date,
-                  style: TextStyle(
-                    color: AppColors.primaryDark,
-                    fontSize: r.sp(12, desktop: 13),
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-            ),
             if (isAdmin && item.id != null)
               Positioned(
                 top: 8,
                 left: 8,
-                child: PopupMenuButton<String>(
-                  icon: Container(
-                    padding: const EdgeInsets.all(6),
-                    decoration: BoxDecoration(
-                      color: Colors.black45,
-                      borderRadius: BorderRadius.circular(12),
+                child: Material(
+                  color: Colors.black45,
+                  borderRadius: BorderRadius.circular(10),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: () => _showAdminMenu(context),
+                    child: const Padding(
+                      padding: EdgeInsets.all(6),
+                      child: Icon(Icons.more_vert, color: Colors.white, size: 20),
                     ),
-                    child: const Icon(Icons.more_vert, color: Colors.white, size: 20),
                   ),
-                  color: Colors.white,
-                  onSelected: (v) {
-                    if (v == 'edit') onEdit();
-                    if (v == 'delete') onDelete();
-                  },
-                  itemBuilder: (_) => const [
-                    PopupMenuItem(value: 'edit', child: Text('تعديل')),
-                    PopupMenuItem(value: 'delete', child: Text('حذف')),
-                  ],
                 ),
               ),
-            Positioned(
-              left: 20,
-              right: 20,
-              bottom: 24,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    item.title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.bold,
-                      fontSize: r.sp(20, desktop: 24),
-                      height: 1.3,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      Icon(
-                        Icons.touch_app_outlined,
-                        size: 16,
-                        color: Colors.white.withValues(alpha: 0.85),
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        'اضغط لقراءة التفاصيل',
-                        style: TextStyle(
-                          color: Colors.white.withValues(alpha: 0.85),
-                          fontSize: r.sp(13, desktop: 14),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showAdminMenu(BuildContext context) {
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.edit_outlined),
+              title: const Text('تعديل'),
+              onTap: () {
+                Navigator.pop(ctx);
+                onEdit();
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.delete_outline, color: Colors.red),
+              title: const Text('حذف', style: TextStyle(color: Colors.red)),
+              onTap: () {
+                Navigator.pop(ctx);
+                onDelete();
+              },
             ),
           ],
         ),
@@ -376,11 +294,11 @@ class _NewsCard extends StatelessWidget {
 
   Widget _noImage() {
     return ColoredBox(
-      color: AppColors.primary.withValues(alpha: 0.12),
+      color: AppColors.primary.withValues(alpha: 0.1),
       child: Center(
         child: Icon(
           Icons.image_outlined,
-          size: 64,
+          size: 56,
           color: AppColors.primary.withValues(alpha: 0.35),
         ),
       ),

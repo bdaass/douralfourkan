@@ -1,8 +1,177 @@
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../app_theme.dart';
 import '../dashboard_content_service.dart';
 import '../responsive_layout.dart';
+
+/// Thin top bar — phone and social links (matches the public website).
+class DashboardTopBar extends StatelessWidget {
+  final String phone;
+
+  const DashboardTopBar({super.key, required this.phone});
+
+  static const _facebook = 'https://www.facebook.com/maahadelfourkan';
+  static const _instagram = 'https://www.instagram.com/maahad.alfurqan/';
+
+  Future<void> _open(String url) async {
+    final uri = Uri.parse(url);
+    if (await canLaunchUrl(uri)) await launchUrl(uri);
+  }
+
+  Future<void> _call() async {
+    final uri = Uri(scheme: 'tel', path: phone);
+    if (await canLaunchUrl(uri)) await launchUrl(uri);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final r = context.responsive;
+
+    return Material(
+      color: const Color(0xFF94E9A2),
+      child: SafeArea(
+        bottom: false,
+        child: Center(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: r.shellMaxWidth),
+            child: Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: r.horizontalPadding,
+                vertical: r.sp(6, desktop: 8),
+              ),
+              child: Row(
+                children: [
+                  InkWell(
+                    onTap: _call,
+                    borderRadius: BorderRadius.circular(8),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF09722C),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.phone, color: Colors.white, size: 16),
+                          const SizedBox(width: 6),
+                          Text(
+                            phone,
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w600,
+                              fontSize: r.sp(13, desktop: 14),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const Spacer(),
+                  Text(
+                    'تابعنا',
+                    style: TextStyle(
+                      color: Colors.grey.shade900,
+                      fontSize: r.sp(13, desktop: 14),
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                    onPressed: () => _open(_facebook),
+                    icon: Icon(Icons.facebook, size: r.sp(20, desktop: 22)),
+                  ),
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                    onPressed: () => _open(_instagram),
+                    icon: Icon(Icons.camera_alt_outlined, size: r.sp(20, desktop: 22)),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Compact live-stats row shown under the news slider.
+class DashboardStatsStrip extends StatelessWidget {
+  final DashboardStats stats;
+
+  const DashboardStatsStrip({super.key, required this.stats});
+
+  @override
+  Widget build(BuildContext context) {
+    final r = context.responsive;
+    final items = [
+      (stats.branchCount > 0 ? '${stats.branchCount}' : '18', 'فرعًا'),
+      (stats.studentCount > 0 ? '${stats.studentCount}' : '1500+', 'طالب وطالبة'),
+      (stats.huffazCount > 0 ? '${stats.huffazCount}' : '—', 'حافظ/حافظة'),
+    ];
+
+    return Container(
+      padding: EdgeInsets.symmetric(
+        horizontal: r.sp(12, desktop: 16),
+        vertical: r.sp(14, desktop: 18),
+      ),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Colors.grey.shade200),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.04),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          for (var i = 0; i < items.length; i++) ...[
+            if (i > 0)
+              Container(
+                width: 1,
+                height: 40,
+                color: Colors.grey.shade200,
+              ),
+            Expanded(
+              child: Column(
+                children: [
+                  Text(
+                    items[i].$1,
+                    style: TextStyle(
+                      fontSize: r.sp(22, desktop: 26),
+                      fontWeight: FontWeight.bold,
+                      color: AppColors.primaryDark,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    items[i].$2,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: r.sp(12, desktop: 13),
+                      color: Colors.grey.shade600,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
 
 /// Public site header — compact on phone, full web nav on desktop.
 class DashboardSiteHeader extends StatelessWidget {
@@ -150,173 +319,6 @@ class DashboardSiteHeader extends StatelessWidget {
       ),
     );
   }
-}
-
-/// Hero section with live stats from Firestore.
-class DashboardHeroSection extends StatelessWidget {
-  final AboutInfo about;
-  final DashboardStats stats;
-
-  const DashboardHeroSection({
-    super.key,
-    required this.about,
-    required this.stats,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final r = context.responsive;
-
-    final titleStyle = TextStyle(
-      color: Colors.white,
-      fontSize: r.sp(26, tablet: 30, desktop: 38, wide: 42),
-      fontWeight: FontWeight.bold,
-      height: 1.2,
-    );
-
-    final subtitleStyle = TextStyle(
-      color: Colors.white.withValues(alpha: 0.92),
-      fontSize: r.sp(16, tablet: 17, desktop: 19),
-      height: 1.6,
-    );
-
-    final statsRow = [
-      _HeroStatData(stats.branchLabel, 'فرعًا'),
-      _HeroStatData(stats.studentLabel, 'طالب وطالبة'),
-      _HeroStatData(stats.huffazLabel, 'حافظ/حافظة'),
-    ];
-
-    if (r.isPhone) {
-      return _heroCard(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(about.title, style: titleStyle),
-            const SizedBox(height: 12),
-            Text('حفظ وتلاوة القرآن الكريم في عكار - لبنان', style: subtitleStyle),
-            const SizedBox(height: 24),
-            Wrap(spacing: 12, runSpacing: 12, children: statsRow.map(_statChip).toList()),
-          ],
-        ),
-        r: r,
-      );
-    }
-
-    return _heroCard(
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          Expanded(
-            flex: 3,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(about.title, style: titleStyle),
-                const SizedBox(height: 16),
-                Text(
-                  'حفظ وتلاوة القرآن الكريم في عكار - لبنان',
-                  style: subtitleStyle,
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  'منصة رقمية لمتابعة تقدّم الطلاب وخدمات الدور',
-                  style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.8),
-                    fontSize: r.sp(15, desktop: 16),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 32),
-          Expanded(
-            flex: 2,
-            child: Row(
-              children: statsRow
-                  .map(
-                    (s) => Expanded(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 6),
-                        child: _statChip(s, large: true),
-                      ),
-                    ),
-                  )
-                  .toList(),
-            ),
-          ),
-        ],
-      ),
-      r: r,
-    );
-  }
-
-  Widget _heroCard({required Widget child, required AppResponsive r}) {
-    return Container(
-      margin: EdgeInsets.only(top: r.sp(16, desktop: 32)),
-      padding: EdgeInsets.all(r.sp(28, desktop: 40)),
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          colors: [
-            AppColors.primaryDarker,
-            AppColors.primaryDark,
-            AppColors.primary,
-          ],
-          begin: Alignment.topRight,
-          end: Alignment.bottomLeft,
-        ),
-        borderRadius: BorderRadius.circular(r.sp(20, desktop: 24)),
-        boxShadow: [
-          BoxShadow(
-            color: AppColors.primary.withValues(alpha: 0.28),
-            blurRadius: 28,
-            offset: const Offset(0, 12),
-          ),
-        ],
-      ),
-      child: child,
-    );
-  }
-
-  Widget _statChip(_HeroStatData stat, {bool large = false}) {
-    return Container(
-      padding: EdgeInsets.symmetric(
-        horizontal: large ? 20 : 16,
-        vertical: large ? 18 : 10,
-      ),
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.15),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: Colors.white24),
-      ),
-      child: Column(
-        children: [
-          Text(
-            stat.value,
-            style: TextStyle(
-              color: Colors.white,
-              fontSize: large ? 28 : 22,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            stat.label,
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              color: Colors.white.withValues(alpha: 0.88),
-              fontSize: large ? 14 : 13,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _HeroStatData {
-  final String value;
-  final String label;
-  const _HeroStatData(this.value, this.label);
 }
 
 /// Collapsible section with dark title text (not on white-on-white).

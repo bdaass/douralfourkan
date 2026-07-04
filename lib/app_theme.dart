@@ -19,6 +19,28 @@ class AppAssets {
   static const gradeIcon = 'assets/gradeicon.png';
   static const menuLogo = 'assets/logointaige.png';
   static const branchesMap = 'assets/branches_list.jpg';
+  static const instituteLogo = 'assets/web/logo1.png';
+
+  static const service1 = 'assets/web/service-1.jpg';
+  static const service2 = 'assets/web/service-2.jpg';
+  static const service3 = 'assets/web/service-3.jpg';
+
+  static const donate1 = 'assets/web/donate-1.jpg';
+  static const donate2 = 'assets/web/donate-2.jpg';
+  static const donate3 = 'assets/web/donate-3.jpg';
+  static const donate4 = 'assets/web/donate-4.jpg';
+  static const donate5 = 'assets/web/donate-5.jpg';
+
+  static const galleryImages = [
+    'assets/web/gallery-5.jpg',
+    'assets/web/gallery-1.jpg',
+    'assets/web/gallery-2.jpg',
+    'assets/web/gallery-6.jpg',
+    'assets/web/gallery-7.jpg',
+    'assets/web/gallery-3.jpg',
+    'assets/web/gallery-4.jpg',
+    'assets/web/gallery-8.jpg',
+  ];
 
   static String genderIcon(String? gender) =>
       gender == 'أنثى' ? 'assets/girlicon.png' : 'assets/boyicon.png';

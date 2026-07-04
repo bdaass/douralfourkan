@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../app_theme.dart';
 import '../dashboard_content_service.dart';
@@ -13,6 +12,7 @@ import '../widget/dashboard_admin_panel.dart';
 import '../widget/dashboard_content_editor.dart';
 import '../widget/dashboard_page_layout.dart';
 import '../widget/dashboard_news_section.dart';
+import '../widget/dashboard_web_sections.dart';
 import 'branch_detail_page.dart';
 import 'login.dart';
 
@@ -125,20 +125,6 @@ class _DashboardPageState extends State<DashboardPage> {
     if (saved) _reloadContent();
   }
 
-  Future<void> _launchEmail(String email) async {
-    final uri = Uri(scheme: 'mailto', path: email);
-    if (await canLaunchUrl(uri)) {
-      await launchUrl(uri);
-    }
-  }
-
-  Future<void> _launchPhone(String phone) async {
-    final uri = Uri(scheme: 'tel', path: phone);
-    if (await canLaunchUrl(uri)) {
-      await launchUrl(uri);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final r = context.responsive;
@@ -191,6 +177,9 @@ class _DashboardPageState extends State<DashboardPage> {
 
                 return CustomScrollView(
                   slivers: [
+                    SliverToBoxAdapter(
+                      child: DashboardTopBar(phone: content.about.phone),
+                    ),
                     DashboardSiteHeader(
                       isContentAdmin: _isContentAdmin,
                       adminName: globalcurrentusername,
@@ -225,9 +214,7 @@ class _DashboardPageState extends State<DashboardPage> {
                             padding: EdgeInsets.symmetric(
                               horizontal: r.horizontalPadding,
                             ),
-                            child: r.isPhone
-                                ? _buildMobileContent(context, content)
-                                : _buildDesktopContent(context, content),
+                            child: _buildHomeContent(context, content),
                           ),
                         ),
                       ),
@@ -242,44 +229,29 @@ class _DashboardPageState extends State<DashboardPage> {
     );
   }
 
-  Widget _buildMobileContent(BuildContext context, DashboardContent content) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        DashboardHeroSection(about: content.about, stats: content.stats),
-        SizedBox(height: context.responsive.sp(28, tablet: 32)),
-        _buildNewsSection(context, content.news),
-        const SizedBox(height: 28),
-        _buildBranchesSection(context, content.branches, content.branchProfiles),
-        const SizedBox(height: 28),
-        _buildHuffazSection(context, content.huffaz, content.branches),
-        const SizedBox(height: 28),
-        _buildAboutSection(context, content.about),
-        const SizedBox(height: 28),
-        _buildContactsSection(context, content.about),
-        const SizedBox(height: 40),
-      ],
-    );
-  }
-
-  Widget _buildDesktopContent(BuildContext context, DashboardContent content) {
+  Widget _buildHomeContent(BuildContext context, DashboardContent content) {
     final r = context.responsive;
+    final gap = r.sp(20, desktop: 28);
+    final bottomGap = r.sp(32, desktop: 48);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        DashboardHeroSection(about: content.about, stats: content.stats),
-        SizedBox(height: r.sp(36, desktop: 48)),
+        SizedBox(height: r.sp(12, desktop: 16)),
         _buildNewsSection(context, content.news),
-        SizedBox(height: r.sp(36, desktop: 48)),
+        SizedBox(height: gap),
+        DashboardStatsStrip(stats: content.stats),
+        SizedBox(height: gap),
         _buildBranchesSection(context, content.branches, content.branchProfiles),
-        SizedBox(height: r.sp(36, desktop: 48)),
+        SizedBox(height: gap),
         _buildHuffazSection(context, content.huffaz, content.branches),
-        SizedBox(height: r.sp(36, desktop: 48)),
-        _buildAboutSection(context, content.about),
-        SizedBox(height: r.sp(36, desktop: 48)),
-        _buildContactsSection(context, content.about),
-        SizedBox(height: r.sp(48, desktop: 64)),
+        SizedBox(height: gap),
+        DashboardWebSections(
+          about: content.about,
+          isAdmin: _isContentAdmin,
+          onEditAbout: () => _editAbout(content.about),
+        ),
+        SizedBox(height: bottomGap),
       ],
     );
   }
@@ -668,165 +640,6 @@ class _DashboardPageState extends State<DashboardPage> {
               ],
             ),
           ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildAboutSection(BuildContext context, AboutInfo about) {
-    final r = context.responsive;
-
-    final aboutContent = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          about.description,
-          style: TextStyle(
-            color: Colors.grey.shade800,
-            height: 1.7,
-            fontSize: r.sp(15, desktop: 16),
-          ),
-        ),
-      ],
-    );
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        DashboardSectionTitle(
-          title: 'من نحن',
-          icon: Icons.info_outline,
-          trailing: _isContentAdmin
-              ? IconButton(
-                  tooltip: 'تعديل',
-                  onPressed: () => _editAbout(about),
-                  icon: const Icon(
-                    Icons.edit_outlined,
-                    color: AppColors.primary,
-                  ),
-                )
-              : null,
-        ),
-        SizedBox(height: r.sp(16, desktop: 20)),
-        if (r.isPhone)
-          Card(
-            elevation: 0,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
-              side: BorderSide(color: Colors.grey.shade200),
-            ),
-            child: Padding(
-              padding: EdgeInsets.all(r.sp(20, desktop: 24)),
-              child: aboutContent,
-            ),
-          )
-        else
-          Card(
-            elevation: 0,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
-              side: BorderSide(color: Colors.grey.shade200),
-            ),
-            child: Padding(
-              padding: EdgeInsets.all(r.sp(28, desktop: 32)),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(flex: 3, child: aboutContent),
-                  SizedBox(width: r.sp(32, desktop: 48)),
-                  Expanded(
-                    flex: 2,
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(16),
-                      child: Image.asset(
-                        AppAssets.logo,
-                        fit: BoxFit.contain,
-                        height: r.sp(160, desktop: 200),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-      ],
-    );
-  }
-
-  Widget _buildContactsSection(BuildContext context, AboutInfo about) {
-    final r = context.responsive;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const DashboardSectionTitle(
-          title: 'تواصل معنا',
-          icon: Icons.contact_mail_outlined,
-        ),
-        SizedBox(height: r.sp(16, desktop: 20)),
-        Card(
-          elevation: 0,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-            side: BorderSide(color: Colors.grey.shade200),
-          ),
-          child: Padding(
-            padding: EdgeInsets.all(r.sp(16, desktop: 20)),
-            child: Column(
-              children: [
-                _contactTile(
-                  context,
-                  icon: Icons.email_outlined,
-                  label: about.email,
-                  onTap: () => _launchEmail(about.email),
-                ),
-                const SizedBox(height: 8),
-                _contactTile(
-                  context,
-                  icon: Icons.phone_outlined,
-                  label: about.phone,
-                  onTap: () => _launchPhone(about.phone),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _contactTile(
-    BuildContext context, {
-    required IconData icon,
-    required String label,
-    required VoidCallback onTap,
-  }) {
-    final r = context.responsive;
-
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(12),
-      child: Container(
-        padding: EdgeInsets.symmetric(
-          horizontal: r.sp(12, desktop: 16),
-          vertical: r.sp(12, desktop: 14),
-        ),
-        decoration: BoxDecoration(
-          color: const Color(0xFFF5F7FA),
-          borderRadius: BorderRadius.circular(12),
-        ),
-        child: Row(
-          children: [
-            Icon(icon, color: AppColors.primary, size: r.sp(22, desktop: 24)),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Text(
-                label,
-                style: TextStyle(fontSize: r.sp(15, desktop: 16)),
-              ),
-            ),
-            const Icon(Icons.arrow_back_ios_new, size: 14, color: Colors.grey),
-          ],
         ),
       ),
     );

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../app_theme.dart';
 import '../dashboard_content_service.dart';
 import '../responsive_layout.dart';
+import '../widget/network_image_gallery.dart';
 
 /// Full-screen preview: image, title, date, and description.
 class NewsDetailPage extends StatelessWidget {
@@ -22,7 +23,7 @@ class NewsDetailPage extends StatelessWidget {
         body: CustomScrollView(
           slivers: [
             SliverAppBar(
-              expandedHeight: r.sp(280, desktop: 360),
+              expandedHeight: r.sp(340, desktop: 420),
               pinned: true,
               stretch: true,
               backgroundColor: AppColors.primaryDark,
@@ -33,12 +34,55 @@ class NewsDetailPage extends StatelessWidget {
                   StretchMode.blurBackground,
                 ],
                 background: imageUrl != null
-                    ? Hero(
-                        tag: 'news_image_${item.id ?? item.title}',
-                        child: Image.network(
-                          imageUrl,
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, __, ___) => _imagePlaceholder(),
+                    ? GestureDetector(
+                        onTap: () => NetworkImageGallery.open(
+                          context,
+                          imageUrls: [imageUrl],
+                        ),
+                        child: Hero(
+                          tag: 'news_image_${item.id ?? item.title}',
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              Image.network(
+                                imageUrl,
+                                fit: BoxFit.cover,
+                                errorBuilder: (_, __, ___) => _imagePlaceholder(),
+                              ),
+                              Positioned(
+                                left: 16,
+                                bottom: 16,
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 6,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: Colors.black54,
+                                    borderRadius: BorderRadius.circular(20),
+                                  ),
+                                  child: const Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        Icons.zoom_in_rounded,
+                                        color: Colors.white,
+                                        size: 18,
+                                      ),
+                                      SizedBox(width: 6),
+                                      Text(
+                                        'اضغط لتكبير الصورة',
+                                        style: TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 13,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       )
                     : _imagePlaceholder(),

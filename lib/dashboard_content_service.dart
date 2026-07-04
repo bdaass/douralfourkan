@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart' as firestore;
 
 import 'common_functions.dart';
+import 'news_image_service.dart';
 
 class HuffazEntry {
   final String? id;
@@ -36,41 +37,57 @@ class NewsItem {
   final String title;
   final String body;
   final String date;
-  final List<String> imageUrls;
-  final List<String> imageStoragePaths;
+  final String? imageUrl;
+  final String? imageStoragePath;
 
   const NewsItem({
     this.id,
     required this.title,
     required this.body,
     required this.date,
-    this.imageUrls = const [],
-    this.imageStoragePaths = const [],
+    this.imageUrl,
+    this.imageStoragePath,
   });
 
   factory NewsItem.fromMap(Map<String, dynamic> data, {String? id}) {
-    final urls = data['imageUrls'];
-    final paths = data['imageStoragePaths'];
     return NewsItem(
       id: id,
       title: data['title']?.toString() ?? '',
       body: data['body']?.toString() ?? '',
       date: data['date']?.toString() ?? '',
-      imageUrls: urls is List
-          ? urls.map((e) => e.toString()).where((e) => e.isNotEmpty).toList()
-          : const [],
-      imageStoragePaths: paths is List
-          ? paths.map((e) => e.toString()).where((e) => e.isNotEmpty).toList()
-          : const [],
+      imageUrl: _readImageUrl(data),
+      imageStoragePath: _readStoragePath(data),
     );
+  }
+
+  static String? _readImageUrl(Map<String, dynamic> data) {
+    final direct = data['imageUrl']?.toString();
+    if (direct != null && direct.trim().isNotEmpty) return direct.trim();
+    final list = data['imageUrls'];
+    if (list is List && list.isNotEmpty) {
+      final first = list.first?.toString().trim();
+      if (first != null && first.isNotEmpty) return first;
+    }
+    return null;
+  }
+
+  static String? _readStoragePath(Map<String, dynamic> data) {
+    final direct = data['imageStoragePath']?.toString();
+    if (direct != null && direct.trim().isNotEmpty) return direct.trim();
+    final list = data['imageStoragePaths'];
+    if (list is List && list.isNotEmpty) {
+      final first = list.first?.toString().trim();
+      if (first != null && first.isNotEmpty) return first;
+    }
+    return null;
   }
 
   Map<String, dynamic> toMap() => {
         'title': title,
         'body': body,
         'date': date,
-        if (imageUrls.isNotEmpty) 'imageUrls': imageUrls,
-        if (imageStoragePaths.isNotEmpty) 'imageStoragePaths': imageStoragePaths,
+        if (imageUrl != null) 'imageUrl': imageUrl,
+        if (imageStoragePath != null) 'imageStoragePath': imageStoragePath,
       };
 }
 
@@ -243,24 +260,35 @@ const AboutInfo defaultAboutInfo = AboutInfo(
 
 class DashboardContentService {
   static Future<DashboardContent> load() async {
-    final branchesFuture = fetchBranchesData();
-    final branches = await branchesFuture;
-    final results = await Future.wait([
-      _fetchHuffaz(),
-      _fetchNews(),
-      _fetchAbout(),
-      _fetchStats(branches),
-      fetchBranchProfiles(branches),
-    ]);
+    try {
+      final branches = await fetchBranchesData();
+      final results = await Future.wait([
+        _fetchHuffaz(),
+        _fetchNews(),
+        _fetchAbout(),
+        _fetchStats(branches),
+        fetchBranchProfiles(branches),
+      ]);
 
-    return DashboardContent(
-      huffaz: results[0] as List<HuffazEntry>,
-      news: results[1] as List<NewsItem>,
-      branches: branches,
-      branchProfiles: results[4] as Map<String, BranchProfile>,
-      about: results[2] as AboutInfo,
-      stats: results[3] as DashboardStats,
-    );
+      return DashboardContent(
+        huffaz: results[0] as List<HuffazEntry>,
+        news: results[1] as List<NewsItem>,
+        branches: branches,
+        branchProfiles: results[4] as Map<String, BranchProfile>,
+        about: results[2] as AboutInfo,
+        stats: results[3] as DashboardStats,
+      );
+    } catch (_) {
+      final branches = await fetchBranchesData();
+      return DashboardContent(
+        huffaz: const [],
+        news: const [],
+        branches: branches,
+        branchProfiles: const {},
+        about: defaultAboutInfo,
+        stats: DashboardStats(branchCount: branches.length),
+      );
+    }
   }
 
   static Future<DashboardStats> _fetchStats(List<String> branches) async {
@@ -291,40 +319,42 @@ class DashboardContentService {
   }
 
   static Future<int> _countStudentsInBranch(String branch) async {
-    final sections = await firestore.FirebaseFirestore.instance
-        .collection('branches')
-        .doc(branch)
-        .collection('sections')
-        .get();
-    if (sections.docs.isEmpty) return 0;
+    try {
+      final sections = await firestore.FirebaseFirestore.instance
+          .collection('branches')
+          .doc(branch)
+          .collection('sections')
+          .get();
+      if (sections.docs.isEmpty) return 0;
 
-    final counts = await Future.wait(
-      sections.docs.map(
-        (section) => section.reference.collection('students').count().get(),
-      ),
-    );
-    return counts.fold<int>(0, (sum, snap) => sum + (snap.count ?? 0));
+      final counts = await Future.wait(
+        sections.docs.map(
+          (section) => section.reference.collection('students').count().get(),
+        ),
+      );
+      return counts.fold<int>(0, (sum, snap) => sum + (snap.count ?? 0));
+    } catch (_) {
+      return 0;
+    }
   }
 
   static Future<Map<String, BranchProfile>> fetchBranchProfiles(
     List<String> branches,
   ) async {
     if (branches.isEmpty) return {};
-    final snaps = await Future.wait(
-      branches.map(
-        (branch) => firestore.FirebaseFirestore.instance
+    final map = <String, BranchProfile>{};
+    for (final branch in branches) {
+      try {
+        final doc = await firestore.FirebaseFirestore.instance
             .collection('dashboard_branches')
             .doc(_branchDocId(branch))
-            .get(),
-      ),
-    );
-    final map = <String, BranchProfile>{};
-    for (var i = 0; i < branches.length; i++) {
-      final branch = branches[i];
-      final doc = snaps[i];
-      map[branch] = doc.exists
-          ? BranchProfile.fromMap(branch, doc.data() ?? {})
-          : BranchProfile.fallback(branch);
+            .get();
+        map[branch] = doc.exists
+            ? BranchProfile.fromMap(branch, doc.data() ?? {})
+            : BranchProfile.fallback(branch);
+      } catch (_) {
+        map[branch] = BranchProfile.fallback(branch);
+      }
     }
     return map;
   }
@@ -408,7 +438,7 @@ class DashboardContentService {
           .get();
       final list = snapshot.docs
           .map((doc) => NewsItem.fromMap(doc.data(), id: doc.id))
-          .where((e) => e.title.isNotEmpty)
+          .where((e) => e.title.isNotEmpty && e.title != 'مسودة')
           .toList();
       list.sort((a, b) => b.date.compareTo(a.date));
       return list;
@@ -464,8 +494,8 @@ class DashboardContentService {
     required String title,
     required String body,
     required String date,
-    List<String> imageUrls = const [],
-    List<String> imageStoragePaths = const [],
+    String? imageUrl,
+    String? imageStoragePath,
   }) async {
     final doc = await firestore.FirebaseFirestore.instance
         .collection('dashboard_news')
@@ -473,8 +503,8 @@ class DashboardContentService {
       'title': title,
       'body': body,
       'date': date,
-      if (imageUrls.isNotEmpty) 'imageUrls': imageUrls,
-      if (imageStoragePaths.isNotEmpty) 'imageStoragePaths': imageStoragePaths,
+      if (imageUrl != null) 'imageUrl': imageUrl,
+      if (imageStoragePath != null) 'imageStoragePath': imageStoragePath,
     });
     return doc.id;
   }
@@ -484,19 +514,28 @@ class DashboardContentService {
     required String title,
     required String body,
     required String date,
-    List<String>? imageUrls,
-    List<String>? imageStoragePaths,
+    String? imageUrl,
+    String? imageStoragePath,
+    bool clearImage = false,
   }) async {
-    await firestore.FirebaseFirestore.instance
-        .collection('dashboard_news')
-        .doc(id)
-        .update({
+    final data = <String, dynamic>{
       'title': title,
       'body': body,
       'date': date,
-      if (imageUrls != null) 'imageUrls': imageUrls,
-      if (imageStoragePaths != null) 'imageStoragePaths': imageStoragePaths,
-    });
+    };
+    if (clearImage) {
+      data['imageUrl'] = firestore.FieldValue.delete();
+      data['imageStoragePath'] = firestore.FieldValue.delete();
+    } else {
+      if (imageUrl != null) data['imageUrl'] = imageUrl;
+      if (imageStoragePath != null) {
+        data['imageStoragePath'] = imageStoragePath;
+      }
+    }
+    await firestore.FirebaseFirestore.instance
+        .collection('dashboard_news')
+        .doc(id)
+        .update(data);
   }
 
   static Future<NewsItem?> fetchNewsById(String id) async {
@@ -510,13 +549,15 @@ class DashboardContentService {
 
   static Future<void> deleteNews(String id) async {
     final item = await fetchNewsById(id);
+    if (item?.imageStoragePath != null) {
+      await NewsImageService.deleteImage(item!.imageStoragePath!);
+    } else {
+      await NewsImageService.deleteNewsFolder(id);
+    }
     await firestore.FirebaseFirestore.instance
         .collection('dashboard_news')
         .doc(id)
         .delete();
-    if (item != null) {
-      // Storage cleanup handled by caller with NewsImageService
-    }
   }
 
   static Future<BranchProfile> fetchBranchProfile(String branchName) async {

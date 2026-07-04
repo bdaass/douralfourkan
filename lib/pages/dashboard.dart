@@ -5,7 +5,6 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../app_theme.dart';
 import '../dashboard_content_service.dart';
-import '../news_image_service.dart';
 import '../common_functions.dart';
 import '../static_classes.dart';
 import '../responsive_layout.dart';
@@ -13,6 +12,7 @@ import '../web.dart';
 import '../widget/dashboard_admin_panel.dart';
 import '../widget/dashboard_content_editor.dart';
 import '../widget/dashboard_page_layout.dart';
+import '../widget/dashboard_news_section.dart';
 import 'branch_detail_page.dart';
 import 'login.dart';
 
@@ -25,15 +25,29 @@ class DashboardPage extends StatefulWidget {
 
 class _DashboardPageState extends State<DashboardPage> {
   late Future<DashboardContent> _contentFuture;
+  DashboardContent? _cachedContent;
   bool _isContentAdmin = false;
 
   @override
   void initState() {
     super.initState();
     prefetchBranchesData();
-    _contentFuture = DashboardContentService.load();
+    _contentFuture = _loadContent();
     _isContentAdmin = globalcurrentusertype == 'admin';
     _loadAdminSession();
+  }
+
+  Future<DashboardContent> _loadContent() {
+    return DashboardContentService.load().then((content) {
+      _cachedContent = content;
+      return content;
+    });
+  }
+
+  void _reloadContent() {
+    setState(() {
+      _contentFuture = _loadContent();
+    });
   }
 
   Future<void> _loadAdminSession() async {
@@ -50,12 +64,6 @@ class _DashboardPageState extends State<DashboardPage> {
       globalcurrentuserbranch = '';
       globalcurrentusername = '';
     }
-  }
-
-  void _reloadContent() {
-    setState(() {
-      _contentFuture = DashboardContentService.load();
-    });
   }
 
   void _openLogin() {
@@ -98,20 +106,6 @@ class _DashboardPageState extends State<DashboardPage> {
     _reloadContent();
   }
 
-  Future<void> _addNews() async {
-    final saved = await DashboardContentEditor.showNewsDialog(context);
-    if (saved) _reloadContent();
-  }
-
-  Future<void> _editNews(NewsItem item) async {
-    if (item.id == null) return;
-    final saved = await DashboardContentEditor.showNewsDialog(
-      context,
-      existing: item,
-    );
-    if (saved) _reloadContent();
-  }
-
   Future<void> _editAbout(AboutInfo about) async {
     final saved = await DashboardContentEditor.showAboutDialog(
       context,
@@ -129,22 +123,6 @@ class _DashboardPageState extends State<DashboardPage> {
       existing: profile,
     );
     if (saved) _reloadContent();
-  }
-
-  Future<void> _deleteNews(NewsItem item) async {
-    if (item.id == null) return;
-    final confirmed = await DashboardContentEditor.confirmDelete(
-      context,
-      'حذف الخبر "${item.title}"؟',
-    );
-    if (!confirmed) return;
-    if (item.imageStoragePaths.isNotEmpty) {
-      await NewsImageService.deleteNewsImages(item.imageStoragePaths);
-    } else {
-      await NewsImageService.deleteNewsFolder(item.id!);
-    }
-    await DashboardContentService.deleteNews(item.id!);
-    _reloadContent();
   }
 
   Future<void> _launchEmail(String email) async {
@@ -181,13 +159,27 @@ class _DashboardPageState extends State<DashboardPage> {
             body: FutureBuilder<DashboardContent>(
               future: _contentFuture,
               builder: (context, snapshot) {
-                if (snapshot.connectionState == ConnectionState.waiting) {
+                if (snapshot.connectionState == ConnectionState.waiting &&
+                    _cachedContent == null) {
                   return const Center(
                     child: CircularProgressIndicator(color: AppColors.primary),
                   );
                 }
 
+                if (snapshot.hasError && _cachedContent == null) {
+                  return Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Text(
+                        'تعذر تحميل الصفحة.\n${snapshot.error}',
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  );
+                }
+
                 final content = snapshot.data ??
+                    _cachedContent ??
                     const DashboardContent(
                       huffaz: [],
                       news: [],
@@ -548,177 +540,11 @@ class _DashboardPageState extends State<DashboardPage> {
   }
 
   Widget _buildNewsSection(BuildContext context, List<NewsItem> news) {
-    final r = context.responsive;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        DashboardSectionTitle(
-          title: 'الأخبار والنشاطات',
-          icon: Icons.campaign_outlined,
-          trailing: _isContentAdmin
-              ? IconButton(
-                  tooltip: 'إضافة خبر',
-                  onPressed: _addNews,
-                  icon: const Icon(
-                    Icons.add_circle_outline,
-                    color: AppColors.primary,
-                  ),
-                )
-              : null,
-        ),
-        SizedBox(height: r.sp(16, desktop: 20)),
-        if (news.isEmpty)
-          _emptyCard(context, 'لا توجد بيانات في القائمة')
-        else
-          ...news.map((item) => _newsCard(context, item)),
-      ],
+    return DashboardNewsSection(
+      news: news,
+      isAdmin: _isContentAdmin,
+      onChanged: _reloadContent,
     );
-  }
-
-  Widget _newsCard(BuildContext context, NewsItem item) {
-    final r = context.responsive;
-
-    Widget card = Container(
-      margin: EdgeInsets.only(bottom: r.sp(12, desktop: 14)),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: Colors.grey.shade200),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.04),
-            blurRadius: 12,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: Padding(
-        padding: EdgeInsets.all(r.sp(16, desktop: 20)),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: AppColors.primary.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: const Icon(
-                    Icons.campaign_outlined,
-                    color: AppColors.primary,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        item.title,
-                        style: TextStyle(
-                          fontWeight: FontWeight.bold,
-                          fontSize: r.sp(16, desktop: 18),
-                          color: AppColors.primaryDark,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 4,
-                        ),
-                        decoration: BoxDecoration(
-                          color: AppColors.primary.withValues(alpha: 0.08),
-                          borderRadius: BorderRadius.circular(20),
-                        ),
-                        child: Text(
-                          item.date,
-                          style: TextStyle(
-                            fontSize: r.sp(12, desktop: 13),
-                            color: AppColors.primary,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                if (_isContentAdmin && item.id != null)
-                  PopupMenuButton<String>(
-                    icon: Icon(Icons.more_vert, color: Colors.grey.shade600),
-                    onSelected: (value) {
-                      if (value == 'edit') {
-                        _editNews(item);
-                      } else if (value == 'delete') {
-                        _deleteNews(item);
-                      }
-                    },
-                    itemBuilder: (context) => const [
-                      PopupMenuItem(value: 'edit', child: Text('تعديل')),
-                      PopupMenuItem(value: 'delete', child: Text('حذف')),
-                    ],
-                  ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            if (item.imageUrls.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              SizedBox(
-                height: r.sp(140, desktop: 160),
-                child: ListView.separated(
-                  scrollDirection: Axis.horizontal,
-                  itemCount: item.imageUrls.length,
-                  separatorBuilder: (_, __) => const SizedBox(width: 8),
-                  itemBuilder: (_, i) => ClipRRect(
-                    borderRadius: BorderRadius.circular(12),
-                    child: Image.network(
-                      item.imageUrls[i],
-                      width: r.sp(180, desktop: 220),
-                      fit: BoxFit.cover,
-                    ),
-                  ),
-                ),
-              ),
-            ],
-            Text(
-              item.body,
-              style: TextStyle(
-                color: Colors.grey.shade700,
-                height: 1.6,
-                fontSize: r.sp(14, desktop: 15),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-
-    if (_isContentAdmin && item.id != null) {
-      return Dismissible(
-        key: ValueKey(item.id),
-        direction: DismissDirection.endToStart,
-        background: Container(
-          alignment: Alignment.centerLeft,
-          padding: const EdgeInsets.only(left: 20),
-          decoration: BoxDecoration(
-            color: Colors.red.shade400,
-            borderRadius: BorderRadius.circular(18),
-          ),
-          child: const Icon(Icons.delete_outline, color: Colors.white),
-        ),
-        confirmDismiss: (_) => DashboardContentEditor.confirmDelete(
-          context,
-          'حذف الخبر «${item.title}»؟',
-        ),
-        onDismissed: (_) => _deleteNews(item),
-        child: card,
-      );
-    }
-
-    return card;
   }
 
   Widget _buildBranchesSection(

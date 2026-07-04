@@ -1,10 +1,7 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:image_picker/image_picker.dart';
 
 import '../app_theme.dart';
 import '../dashboard_content_service.dart';
-import '../news_image_service.dart';
 
 class DashboardContentEditor {
   static Future<bool> confirmDelete(BuildContext context, String message) async {
@@ -38,132 +35,26 @@ class DashboardContentEditor {
     final yearController = TextEditingController(text: existing?.year ?? '');
     final branchController = TextEditingController(text: existing?.branch ?? '');
     final formKey = GlobalKey<FormState>();
-    String? selectedBranch = existing?.branch.isNotEmpty == true
-        ? existing!.branch
-        : (branches.isNotEmpty ? branches.first : null);
 
-    final saved = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(existing == null ? 'إضافة حافظ/حافظة' : 'تعديل بيانات الحافظ'),
-        content: SizedBox(
-          width: 360,
-          child: Form(
-            key: formKey,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  TextFormField(
-                    controller: nameController,
-                    decoration: const InputDecoration(labelText: 'الاسم'),
-                    validator: (v) =>
-                        v == null || v.trim().isEmpty ? 'أدخل الاسم' : null,
-                  ),
-                  const SizedBox(height: 12),
-                  TextFormField(
-                    controller: yearController,
-                    decoration: const InputDecoration(labelText: 'السنة'),
-                    keyboardType: TextInputType.number,
-                    validator: (v) =>
-                        v == null || v.trim().isEmpty ? 'أدخل السنة' : null,
-                  ),
-                  const SizedBox(height: 12),
-                  if (branches.isNotEmpty)
-                    DropdownButtonFormField<String>(
-                      value: selectedBranch,
-                      decoration: const InputDecoration(labelText: 'الفرع'),
-                      items: branches
-                          .map(
-                            (b) => DropdownMenuItem(value: b, child: Text(b)),
-                          )
-                          .toList(),
-                      onChanged: (v) => selectedBranch = v,
-                      validator: (v) =>
-                          v == null || v.isEmpty ? 'اختر الفرع' : null,
-                    )
-                  else
-                    TextFormField(
-                      controller: branchController,
-                      decoration: const InputDecoration(labelText: 'الفرع'),
-                      validator: (v) =>
-                          v == null || v.trim().isEmpty ? 'أدخل الفرع' : null,
-                    ),
-                ],
-              ),
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('إلغاء'),
-          ),
-          FilledButton(
-            onPressed: () async {
-              if (!formKey.currentState!.validate()) return;
-              final branch = branches.isNotEmpty
-                  ? selectedBranch!
-                  : branchController.text.trim();
-              try {
-                if (existing?.id != null) {
-                  await DashboardContentService.updateHuffaz(
-                    existing!.id!,
-                    name: nameController.text.trim(),
-                    year: yearController.text.trim(),
-                    branch: branch,
-                  );
-                } else {
-                  await DashboardContentService.addHuffaz(
-                    name: nameController.text.trim(),
-                    year: yearController.text.trim(),
-                    branch: branch,
-                  );
-                }
-                if (ctx.mounted) Navigator.pop(ctx, true);
-              } catch (e) {
-                if (ctx.mounted) {
-                  ScaffoldMessenger.of(ctx).showSnackBar(
-                    SnackBar(content: Text('خطأ: $e')),
-                  );
-                }
-              }
-            },
-            style: FilledButton.styleFrom(backgroundColor: AppColors.primary),
-            child: const Text('حفظ'),
-          ),
-        ],
-      ),
-    );
+    String resolveBranch(String? candidate) {
+      if (branches.isEmpty) return candidate ?? '';
+      if (candidate != null && branches.contains(candidate)) return candidate;
+      return branches.first;
+    }
 
-    nameController.dispose();
-    yearController.dispose();
-    branchController.dispose();
-    return saved ?? false;
-  }
-
-  static Future<bool> showNewsDialog(
-    BuildContext context, {
-    NewsItem? existing,
-  }) async {
-    final titleController = TextEditingController(text: existing?.title ?? '');
-    final bodyController = TextEditingController(text: existing?.body ?? '');
-    final dateController = TextEditingController(
-      text: existing?.date ?? DateTime.now().toIso8601String().split('T').first,
-    );
-    final formKey = GlobalKey<FormState>();
-    var imageUrls = List<String>.from(existing?.imageUrls ?? []);
-    var storagePaths = List<String>.from(existing?.imageStoragePaths ?? []);
-    var uploading = false;
-    String? draftNewsId = existing?.id;
+    var selectedBranch = branches.isNotEmpty
+        ? resolveBranch(
+            existing?.branch.isNotEmpty == true ? existing!.branch : null,
+          )
+        : null;
 
     final saved = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) => AlertDialog(
-          title: Text(existing == null ? 'إضافة خبر' : 'تعديل الخبر'),
+          title: Text(existing == null ? 'إضافة حافظ/حافظة' : 'تعديل بيانات الحافظ'),
           content: SizedBox(
-            width: 420,
+            width: 360,
             child: Form(
               key: formKey,
               child: SingleChildScrollView(
@@ -171,155 +62,42 @@ class DashboardContentEditor {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     TextFormField(
-                      controller: titleController,
-                      decoration: const InputDecoration(labelText: 'العنوان'),
+                      controller: nameController,
+                      decoration: const InputDecoration(labelText: 'الاسم'),
                       validator: (v) =>
-                          v == null || v.trim().isEmpty ? 'أدخل العنوان' : null,
+                          v == null || v.trim().isEmpty ? 'أدخل الاسم' : null,
                     ),
                     const SizedBox(height: 12),
                     TextFormField(
-                      controller: dateController,
-                      decoration: const InputDecoration(
-                        labelText: 'التاريخ (YYYY-MM-DD)',
-                      ),
+                      controller: yearController,
+                      decoration: const InputDecoration(labelText: 'السنة'),
+                      keyboardType: TextInputType.number,
                       validator: (v) =>
-                          v == null || v.trim().isEmpty ? 'أدخل التاريخ' : null,
+                          v == null || v.trim().isEmpty ? 'أدخل السنة' : null,
                     ),
                     const SizedBox(height: 12),
-                    TextFormField(
-                      controller: bodyController,
-                      decoration: const InputDecoration(labelText: 'النص'),
-                      maxLines: 4,
-                      validator: (v) =>
-                          v == null || v.trim().isEmpty ? 'أدخل النص' : null,
-                    ),
-                    if (!kIsWeb) ...[
-                      const SizedBox(height: 16),
-                      OutlinedButton.icon(
-                        onPressed: uploading
-                            ? null
-                            : () async {
-                                final source =
-                                    await NewsImageService.askImageSource(ctx);
-                                if (source == null) return;
-                                setDialogState(() => uploading = true);
-                                try {
-                                  draftNewsId ??= await DashboardContentService.addNews(
-                                    title: titleController.text.trim().isEmpty
-                                        ? 'مسودة'
-                                        : titleController.text.trim(),
-                                    body: bodyController.text.trim().isEmpty
-                                        ? ' '
-                                        : bodyController.text.trim(),
-                                    date: dateController.text.trim().isEmpty
-                                        ? DateTime.now()
-                                            .toIso8601String()
-                                            .split('T')
-                                            .first
-                                        : dateController.text.trim(),
-                                  );
-                                  final uploaded =
-                                      await NewsImageService.pickAndUploadNewsImages(
-                                    newsId: draftNewsId!,
-                                    source: source,
-                                    allowMultiple: source == ImageSource.gallery,
-                                  );
-                                  imageUrls = [...imageUrls, ...uploaded.urls];
-                                  storagePaths = [
-                                    ...storagePaths,
-                                    ...uploaded.paths,
-                                  ];
-                                  await DashboardContentService.updateNews(
-                                    draftNewsId!,
-                                    title: titleController.text.trim().isEmpty
-                                        ? 'مسودة'
-                                        : titleController.text.trim(),
-                                    body: bodyController.text.trim().isEmpty
-                                        ? ' '
-                                        : bodyController.text.trim(),
-                                    date: dateController.text.trim().isEmpty
-                                        ? DateTime.now()
-                                            .toIso8601String()
-                                            .split('T')
-                                            .first
-                                        : dateController.text.trim(),
-                                    imageUrls: imageUrls,
-                                    imageStoragePaths: storagePaths,
-                                  );
-                                } catch (e) {
-                                  if (ctx.mounted) {
-                                    ScaffoldMessenger.of(ctx).showSnackBar(
-                                      SnackBar(content: Text('خطأ: $e')),
-                                    );
-                                  }
-                                } finally {
-                                  if (ctx.mounted) {
-                                    setDialogState(() => uploading = false);
-                                  }
-                                }
-                              },
-                        icon: uploading
-                            ? const SizedBox(
-                                width: 16,
-                                height: 16,
-                                child: CircularProgressIndicator(strokeWidth: 2),
-                              )
-                            : const Icon(Icons.add_photo_alternate_outlined),
-                        label: const Text('إضافة صور'),
+                    if (branches.isNotEmpty)
+                      DropdownButtonFormField<String>(
+                        value: selectedBranch,
+                        decoration: const InputDecoration(labelText: 'الفرع'),
+                        items: branches
+                            .map(
+                              (b) => DropdownMenuItem(value: b, child: Text(b)),
+                            )
+                            .toList(),
+                        onChanged: (v) =>
+                            setDialogState(() => selectedBranch = v),
+                        validator: (v) =>
+                            v == null || v.isEmpty ? 'اختر الفرع' : null,
+                      )
+                    else
+                      TextFormField(
+                        controller: branchController,
+                        decoration: const InputDecoration(labelText: 'الفرع'),
+                        validator: (v) => v == null || v.trim().isEmpty
+                            ? 'أدخل الفرع'
+                            : null,
                       ),
-                    ],
-                    if (imageUrls.isNotEmpty) ...[
-                      const SizedBox(height: 12),
-                      SizedBox(
-                        height: 80,
-                        child: ListView.separated(
-                          scrollDirection: Axis.horizontal,
-                          itemCount: imageUrls.length,
-                          separatorBuilder: (_, __) => const SizedBox(width: 8),
-                          itemBuilder: (_, i) => Stack(
-                            children: [
-                              ClipRRect(
-                                borderRadius: BorderRadius.circular(8),
-                                child: Image.network(
-                                  imageUrls[i],
-                                  width: 80,
-                                  height: 80,
-                                  fit: BoxFit.cover,
-                                ),
-                              ),
-                              Positioned(
-                                top: 0,
-                                left: 0,
-                                child: IconButton(
-                                  padding: EdgeInsets.zero,
-                                  constraints: const BoxConstraints(),
-                                  icon: const Icon(
-                                    Icons.close,
-                                    color: Colors.red,
-                                    size: 18,
-                                  ),
-                                  onPressed: () async {
-                                    if (i < storagePaths.length) {
-                                      await NewsImageService.deleteNewsImages(
-                                        [storagePaths[i]],
-                                      );
-                                    }
-                                    setDialogState(() {
-                                      imageUrls = List.from(imageUrls)
-                                        ..removeAt(i);
-                                      if (i < storagePaths.length) {
-                                        storagePaths = List.from(storagePaths)
-                                          ..removeAt(i);
-                                      }
-                                    });
-                                  },
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
                   ],
                 ),
               ),
@@ -331,38 +109,35 @@ class DashboardContentEditor {
               child: const Text('إلغاء'),
             ),
             FilledButton(
-              onPressed: uploading
-                  ? null
-                  : () async {
-                      if (!formKey.currentState!.validate()) return;
-                      try {
-                        if (draftNewsId != null) {
-                          await DashboardContentService.updateNews(
-                            draftNewsId!,
-                            title: titleController.text.trim(),
-                            body: bodyController.text.trim(),
-                            date: dateController.text.trim(),
-                            imageUrls: imageUrls,
-                            imageStoragePaths: storagePaths,
-                          );
-                        } else {
-                          await DashboardContentService.addNews(
-                            title: titleController.text.trim(),
-                            body: bodyController.text.trim(),
-                            date: dateController.text.trim(),
-                            imageUrls: imageUrls,
-                            imageStoragePaths: storagePaths,
-                          );
-                        }
-                        if (ctx.mounted) Navigator.pop(ctx, true);
-                      } catch (e) {
-                        if (ctx.mounted) {
-                          ScaffoldMessenger.of(ctx).showSnackBar(
-                            SnackBar(content: Text('خطأ: $e')),
-                          );
-                        }
-                      }
-                    },
+              onPressed: () async {
+                if (!formKey.currentState!.validate()) return;
+                final branch = branches.isNotEmpty
+                    ? selectedBranch!
+                    : branchController.text.trim();
+                try {
+                  if (existing?.id != null) {
+                    await DashboardContentService.updateHuffaz(
+                      existing!.id!,
+                      name: nameController.text.trim(),
+                      year: yearController.text.trim(),
+                      branch: branch,
+                    );
+                  } else {
+                    await DashboardContentService.addHuffaz(
+                      name: nameController.text.trim(),
+                      year: yearController.text.trim(),
+                      branch: branch,
+                    );
+                  }
+                  if (ctx.mounted) Navigator.pop(ctx, true);
+                } catch (e) {
+                  if (ctx.mounted) {
+                    ScaffoldMessenger.of(ctx).showSnackBar(
+                      SnackBar(content: Text('خطأ: $e')),
+                    );
+                  }
+                }
+              },
               style: FilledButton.styleFrom(backgroundColor: AppColors.primary),
               child: const Text('حفظ'),
             ),
@@ -371,9 +146,9 @@ class DashboardContentEditor {
       ),
     );
 
-    titleController.dispose();
-    bodyController.dispose();
-    dateController.dispose();
+    nameController.dispose();
+    yearController.dispose();
+    branchController.dispose();
     return saved ?? false;
   }
 

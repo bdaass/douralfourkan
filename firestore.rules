@@ -8,7 +8,8 @@ service cloud.firestore {
     match /announcements/{announcementId} {
       allow read: if true;
       allow create: if true;
-      allow update, delete: if false;
+      allow update: if false;
+      allow delete: if true;
     }
 
     match /message_state/{userKey} {
@@ -22,7 +23,8 @@ service cloud.firestore {
     match /user_notifications/{userKey}/items/{itemId} {
       allow read: if true;
       allow create: if true;
-      allow update, delete: if false;
+      allow update: if false;
+      allow delete: if true;
     }
 
     match /dashboard_huffaz/{docId} {

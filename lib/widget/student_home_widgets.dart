@@ -9,7 +9,6 @@ class StudentHomeHeader extends StatelessWidget {
   final String teacherName;
   final String branch;
   final String genderIcon;
-  final int homeworkCount;
   final int partsCount;
 
   const StudentHomeHeader({
@@ -20,16 +19,8 @@ class StudentHomeHeader extends StatelessWidget {
     required this.teacherName,
     required this.branch,
     required this.genderIcon,
-    this.homeworkCount = 0,
     this.partsCount = 0,
   });
-
-  String _greeting() {
-    final hour = DateTime.now().hour;
-    if (hour < 12) return 'صباح الخير';
-    if (hour < 17) return 'مساء الخير';
-    return 'مساء النور';
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -94,15 +85,6 @@ class StudentHomeHeader extends StatelessWidget {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
-                              _greeting(),
-                              style: TextStyle(
-                                color: Colors.white.withValues(alpha: 0.85),
-                                fontSize: 14,
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                            const SizedBox(height: 6),
                             Text(
                               studentName.isNotEmpty ? studentName : '...',
                               style: const TextStyle(
@@ -170,29 +152,12 @@ class StudentHomeHeader extends StatelessWidget {
                         ),
                     ],
                   ),
-                  if (homeworkCount > 0 || partsCount > 0) ...[
+                  if (partsCount > 0) ...[
                     const SizedBox(height: 14),
-                    Row(
-                      children: [
-                        if (partsCount > 0)
-                          Expanded(
-                            child: _MiniStat(
-                              icon: Icons.menu_book_rounded,
-                              value: '$partsCount',
-                              label: 'أجزاء',
-                            ),
-                          ),
-                        if (partsCount > 0 && homeworkCount > 0)
-                          const SizedBox(width: 10),
-                        if (homeworkCount > 0)
-                          Expanded(
-                            child: _MiniStat(
-                              icon: Icons.assignment_rounded,
-                              value: '$homeworkCount',
-                              label: 'واجبات',
-                            ),
-                          ),
-                      ],
+                    _MiniStat(
+                      icon: Icons.menu_book_rounded,
+                      value: '$partsCount',
+                      label: 'أجزاء',
                     ),
                   ],
                 ],

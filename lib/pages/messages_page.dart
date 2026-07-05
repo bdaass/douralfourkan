@@ -53,7 +53,7 @@ class _MessagesPageState extends State<MessagesPage>
   late TabController _tabs;
   List<String> _branches = [];
   String? _composeBranch;
-  late final Stream<List<InboxMessage>> _inboxStream;
+  Stream<List<InboxMessage>>? _inboxStream;
   late final Stream<List<Announcement>> _sentStream;
 
   String get _userKey => MessagingService.userKey(
@@ -74,12 +74,14 @@ class _MessagesPageState extends State<MessagesPage>
     super.initState();
     final tabCount = _isDirector ? 1 : (_canSend ? 2 : 1);
     _tabs = TabController(length: tabCount, vsync: this);
-    _inboxStream = MessagingService.watchInbox(
-      userKey: _userKey,
-      role: widget.userRole,
-      branch: widget.branch,
-      section: widget.section,
-    );
+    if (!_isDirector) {
+      _inboxStream = MessagingService.watchInbox(
+        userKey: _userKey,
+        role: widget.userRole,
+        branch: widget.branch,
+        section: widget.section,
+      );
+    }
     _sentStream = MessagingService.watchSent(
       role: widget.userRole,
       senderName: widget.userName,
@@ -151,7 +153,7 @@ class _MessagesPageState extends State<MessagesPage>
                     controller: _tabs,
                     children: [
                       _InboxTab(
-                        inboxStream: _inboxStream,
+                        inboxStream: _inboxStream!,
                         userKey: _userKey,
                       ),
                       _ComposeTab(
@@ -167,7 +169,7 @@ class _MessagesPageState extends State<MessagesPage>
                     ],
                   )
                 : _InboxTab(
-                    inboxStream: _inboxStream,
+                    inboxStream: _inboxStream!,
                     userKey: _userKey,
                   ),
       ),
@@ -210,32 +212,13 @@ class _InboxTab extends StatelessWidget {
 
         final messages = snapshot.data ?? [];
         if (messages.isEmpty) {
-          return Center(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  Icons.inbox_outlined,
-                  size: 64,
-                  color: Colors.grey.shade400,
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  'لا توجد رسائل',
-                  style: TextStyle(
-                    color: Colors.grey.shade600,
-                    fontSize: 16,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  'تُحذف الرسائل الأقدم من شهرين تلقائياً',
-                  style: TextStyle(
-                    color: Colors.grey.shade500,
-                    fontSize: 13,
-                  ),
-                ),
-              ],
+          return const Center(
+            child: Text(
+              'لا توجد رسائل',
+              style: TextStyle(
+                color: Colors.grey,
+                fontSize: 16,
+              ),
             ),
           );
         }
@@ -773,7 +756,11 @@ class _ComposeTabState extends State<_ComposeTab> {
             ),
           ),
           const SizedBox(height: 16),
-          _SentHistorySection(sentStream: widget.sentStream),
+          _SentHistorySection(
+            sentStream: widget.sentStream,
+            senderRole: widget.userRole,
+            senderName: widget.userName,
+          ),
         ],
       ),
     );
@@ -782,8 +769,48 @@ class _ComposeTabState extends State<_ComposeTab> {
 
 class _SentHistorySection extends StatelessWidget {
   final Stream<List<Announcement>> sentStream;
+  final String senderRole;
+  final String senderName;
 
-  const _SentHistorySection({required this.sentStream});
+  const _SentHistorySection({
+    required this.sentStream,
+    required this.senderRole,
+    required this.senderName,
+  });
+
+  Future<void> _confirmDelete(BuildContext context, Announcement message) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('حذف الرسالة'),
+        content: const Text(
+          'سيتم حذف هذه الرسالة لجميع المستلمين ولن تظهر في صناديق واردهم.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('إلغاء'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('حذف', style: TextStyle(color: Colors.red)),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    try {
+      await MessagingService.deleteSentAnnouncement(
+        announcementId: message.id,
+        senderRole: senderRole,
+        senderName: senderName,
+      );
+      if (context.mounted) showToast('تم حذف الرسالة');
+    } catch (e) {
+      if (context.mounted) showToast('خطأ: $e');
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -833,6 +860,14 @@ class _SentHistorySection extends StatelessWidget {
                           style: const TextStyle(fontWeight: FontWeight.w600),
                         ),
                         subtitle: Text(m.audienceLabel),
+                        trailing: IconButton(
+                          tooltip: 'حذف الرسالة',
+                          icon: Icon(
+                            Icons.delete_outline,
+                            color: Colors.red.shade400,
+                          ),
+                          onPressed: () => _confirmDelete(context, m),
+                        ),
                       ),
                     ),
                   )

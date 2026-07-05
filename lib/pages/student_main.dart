@@ -69,7 +69,7 @@ class StudentPageState extends State<StudentPage> {
       name: widget.studentName,
       branch: widget.branch,
       section: widget.initialSection,
-    ));
+    ).then((_) => NotificationService.tryOpenPendingDestination()));
   }
 
   @override
@@ -153,9 +153,7 @@ class StudentPageState extends State<StudentPage> {
       studentInfo = processedStudentInfo;
       studentParts = processedStudentParts;
       studentAttendances = processedStudentAttendances;
-      studentHomeworks = processedHomeworks.isNotEmpty
-          ? processedHomeworks
-          : studentHomeworks;
+      studentHomeworks = processedHomeworks;
       _student = Student(
         studentInfo: studentInfo,
         studentParts: studentParts,
@@ -178,7 +176,7 @@ class StudentPageState extends State<StudentPage> {
       name: widget.studentName,
       branch: widget.branch,
       section: sectionName.isNotEmpty ? sectionName : widget.initialSection,
-    ));
+    ).then((_) => NotificationService.tryOpenPendingDestination()));
   }
 
   Future<void> _backgroundLightSync() async {
@@ -204,8 +202,12 @@ class StudentPageState extends State<StudentPage> {
     } catch (_) {}
   }
 
-  Future<void> _syncFromServer() async {
-    if (_isSyncing) return;
+  Future<void> _syncFromServer({bool force = false}) async {
+    if (_isSyncing && !force) return;
+    if (!await hasNetworkConnection()) {
+      showToast('لا يوجد اتصال بالإنترنت');
+      return;
+    }
     setState(() => _isSyncing = true);
     try {
       final studentSection =
@@ -220,15 +222,14 @@ class StudentPageState extends State<StudentPage> {
         studentName: widget.studentName,
         studentId: _student.studentInfo['studentID']?.toString() ??
             await getCachedStudentDocId(),
-        mode: StudentSyncMode.light,
-        clearLocal: false,
-        existingParts: studentParts,
+        mode: StudentSyncMode.full,
+        clearLocal: !kIsWeb,
+        includeHomeworks: true,
       );
 
       if (!mounted) return;
       _applyStudentPayload(studentInformation);
       _refreshAndRestartTimer();
-      showToast('تم تحديث البيانات');
     } catch (e) {
       showToast('هناك خطأ: $e');
     } finally {
@@ -248,7 +249,7 @@ class StudentPageState extends State<StudentPage> {
           userType: 'student',
         ),
       ),
-    ).then((_) => _reloadFromSessionCache());
+    ).then((_) => _syncFromServer(force: true));
   }
 
   void _openAttendance() {
@@ -261,7 +262,7 @@ class StudentPageState extends State<StudentPage> {
           student: _student,
         ),
       ),
-    ).then((_) => _reloadFromSessionCache());
+    ).then((_) => _syncFromServer(force: true));
   }
 
   void _openHomeworks() {
@@ -274,24 +275,23 @@ class StudentPageState extends State<StudentPage> {
           studentHomeworks: studentHomeworks,
         ),
       ),
-    ).then((_) => _reloadFromSessionCache());
+    ).then((_) => _syncFromServer(force: true));
   }
 
-  void _reloadFromSessionCache() {
-    if (!mounted) return;
-    final cached = StudentSessionCache.read(widget.branch, widget.studentName);
-    if (cached != null) _applyStudentPayload(cached);
-  }
-
-  void _openMessages() {
+  Future<void> _openMessages() async {
     final section = _student.studentInfo['sectionName']?.toString() ?? '';
-    openMessagesPage(
+    await Navigator.push(
       context,
-      userRole: 'student',
-      userName: widget.studentName,
-      branch: widget.branch,
-      section: section,
+      MaterialPageRoute(
+        builder: (context) => MessagesPage(
+          userRole: 'student',
+          userName: widget.studentName,
+          branch: widget.branch,
+          section: section,
+        ),
+      ),
     );
+    if (mounted) await _syncFromServer(force: true);
   }
 
   @override
@@ -320,7 +320,6 @@ class StudentPageState extends State<StudentPage> {
     }
 
     final genderIcon = AppAssets.genderIcon(gender);
-    final homeworkCount = studentHomeworks.length;
     final partsCount = studentParts.length;
     final studentId = _student.studentInfo['studentID']?.toString() ?? '';
     final userKey = MessagingService.userKey(
@@ -357,7 +356,7 @@ class StudentPageState extends State<StudentPage> {
                   Expanded(
                     child: RefreshIndicator(
                       color: AppColors.primary,
-                      onRefresh: _syncFromServer,
+                      onRefresh: () => _syncFromServer(force: true),
                       child: SingleChildScrollView(
                         physics: const AlwaysScrollableScrollPhysics(),
                         child: Column(
@@ -370,7 +369,6 @@ class StudentPageState extends State<StudentPage> {
                               teacherName: teacherName,
                               branch: widget.branch,
                               genderIcon: genderIcon,
-                              homeworkCount: homeworkCount,
                               partsCount: partsCount,
                             ),
                             RoleSyncBar(

@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart' as firestore;
 import 'dart:async';
+import 'dart:math' show min;
 
 import 'user_identity.dart';
 
@@ -115,6 +116,74 @@ class MessagingService {
   static final _db = firestore.FirebaseFirestore.instance;
   static final _announcements = _db.collection('announcements');
   static final _messageState = _db.collection('message_state');
+  static final _deviceTokens = _db.collection('device_tokens');
+  static final _userNotifications = _db.collection('user_notifications');
+
+  static bool _deviceMatchesAudience(
+    List<dynamic>? deviceKeys,
+    List<String> targetKeys,
+  ) {
+    if (deviceKeys == null || targetKeys.isEmpty) return false;
+    final normalized = deviceKeys.map((e) => e.toString()).toSet();
+    return targetKeys.any(normalized.contains);
+  }
+
+  /// Writes per-user notification docs so Cloud Functions (or the in-app
+  /// watcher) can deliver push notifications to matching devices.
+  static Future<void> deliverPushToAudience({
+    required List<String> audienceKeys,
+    required String title,
+    required String body,
+    required String type,
+    required String itemDocId,
+    String? announcementId,
+  }) async {
+    if (audienceKeys.isEmpty) return;
+
+    final matchedUserKeys = <String>{};
+    for (var i = 0; i < audienceKeys.length; i += 10) {
+      final chunk = audienceKeys.sublist(i, min(i + 10, audienceKeys.length));
+      final snap = await _deviceTokens
+          .where('audienceKeys', arrayContainsAny: chunk)
+          .get();
+      for (final doc in snap.docs) {
+        if (_deviceMatchesAudience(doc.data()['audienceKeys'], audienceKeys)) {
+          matchedUserKeys.add(doc.id);
+        }
+      }
+    }
+
+    if (matchedUserKeys.isEmpty) return;
+
+    var batch = _db.batch();
+    var batchCount = 0;
+    for (final userKey in matchedUserKeys) {
+      final itemRef =
+          _userNotifications.doc(userKey).collection('items').doc(itemDocId);
+      batch.set(
+        itemRef,
+        {
+          'title': title.isEmpty
+              ? (type == 'homework' ? 'واجب جديد' : 'رسالة جديدة')
+              : title,
+          'body': body,
+          'type': type,
+          'read': false,
+          if (announcementId != null && announcementId.isNotEmpty)
+            'announcementId': announcementId,
+          'createdAt': firestore.FieldValue.serverTimestamp(),
+        },
+        firestore.SetOptions(merge: true),
+      );
+      batchCount++;
+      if (batchCount >= 400) {
+        await batch.commit();
+        batch = _db.batch();
+        batchCount = 0;
+      }
+    }
+    if (batchCount > 0) await batch.commit();
+  }
 
   static String userKey({
     required String role,
@@ -152,8 +221,6 @@ class MessagingService {
     return 'r${r}_b$b';
   }
 
-  static String fcmTopicForAudienceKey(String key) => 'm_$key';
-
   static List<String> inboxAudienceKeysForUser({
     required String role,
     required String branch,
@@ -185,22 +252,6 @@ class MessagingService {
       }
     }
     return keys.toList();
-  }
-
-  static List<String> fcmTopicsForUser({
-    required String role,
-    required String branch,
-    String? section,
-  }) {
-    return inboxAudienceKeysForUser(
-      role: role,
-      branch: branch,
-      section: section,
-    ).map(fcmTopicForAudienceKey).toList();
-  }
-
-  static List<String> fcmTopicsForAudienceKeys(List<String> audienceKeys) {
-    return audienceKeys.map(fcmTopicForAudienceKey).toList();
   }
 
   static bool _isActive(Announcement message) {
@@ -246,7 +297,67 @@ class MessagingService {
         .toList();
   }
 
+  static String _inboxCacheKey({
+    required String userKey,
+    required String role,
+    required String branch,
+    String? section,
+  }) {
+    final keys = inboxAudienceKeysForUser(
+      role: role,
+      branch: branch,
+      section: section,
+    )..sort();
+    return '$userKey|${keys.join(',')}';
+  }
+
+  static final Map<String, Stream<List<InboxMessage>>> _inboxStreams = {};
+  static final Map<String, List<InboxMessage>> _lastInbox = {};
+
+  static Stream<List<InboxMessage>> _replayInboxStream(
+    String cacheKey,
+    Stream<List<InboxMessage>> source,
+  ) {
+    final last = _lastInbox[cacheKey];
+    if (last == null) return source;
+    return Stream<List<InboxMessage>>.multi((multi) {
+      multi.add(List<InboxMessage>.from(last));
+      final sub = source.listen(
+        multi.add,
+        onError: multi.addError,
+        onDone: multi.close,
+      );
+      multi.onCancel = sub.cancel;
+    });
+  }
+
   static Stream<List<InboxMessage>> watchInbox({
+    required String userKey,
+    required String role,
+    required String branch,
+    String? section,
+  }) {
+    final cacheKey = _inboxCacheKey(
+      userKey: userKey,
+      role: role,
+      branch: branch,
+      section: section,
+    );
+    return _replayInboxStream(
+      cacheKey,
+      _inboxStreams.putIfAbsent(
+        cacheKey,
+        () => _createInboxStream(
+          userKey: userKey,
+          role: role,
+          branch: branch,
+          section: section,
+        ),
+      ),
+    );
+  }
+
+  static Stream<List<InboxMessage>> _createInboxStream({
     required String userKey,
     required String role,
     required String branch,
@@ -258,6 +369,12 @@ class MessagingService {
       section: section,
     );
     final stateRef = _messageState.doc(userKey);
+    final cacheKey = _inboxCacheKey(
+      userKey: userKey,
+      role: role,
+      branch: branch,
+      section: section,
+    );
 
     final controller = StreamController<List<InboxMessage>>.broadcast();
     firestore.QuerySnapshot<Map<String, dynamic>>? latestAnnouncements;
@@ -267,21 +384,44 @@ class MessagingService {
       if (latestAnnouncements == null) return;
       final announcements =
           latestAnnouncements!.docs.map(Announcement.fromDoc).toList();
-      controller.add(
-        _mergeInbox(
-          announcements: announcements,
-          readIds: _readIdsFromState(latestState),
-          hiddenIds: _hiddenIdsFromState(latestState),
-        ),
+      final merged = _mergeInbox(
+        announcements: announcements,
+        readIds: _readIdsFromState(latestState),
+        hiddenIds: _hiddenIdsFromState(latestState),
       );
+      _lastInbox[cacheKey] = merged;
+      if (!controller.isClosed) {
+        controller.add(merged);
+      }
     }
 
-    final annSub = _announcements
+    final annQuery = _announcements
         .where('audienceKeys', arrayContainsAny: audienceKeys)
         .orderBy('createdAt', descending: true)
-        .limit(_inboxLimit)
-        .snapshots()
-        .listen(
+        .limit(_inboxLimit);
+
+    Future<void> primeInbox() async {
+      try {
+        final results = await Future.wait([
+          annQuery.get(),
+          stateRef.get(),
+        ]);
+        latestAnnouncements =
+            results[0] as firestore.QuerySnapshot<Map<String, dynamic>>;
+        latestState =
+            results[1] as firestore.DocumentSnapshot<Map<String, dynamic>>;
+        emit();
+      } catch (e) {
+        if (!controller.isClosed) {
+          _lastInbox[cacheKey] = const [];
+          controller.add(const []);
+        }
+      }
+    }
+
+    unawaited(primeInbox());
+
+    final annSub = annQuery.snapshots().listen(
       (snap) {
         latestAnnouncements = snap;
         emit();
@@ -298,11 +438,20 @@ class MessagingService {
     );
 
     controller.onCancel = () async {
+      _inboxStreams.remove(cacheKey);
       await annSub.cancel();
       await stateSub.cancel();
+      if (!controller.isClosed) {
+        await controller.close();
+      }
     };
 
     return controller.stream;
+  }
+
+  static void clearInboxCache() {
+    _inboxStreams.clear();
+    _lastInbox.clear();
   }
 
   static Stream<int> watchUnreadCount({
@@ -479,7 +628,7 @@ class MessagingService {
     );
 
     final now = DateTime.now();
-    await _announcements.add({
+    final docRef = await _announcements.add({
       'senderRole': senderRole,
       'senderName': senderName,
       'senderBranch': senderBranch,
@@ -495,6 +644,36 @@ class MessagingService {
         now.add(const Duration(days: messageRetentionDays)),
       ),
     });
-    // Push notifications are sent by the onAnnouncementCreated Cloud Function.
+
+    await deliverPushToAudience(
+      audienceKeys: audienceKeys,
+      title: title.trim(),
+      body: body.trim(),
+      type: 'message',
+      itemDocId: 'msg_${docRef.id}',
+      announcementId: docRef.id,
+    );
+  }
+
+  /// Permanently deletes an announcement sent by the current user.
+  static Future<void> deleteSentAnnouncement({
+    required String announcementId,
+    required String senderRole,
+    required String senderName,
+  }) async {
+    final ref = _announcements.doc(announcementId);
+    final doc = await ref.get();
+    if (!doc.exists) {
+      throw Exception('الرسالة غير موجودة');
+    }
+
+    final data = doc.data() ?? {};
+    if (data['senderRole']?.toString() != senderRole ||
+        data['senderName']?.toString() != senderName) {
+      throw Exception('غير مصرح بحذف هذه الرسالة');
+    }
+
+    await ref.delete();
+    clearInboxCache();
   }
 }

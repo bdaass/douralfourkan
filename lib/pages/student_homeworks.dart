@@ -466,6 +466,7 @@ Future<bool> addHomework(BuildContext context) async {
                     section: sectionName,
                     teacherName: teacherName,
                     preview: text,
+                    studentId: student.studentInfo['studentID']?.toString(),
                   ));
 
                   showToast('لقد تم إرسال الواجب بنجاح');

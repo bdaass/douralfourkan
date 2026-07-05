@@ -168,6 +168,7 @@ class _ModifyPasswordScreenState extends State<ModifyPasswordScreen> {
         final querySnapshot = await adminCollection
             .where('name', isEqualTo: widget.username)
             .where('password', isEqualTo: oldPassword)
+            .limit(1)
             .get();
 
         if (querySnapshot.docs.isNotEmpty) {
@@ -199,6 +200,7 @@ class _ModifyPasswordScreenState extends State<ModifyPasswordScreen> {
             // Query Firestore for the student with the specified name
             final querySnapshot = await branchesCollection
                 .where('name', isEqualTo: widget.username)
+                .limit(1)
                 .get();
 
             // Check if the query returned any results
@@ -249,6 +251,7 @@ class _ModifyPasswordScreenState extends State<ModifyPasswordScreen> {
             // Query Firestore for the supervisor with the specified name
             final querySnapshot = await branchesCollection
                 .where('name', isEqualTo: widget.username)
+                .limit(1)
                 .get();
 
             // Check if the query returned any results
@@ -289,7 +292,7 @@ class _ModifyPasswordScreenState extends State<ModifyPasswordScreen> {
           }
       }
        else 
-             if (globalcurrentusertype == "dierctor") {
+             if (globalcurrentusertype == "director") {
           // Access Firestore collection for admins
         final firestore1 = firestore.FirebaseFirestore.instance;
         final adminCollection = firestore1.collection('director');
@@ -298,6 +301,7 @@ class _ModifyPasswordScreenState extends State<ModifyPasswordScreen> {
         final querySnapshot = await adminCollection
             .where('name', isEqualTo: widget.username)
             .where('password', isEqualTo: oldPassword)
+            .limit(1)
             .get();
 
         if (querySnapshot.docs.isNotEmpty) {

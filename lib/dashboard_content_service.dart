@@ -262,19 +262,19 @@ class DashboardContentService {
   static Future<DashboardContent> load() async {
     try {
       final branches = await fetchBranchesData();
+      final profiles = await fetchBranchProfiles(branches);
       final results = await Future.wait([
         _fetchHuffaz(),
         _fetchNews(),
         _fetchAbout(),
-        _fetchStats(branches),
-        fetchBranchProfiles(branches),
+        _fetchStats(branches, profiles),
       ]);
 
       return DashboardContent(
         huffaz: results[0] as List<HuffazEntry>,
         news: results[1] as List<NewsItem>,
         branches: branches,
-        branchProfiles: results[4] as Map<String, BranchProfile>,
+        branchProfiles: profiles,
         about: results[2] as AboutInfo,
         stats: results[3] as DashboardStats,
       );
@@ -291,23 +291,39 @@ class DashboardContentService {
     }
   }
 
-  static Future<DashboardStats> _fetchStats(List<String> branches) async {
+  static Future<DashboardStats> _fetchStats(
+    List<String> branches,
+    Map<String, BranchProfile> profiles,
+  ) async {
     try {
-      final counts = await Future.wait([
-        _countStudentsAcrossBranches(branches),
-        firestore.FirebaseFirestore.instance
-            .collection('dashboard_huffaz')
-            .count()
-            .get(),
-      ]);
+      final cachedStudentTotal = _sumCachedStudentCounts(branches, profiles);
+      final huffazCount = await firestore.FirebaseFirestore.instance
+          .collection('dashboard_huffaz')
+          .count()
+          .get();
+
       return DashboardStats(
         branchCount: branches.length,
-        studentCount: counts[0] as int,
-        huffazCount: (counts[1] as firestore.AggregateQuerySnapshot).count ?? 0,
+        studentCount: cachedStudentTotal ??
+            await _countStudentsAcrossBranches(branches),
+        huffazCount: huffazCount.count ?? 0,
       );
     } catch (_) {
       return DashboardStats(branchCount: branches.length);
     }
+  }
+
+  static int? _sumCachedStudentCounts(
+    List<String> branches,
+    Map<String, BranchProfile> profiles,
+  ) {
+    var total = 0;
+    for (final branch in branches) {
+      final count = profiles[branch]?.cachedStudentCount;
+      if (count == null) return null;
+      total += count;
+    }
+    return total;
   }
 
   static Future<int> _countStudentsAcrossBranches(List<String> branches) async {
@@ -419,6 +435,7 @@ class DashboardContentService {
     try {
       final snapshot = await firestore.FirebaseFirestore.instance
           .collection('dashboard_huffaz')
+          .limit(100)
           .get();
       final list = snapshot.docs
           .map((doc) => HuffazEntry.fromMap(doc.data(), id: doc.id))
@@ -435,6 +452,7 @@ class DashboardContentService {
     try {
       final snapshot = await firestore.FirebaseFirestore.instance
           .collection('dashboard_news')
+          .limit(50)
           .get();
       final list = snapshot.docs
           .map((doc) => NewsItem.fromMap(doc.data(), id: doc.id))

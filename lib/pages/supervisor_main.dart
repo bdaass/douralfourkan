@@ -89,7 +89,6 @@ class _SupervisorPageState extends State<SupervisorPage> {
             );
           });
           unawaited(_backgroundLightSync());
-          _backgroundRecapSyncIfNeeded();
           return;
         }
       }
@@ -114,7 +113,6 @@ class _SupervisorPageState extends State<SupervisorPage> {
             );
           });
           unawaited(_backgroundLightSync());
-          _backgroundRecapSyncIfNeeded();
           return;
         }
       }
@@ -128,6 +126,7 @@ class _SupervisorPageState extends State<SupervisorPage> {
 
       if (supervisorInformation.isEmpty) {
         showToast('حدث خطأ');
+        if (mounted) Navigator.pop(context);
         return;
       }
 
@@ -144,8 +143,6 @@ class _SupervisorPageState extends State<SupervisorPage> {
         _isLoading = false;
       });
       await _refreshAndRestartTimer();
-
-      _backgroundRecapSyncIfNeeded();
     } catch (e) {
       showToast('خطأ في تحديث البيانات: $e');
     } finally {
@@ -228,13 +225,10 @@ class _SupervisorPageState extends State<SupervisorPage> {
     }
   }
 
-  void _backgroundRecapSyncIfNeeded({bool force = false}) {
-    unawaited(_ensureRecapSynced(force: force));
-  }
-
   Future<void> _openRecapDependentPage(
-    Widget Function(Supervisor supervisor) pageBuilder,
-  ) async {
+    Widget Function(Supervisor supervisor) pageBuilder, {
+    bool refreshRosterOnReturn = false,
+  }) async {
     if (!mounted) return;
     showDialog<void>(
       context: context,
@@ -268,6 +262,9 @@ class _SupervisorPageState extends State<SupervisorPage> {
         context,
         MaterialPageRoute(builder: (context) => pageBuilder(supervisor)),
       );
+      if (refreshRosterOnReturn && mounted) {
+        await _pullToRefresh();
+      }
     } catch (_) {
       if (mounted) Navigator.of(context, rootNavigator: true).maybePop();
     }
@@ -275,6 +272,7 @@ class _SupervisorPageState extends State<SupervisorPage> {
 
   Future<void> _backgroundLightSync() async {
     if (_isLoading) return;
+    if (!isSyncStale(lastUpdateTime)) return;
     try {
       if (!await hasNetworkConnection()) return;
       final supervisorInformation = await downloadSupervisorDatabase(
@@ -298,7 +296,6 @@ class _SupervisorPageState extends State<SupervisorPage> {
         );
       });
       await _refreshAndRestartTimer();
-      _backgroundRecapSyncIfNeeded();
     } catch (_) {}
   }
 
@@ -317,26 +314,32 @@ class _SupervisorPageState extends State<SupervisorPage> {
     });
   }
 
-  /// Pull: reload cache instantly; network sync only when data is stale.
+  /// Pull: always fetch fresh roster from the server.
   Future<void> _pullToRefresh() async {
-    _reloadFromCache();
-    if (!isSyncStale(lastUpdateTime)) return;
-    if (!await hasNetworkConnection()) return;
-    await _syncFromServer(showSuccessToast: false, refreshRecapAfter: false);
+    if (!await hasNetworkConnection()) {
+      showToast('لا يوجد اتصال بالإنترنت');
+      return;
+    }
+    await _syncFromServer(
+      showSuccessToast: false,
+      clearLocal: !kIsWeb,
+      force: true,
+    );
   }
 
   Future<void> _syncFromServer({
     SupervisorSyncMode mode = SupervisorSyncMode.light,
     bool showSuccessToast = true,
-    bool refreshRecapAfter = true,
+    bool clearLocal = false,
+    bool force = false,
   }) async {
-    if (_isLoading) return;
+    if (_isLoading && !force) return;
     setState(() => _isLoading = true);
     try {
       final supervisorInformation = await downloadSupervisorDatabase(
         mode: mode,
-        existingTeachers: _supervisor.teachersList,
-        clearLocal: false,
+        existingTeachers: clearLocal ? null : _supervisor.teachersList,
+        clearLocal: clearLocal,
         showCompletionToast: showSuccessToast,
       );
 
@@ -358,9 +361,6 @@ class _SupervisorPageState extends State<SupervisorPage> {
       });
       await _refreshAndRestartTimer();
 
-      if (refreshRecapAfter && mode == SupervisorSyncMode.light) {
-        _backgroundRecapSyncIfNeeded();
-      }
     } catch (e) {
       showToast('هناك خطأ: $e');
     } finally {
@@ -617,6 +617,7 @@ class _SupervisorPageState extends State<SupervisorPage> {
                                                   widget.supervisorName,
                                               supervisor: supervisor,
                                             ),
+                                            refreshRosterOnReturn: true,
                                           ),
                                         ),
                                         RoleActionTile(
@@ -624,8 +625,8 @@ class _SupervisorPageState extends State<SupervisorPage> {
                                           label: 'طلبات الطلاب',
                                           color: const Color(0xFFFF9800),
                                           badgeCount: pendingCount,
-                                          onTap: () {
-                                            Navigator.push(
+                                          onTap: () async {
+                                            await Navigator.push(
                                               context,
                                               MaterialPageRoute(
                                                 builder: (context) =>
@@ -636,6 +637,7 @@ class _SupervisorPageState extends State<SupervisorPage> {
                                                 ),
                                               ),
                                             );
+                                            if (mounted) await _pullToRefresh();
                                           },
                                         ),
                                         StreamBuilder<int>(

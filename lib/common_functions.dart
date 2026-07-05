@@ -2683,7 +2683,7 @@ Future<Map<String, dynamic>> _downloadSupervisorRecapOnly({
         branch: globalcurrentuserbranch,
         sqlBatchOut: recapSqlBatch,
         writeSql: false,
-        preferCache: false,
+        preferCache: true,
       );
       return MapEntry(studentId, recap);
     },
@@ -2776,7 +2776,7 @@ Future<Director> _downloadDirectorRecapOnly({
         branch: branch,
         sqlBatchOut: recapSqlBatch,
         writeSql: false,
-        preferCache: false,
+        preferCache: true,
       );
       return MapEntry(key, recap);
     },
@@ -3566,6 +3566,9 @@ Future<Director> downloadDirectorDatabase({
               if (lightSync) {
                 recapData =
                     Map<String, dynamic>.from(existing?.studentRecap ?? {});
+              } else if (!studentRecapIsEmpty(existing?.studentRecap)) {
+                recapData =
+                    Map<String, dynamic>.from(existing!.studentRecap);
               } else {
                 recapData = await fetchAndSaveRecap(
                   studentid: student['studentID'],

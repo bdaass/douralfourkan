@@ -50,4 +50,4 @@ Future<List<T>> mapConcurrent<T, R>(
   return results;
 }
 
-const int supervisorFetchConcurrency = 16;
+const int supervisorFetchConcurrency = 6;

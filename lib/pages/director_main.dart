@@ -80,7 +80,6 @@ class _DirectorPageState extends State<DirectorPage> {
       if (cached != null && cached.supervisorsList.isNotEmpty) {
         setState(() => _director = cached);
         unawaited(_backgroundLightSync());
-        _backgroundRecapSyncIfNeeded();
         return;
       }
 
@@ -94,7 +93,6 @@ class _DirectorPageState extends State<DirectorPage> {
         DirectorSessionCache.write(widget.directorName, director);
         setState(() => _director = director);
         unawaited(_backgroundLightSync());
-        _backgroundRecapSyncIfNeeded();
         return;
       }
 
@@ -115,7 +113,6 @@ class _DirectorPageState extends State<DirectorPage> {
       DirectorSessionCache.write(widget.directorName, director);
       setState(() => _director = director);
       await _refreshAndRestartTimer();
-      _backgroundRecapSyncIfNeeded();
     } catch (e) {
       showToast("خطأ في تحديث البيانات: $e");
     } finally {
@@ -125,6 +122,7 @@ class _DirectorPageState extends State<DirectorPage> {
 
   Future<void> _backgroundLightSync() async {
     if (_isLoading) return;
+    if (!isSyncStale(lastUpdateTime)) return;
     try {
       if (!await hasNetworkConnection()) return;
       final director = await downloadDirectorDatabase(
@@ -138,7 +136,6 @@ class _DirectorPageState extends State<DirectorPage> {
       if (!mounted) return;
       setState(() => _director = director);
       await _refreshAndRestartTimer();
-      _backgroundRecapSyncIfNeeded();
     } catch (_) {}
   }
 
@@ -149,27 +146,35 @@ class _DirectorPageState extends State<DirectorPage> {
     setState(() => _director = cached);
   }
 
-  /// Pull: reload cache instantly; network sync only when data is stale.
+  /// Pull: always fetch fresh roster from the server.
   Future<void> _pullToRefresh() async {
-    _reloadFromCache();
-    if (!isSyncStale(lastUpdateTime)) return;
-    if (!await hasNetworkConnection()) return;
-    await _syncFromServer(showSuccessToast: false, refreshRecapAfter: false);
+    if (!await hasNetworkConnection()) {
+      showToast('لا يوجد اتصال بالإنترنت');
+      return;
+    }
+    await _syncFromServer(
+      showSuccessToast: false,
+      clearLocal: !kIsWeb,
+      force: true,
+    );
   }
 
   Future<void> _syncFromServer({
     DirectorSyncMode mode = DirectorSyncMode.light,
     bool showSuccessToast = true,
-    bool refreshRecapAfter = true,
+    bool clearLocal = false,
+    bool force = false,
   }) async {
-    if (_isLoading) return;
+    if (_isLoading && !force) return;
     setState(() => _isLoading = true);
     try {
       final director = await downloadDirectorDatabase(
         mode: mode,
-        existingSupervisors: _director.supervisorsList,
-        existingDirectorInfo: _director.directorInfo,
-        clearLocal: false,
+        existingSupervisors:
+            clearLocal ? null : _director.supervisorsList,
+        existingDirectorInfo:
+            clearLocal ? null : _director.directorInfo,
+        clearLocal: clearLocal,
         showCompletionToast: showSuccessToast,
       );
 
@@ -179,9 +184,6 @@ class _DirectorPageState extends State<DirectorPage> {
       setState(() => _director = director);
       await _refreshAndRestartTimer();
       if (showSuccessToast) showToast("تم تحديث البيانات");
-      if (refreshRecapAfter && mode == DirectorSyncMode.light) {
-        _backgroundRecapSyncIfNeeded();
-      }
     } catch (e) {
       showToast("هناك خطأ: $e");
       log("هناك خطأ: $e");
@@ -248,13 +250,10 @@ class _DirectorPageState extends State<DirectorPage> {
     }
   }
 
-  void _backgroundRecapSyncIfNeeded({bool force = false}) {
-    unawaited(_ensureRecapSynced(force: force));
-  }
-
   Future<void> _openRecapDependentPage(
-    Widget Function(Director director) pageBuilder,
-  ) async {
+    Widget Function(Director director) pageBuilder, {
+    bool refreshRosterOnReturn = false,
+  }) async {
     if (!mounted) return;
     showDialog<void>(
       context: context,
@@ -288,6 +287,9 @@ class _DirectorPageState extends State<DirectorPage> {
         context,
         MaterialPageRoute(builder: (context) => pageBuilder(director)),
       );
+      if (refreshRosterOnReturn && mounted) {
+        await _pullToRefresh();
+      }
     } catch (_) {
       if (mounted) Navigator.of(context, rootNavigator: true).maybePop();
     }
@@ -566,6 +568,7 @@ Future<Director> _getDirectorDataFromLocalDatabase() async {
                                           directorName: directorName,
                                           director: director,
                                         ),
+                                        refreshRosterOnReturn: true,
                                       ),
                                     ),
                                     RoleActionTile(

@@ -154,7 +154,7 @@ class _TeacherPageState extends State<TeacherPage> {
       teacherInformation = await downloadTeacherDatabase(
         section: studentSection,
         teacherName: widget.teacherName,
-        mode: TeacherSyncMode.full,
+        mode: TeacherSyncMode.light,
         clearLocal: !kIsWeb,
         showCompletionToast: true,
       );
@@ -183,6 +183,7 @@ class _TeacherPageState extends State<TeacherPage> {
   Future<void> _backgroundRosterSync() async {
     if (_isSyncing || _isLoading) return;
     try {
+      if (!isSyncStale(lastUpdateTime)) return;
       if (!await hasNetworkConnection()) return;
       await _syncFromServer(
         mode: TeacherSyncMode.roster,
@@ -191,14 +192,16 @@ class _TeacherPageState extends State<TeacherPage> {
     } catch (_) {}
   }
 
-  /// Pull: instant cache reload; network roster sync only when data is stale.
+  /// Pull: always fetch fresh roster from the server.
   Future<void> _pullToRefresh() async {
-    _reloadFromCache();
-    if (!isSyncStale(lastUpdateTime)) return;
-    if (!await hasNetworkConnection()) return;
+    if (!await hasNetworkConnection()) {
+      showToast('لا يوجد اتصال بالإنترنت');
+      return;
+    }
     await _syncFromServer(
       mode: TeacherSyncMode.roster,
       showSuccessToast: false,
+      force: true,
     );
   }
 
@@ -206,9 +209,10 @@ class _TeacherPageState extends State<TeacherPage> {
     String message = 'جاري تحميل البيانات...',
     bool showDialog = false,
     bool showSuccessToast = false,
-    TeacherSyncMode mode = TeacherSyncMode.light,
+    TeacherSyncMode mode = TeacherSyncMode.roster,
+    bool force = false,
   }) async {
-    if (_isSyncing) return;
+    if (_isSyncing && !force) return;
     setState(() => _isSyncing = true);
     if (showDialog) showLoadingDialog(context, message: message);
     try {

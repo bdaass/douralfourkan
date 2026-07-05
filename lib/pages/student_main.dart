@@ -93,7 +93,6 @@ class StudentPageState extends State<StudentPage> {
       }
 
       Map<String, dynamic>? studentInformation;
-      var loadedFromServer = false;
 
       if (!kIsWeb) {
         studentInformation =
@@ -124,7 +123,6 @@ class StudentPageState extends State<StudentPage> {
         clearLocal: !kIsWeb,
         existingParts: studentParts,
       );
-      loadedFromServer = true;
       _refreshAndRestartTimer();
 
       if (studentInformation.isEmpty) {
@@ -185,6 +183,7 @@ class StudentPageState extends State<StudentPage> {
 
   Future<void> _backgroundLightSync() async {
     try {
+      if (!isSyncStale(lastUpdateTime)) return;
       if (!await hasNetworkConnection()) return;
       final studentSection =
           widget.initialSection ?? await getSection(username: widget.studentName);
@@ -574,11 +573,16 @@ class StudentPageState extends State<StudentPage> {
             [monthDay] = isPresent;
       }
 
+      final studentHomeworks = await _getHomeworkDataFromLocalDatabase(
+        studentID: info['studentID'],
+      );
+
       return {
         'studentInfo': Map<String, dynamic>.from(info),
         'studentParts': Map<String, dynamic>.from(studentPartsMap),
         'studentAttendances':
             Map<String, dynamic>.from(studentAttendancesMap),
+        'studentHomeworks': studentHomeworks,
       };
     } catch (e) {
       showToast('Error fetching student data from local database: $e');

@@ -21,13 +21,12 @@ class StudentRequestService {
   }) async {
     final snapshot = await _requestsRef(branch)
         .where('status', isEqualTo: 'pending')
+        .where('requestType', isEqualTo: 'edit')
+        .where('studentDocId', isEqualTo: studentDocId)
+        .limit(1)
         .get();
 
-    return snapshot.docs.any((doc) {
-      final data = doc.data() as Map<String, dynamic>;
-      return data['requestType'] == 'edit' &&
-          data['studentDocId'] == studentDocId;
-    });
+    return snapshot.docs.isNotEmpty;
   }
 
   static Future<bool> _hasDuplicatePending({
@@ -38,14 +37,13 @@ class StudentRequestService {
   }) async {
     final snapshot = await _requestsRef(branch)
         .where('status', isEqualTo: 'pending')
+        .where('requestType', isEqualTo: requestType)
+        .where('studentName', isEqualTo: studentName)
+        .where('section', isEqualTo: section)
+        .limit(1)
         .get();
 
-    return snapshot.docs.any((doc) {
-      final data = doc.data() as Map<String, dynamic>;
-      return data['requestType'] == requestType &&
-          data['studentName'] == studentName &&
-          data['section'] == section;
-    });
+    return snapshot.docs.isNotEmpty;
   }
 
   static Future<String?> submitAddRequest({
@@ -273,6 +271,8 @@ class StudentRequestService {
   }) async {
     final snapshot = await _requestsRef(branch)
         .where('teacherName', isEqualTo: teacherName)
+        .where('status', whereIn: ['approved', 'rejected'])
+        .limit(200)
         .get();
 
     final batch = firestore.FirebaseFirestore.instance.batch();
@@ -295,6 +295,8 @@ class StudentRequestService {
   static Stream<List<Map<String, dynamic>>> watchPendingRequests(String branch) {
     return _requestsRef(branch)
         .where('status', isEqualTo: 'pending')
+        .orderBy('requestedAt', descending: true)
+        .limit(50)
         .snapshots()
         .map((snapshot) {
           final requests = snapshot.docs.map((doc) {
@@ -320,6 +322,8 @@ class StudentRequestService {
   }) {
     return _requestsRef(branch)
         .where('teacherName', isEqualTo: teacherName)
+        .orderBy('requestedAt', descending: true)
+        .limit(50)
         .snapshots()
         .map((snapshot) {
           final requests = snapshot.docs.map((doc) {
@@ -351,6 +355,7 @@ class StudentRequestService {
         .doc(section)
         .collection('students')
         .where('name', isEqualTo: studentName)
+        .limit(1)
         .get();
     return snapshot.docs.isNotEmpty;
   }
@@ -558,11 +563,30 @@ class StudentRequestService {
       throw Exception('نوع الطلب غير معروف');
     }
 
-    await docRef.update({
+    await _markRequestApproved(docRef, supervisorName);
+  }
+
+  static Future<void> _markRequestApproved(
+    firestore.DocumentReference docRef,
+    String supervisorName,
+  ) async {
+    final update = {
       'status': 'approved',
       'reviewedAt': firestore.FieldValue.serverTimestamp(),
       'reviewedBy': supervisorName,
-    });
+    };
+
+    Object? lastError;
+    for (var attempt = 0; attempt < 3; attempt++) {
+      try {
+        await docRef.update(update);
+        return;
+      } catch (e) {
+        lastError = e;
+        await Future<void>.delayed(Duration(milliseconds: 300 * (attempt + 1)));
+      }
+    }
+    throw Exception('تم تنفيذ الطلب لكن تعذر تحديث حالته: $lastError');
   }
 
   static Future<void> rejectRequest({
@@ -571,7 +595,16 @@ class StudentRequestService {
     required String supervisorName,
     String? reason,
   }) async {
-    await _requestsRef(branch).doc(requestId).update({
+    final docRef = _requestsRef(branch).doc(requestId);
+    final doc = await docRef.get();
+    if (!doc.exists) throw Exception('الطلب غير موجود');
+
+    final data = doc.data() as Map<String, dynamic>;
+    if (data['status'] != 'pending') {
+      throw Exception('تمت معالجة هذا الطلب مسبقاً');
+    }
+
+    await docRef.update({
       'status': 'rejected',
       'reviewedAt': firestore.FieldValue.serverTimestamp(),
       'reviewedBy': supervisorName,

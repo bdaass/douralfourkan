@@ -440,7 +440,7 @@ Future<int> insertAttendance(Map<String, dynamic> attendanceData) async {
         conflictAlgorithm: ConflictAlgorithm.replace,
       );
     } catch (e) {
-      showToast('خطأ في إدخال الواجب في SQL: $e');
+      showToast('خطأ في إدخال الحضور في SQL: $e');
       return -1;
     }
   }
@@ -646,19 +646,15 @@ showToast('خطأ في جلب أسماء الطلاب حسب القسم: $e');
                 recapForYear[month] = recapText;
               }
 
-              Map<String, dynamic> studentPartsMap = {};
-              if (studentRecapMap.isEmpty) {
-              // Fetch parts for the student only when recap is unavailable
-              final List<Map<String, dynamic>> studentPartsRecords = await sqlDatabaseHelper.getStudentParts(studentID);         
-
+              final List<Map<String, dynamic>> studentPartsRecords =
+                  await sqlDatabaseHelper.getStudentParts(studentID);
+              final Map<String, dynamic> studentPartsMap = {};
               for (final part in studentPartsRecords) {
                 final String partID = part['partID'];
-
-                // Fetch pages for the part
                 final List<Map<String, dynamic>> pages =
                     await sqlDatabaseHelper.getPagesForPart(studentID, partID);
 
-                Map<String, dynamic> pagesMap = {};
+                final Map<String, dynamic> pagesMap = {};
                 for (final page in pages) {
                   final String pageID = page['pageID'] ?? 'Unknown';
                   pagesMap[pageID] = {
@@ -674,7 +670,6 @@ showToast('خطأ في جلب أسماء الطلاب حسب القسم: $e');
                   'partID': partID,
                   'pages': pagesMap,
                 };
-              }
               }
 
               // Fetch homework data

@@ -290,11 +290,18 @@ class _SupervisorPendingRequestsPageState
     );
   }
 
-  Future<void> _acknowledgeAdminRequest(String id) async {
-    setState(() => _processingId = id);
+  Future<void> _acknowledgeAdminRequest(DashboardAdminRequest request) async {
+    setState(() => _processingId = request.id);
     try {
-      await DashboardRegistrationService.markAdminRequestHandled(id);
-      showToast('تم تسجيل الطلب كمُعالَج');
+      final error = await DashboardRegistrationService.processAdminRequest(
+        request: request,
+        supervisorName: widget.supervisorName,
+      );
+      if (error != null) {
+        showToast(error);
+        return;
+      }
+      showToast('تمت معالجة الطلب بنجاح');
     } catch (e) {
       showToast('خطأ: $e');
     } finally {
@@ -325,7 +332,7 @@ class _SupervisorPendingRequestsPageState
             if (request.section != null)
               _detailRow('الحلقة', request.section!),
             if (request.teacherName != null)
-              _detailRow('المعلم', request.teacherName!),
+              _detailRow('معلم الحلقة', request.teacherName!),
             if (request.details != null && request.details!.isNotEmpty)
               _detailRow('ملاحظات', request.details!),
             const SizedBox(height: 16),
@@ -333,12 +340,12 @@ class _SupervisorPendingRequestsPageState
               const Center(child: CircularProgressIndicator())
             else
               ElevatedButton(
-                onPressed: () => _acknowledgeAdminRequest(request.id),
+                onPressed: () => _acknowledgeAdminRequest(request),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: const Color(0xFF00796B),
                   foregroundColor: Colors.white,
                 ),
-                child: const Text('تمت المعالجة'),
+                child: const Text('اعتماد وإنشاء الحلقة'),
               ),
           ],
         ),

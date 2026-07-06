@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart' as firestore;
 
 import 'common_functions.dart';
@@ -201,30 +203,137 @@ class BranchStats {
 }
 
 class AboutInfo {
-  final String title;
-  final String description;
+  final String instituteTitle;
+  final String instituteSubtitle;
+  final String instituteBody;
+  final String missionTitle;
+  final String missionSubtitle;
+  final String missionBody;
+  final List<String> missionPoints;
+  final String address;
   final String email;
   final String phone;
 
   const AboutInfo({
-    required this.title,
-    required this.description,
+    required this.instituteTitle,
+    required this.instituteSubtitle,
+    required this.instituteBody,
+    required this.missionTitle,
+    required this.missionSubtitle,
+    required this.missionBody,
+    required this.missionPoints,
+    required this.address,
     required this.email,
     required this.phone,
   });
 
+  static String _orDefault(String? value, String fallback) {
+    final trimmed = value?.trim() ?? '';
+    return trimmed.isEmpty ? fallback : trimmed;
+  }
+
   factory AboutInfo.fromMap(Map<String, dynamic> data) {
+    try {
+      return AboutInfo(
+        instituteTitle: _orDefault(
+          data['instituteTitle']?.toString() ?? data['title']?.toString(),
+          defaultAboutInfo.instituteTitle,
+        ),
+        instituteSubtitle: _orDefault(
+          data['instituteSubtitle']?.toString(),
+          defaultAboutInfo.instituteSubtitle,
+        ),
+        instituteBody: _orDefault(
+          data['instituteBody']?.toString() ?? data['description']?.toString(),
+          defaultAboutInfo.instituteBody,
+        ),
+        missionTitle: _orDefault(
+          data['missionTitle']?.toString(),
+          defaultAboutInfo.missionTitle,
+        ),
+        missionSubtitle: _orDefault(
+          data['missionSubtitle']?.toString(),
+          defaultAboutInfo.missionSubtitle,
+        ),
+        missionBody: _orDefault(
+          data['missionBody']?.toString(),
+          defaultAboutInfo.missionBody,
+        ),
+        missionPoints: _parseMissionPoints(data['missionPoints']),
+        address: _orDefault(
+          data['address']?.toString(),
+          defaultAboutInfo.address,
+        ),
+        email: _orDefault(data['email']?.toString(), defaultAboutInfo.email),
+        phone: _orDefault(data['phone']?.toString(), defaultAboutInfo.phone),
+      );
+    } catch (_) {
+      return defaultAboutInfo;
+    }
+  }
+
+  static List<String> _parseMissionPoints(dynamic raw) {
+    if (raw == null) return List<String>.from(defaultAboutInfo.missionPoints);
+
+    if (raw is List) {
+      final points = raw
+          .map((e) => e?.toString().trim() ?? '')
+          .where((e) => e.isNotEmpty)
+          .toList();
+      return points.isEmpty
+          ? List<String>.from(defaultAboutInfo.missionPoints)
+          : points;
+    }
+
+    if (raw is String && raw.trim().isNotEmpty) {
+      final points = raw
+          .split('\n')
+          .map((e) => e.trim())
+          .where((e) => e.isNotEmpty)
+          .toList();
+      return points.isEmpty
+          ? List<String>.from(defaultAboutInfo.missionPoints)
+          : points;
+    }
+
+    return List<String>.from(defaultAboutInfo.missionPoints);
+  }
+
+  AboutInfo copyWith({
+    String? instituteTitle,
+    String? instituteSubtitle,
+    String? instituteBody,
+    String? missionTitle,
+    String? missionSubtitle,
+    String? missionBody,
+    List<String>? missionPoints,
+    String? address,
+    String? email,
+    String? phone,
+  }) {
     return AboutInfo(
-      title: data['title']?.toString() ?? defaultAboutInfo.title,
-      description: data['description']?.toString() ?? defaultAboutInfo.description,
-      email: data['email']?.toString() ?? defaultAboutInfo.email,
-      phone: data['phone']?.toString() ?? defaultAboutInfo.phone,
+      instituteTitle: instituteTitle ?? this.instituteTitle,
+      instituteSubtitle: instituteSubtitle ?? this.instituteSubtitle,
+      instituteBody: instituteBody ?? this.instituteBody,
+      missionTitle: missionTitle ?? this.missionTitle,
+      missionSubtitle: missionSubtitle ?? this.missionSubtitle,
+      missionBody: missionBody ?? this.missionBody,
+      missionPoints: missionPoints ?? this.missionPoints,
+      address: address ?? this.address,
+      email: email ?? this.email,
+      phone: phone ?? this.phone,
     );
   }
 
   Map<String, dynamic> toMap() => {
-        'title': title,
-        'description': description,
+        'instituteTitle': instituteTitle,
+        'instituteSubtitle': instituteSubtitle,
+        'instituteBody': instituteBody,
+        'missionTitle': missionTitle,
+        'missionSubtitle': missionSubtitle,
+        'missionBody': missionBody,
+        'missionPoints': missionPoints,
+        'address': address,
         'email': email,
         'phone': phone,
       };
@@ -246,38 +355,114 @@ class DashboardContent {
     required this.about,
     required this.stats,
   });
+
+  DashboardContent copyWith({
+    List<HuffazEntry>? huffaz,
+    List<NewsItem>? news,
+    List<String>? branches,
+    Map<String, BranchProfile>? branchProfiles,
+    AboutInfo? about,
+    DashboardStats? stats,
+  }) {
+    return DashboardContent(
+      huffaz: huffaz ?? this.huffaz,
+      news: news ?? this.news,
+      branches: branches ?? this.branches,
+      branchProfiles: branchProfiles ?? this.branchProfiles,
+      about: about ?? this.about,
+      stats: stats ?? this.stats,
+    );
+  }
 }
 
 const AboutInfo defaultAboutInfo = AboutInfo(
-  title: 'دور الفرقان للحفظ والتلاوة',
-  description:
-      'دور الفرقان للحفظ والتلاوة هي دور تعنى بحفظ وتلاوة القرآن الكريم في منطقة عكار - لبنان. '
-      'تتبع الدور لمعهد الفرقان للعلوم الشريعة ضمن إطار جمعية شباب العطاء الجزيل، '
-      'وتضم أكثر من 1500 طالب وطالبة موزعين على فروع الدور.',
+  instituteTitle: 'معهد الفرقان للعلوم الشرعية',
+  instituteSubtitle: 'ضمن جمعية شباب العطاء الجزيل - لبنان',
+  instituteBody:
+      'دور الفرقان للحفظ و التلاوة هي دور تعنى بحفظ و تلاوة القرآن الكريم في منطقة عكار - لبنان. '
+      'تتبع دور الفرقان للحفظ و التلاوة لمعهد الفرقان للعلوم الشرعية, الذي يندرج في إطار جمعية شباب العطاء الجزيل. '
+      'تأسس هذا المعهد في لبنان في العام 1427هـ \\ 2006مـ، و هو مؤسسة تختص في تقديم العلوم الشرعية للطلاب و الطالبات في المراحل الإعدادية و الثانوية.',
+  missionTitle: 'دورنا في تحفيظ القرآن وتعليمه',
+  missionSubtitle: 'مساهماتنا في بناء الأجيال',
+  missionBody:
+      'تعمل دور الفرقان للحفظ و التلاوة على تقديم تجربة تعليمية شاملة ومتميزة للطلاب في مجال تحفيظ القرآن الكريم وتعليمه. '
+      'نحن نؤمن بأن التعليم الجيد لا يقتصر فقط على الحفظ والتلاوة، بل يمتد ليشمل تطوير مهارات الطالب وتنميته تربويًا وروحيًا.',
+  missionPoints: [
+    'العناية بإتقان التلاوة و الحفظ',
+    'منح إجازة بالسند المتصل الى حضرة النبي ﷺ',
+    'القيام بأنشطة ترفيهية و تربوية للطلاب',
+  ],
+  address: 'جمعية شباب العطاء الجزيل, البيرة - عكار, لبنان',
   email: 'douralfourkan@gmail.com',
   phone: '9610000000',
 );
 
 class DashboardContentService {
-  static Future<DashboardContent> load() async {
+  static DashboardContent? _memoryCache;
+  static DateTime? _memoryCacheAt;
+  static const _memoryCacheTtl = Duration(minutes: 5);
+  static final _cacheUpdates = StreamController<DashboardContent>.broadcast();
+
+  static Stream<DashboardContent> get onCacheUpdated => _cacheUpdates.stream;
+
+  static void _publishCache() {
+    final cached = _memoryCache;
+    if (cached != null && !_cacheUpdates.isClosed) {
+      _cacheUpdates.add(cached);
+    }
+  }
+
+  static void invalidateCache() {
+    _memoryCache = null;
+    _memoryCacheAt = null;
+  }
+
+  static Future<DashboardContent> load({bool forceRefresh = false}) async {
+    if (!forceRefresh &&
+        _memoryCache != null &&
+        _memoryCacheAt != null &&
+        DateTime.now().difference(_memoryCacheAt!) < _memoryCacheTtl) {
+      return _memoryCache!;
+    }
+
+    if (!forceRefresh && _memoryCache != null) {
+      unawaited(_loadAndCache());
+      return _memoryCache!;
+    }
+
+    return _loadAndCache();
+  }
+
+  static Future<DashboardContent> _loadAndCache() async {
     try {
       final branches = await fetchBranchesData();
-      final profiles = await fetchBranchProfiles(branches);
+
       final results = await Future.wait([
+        fetchBranchProfiles(branches),
         _fetchHuffaz(),
         _fetchNews(),
         _fetchAbout(),
-        _fetchStats(branches, profiles),
       ]);
 
-      return DashboardContent(
-        huffaz: results[0] as List<HuffazEntry>,
-        news: results[1] as List<NewsItem>,
+      final profiles = results[0] as Map<String, BranchProfile>;
+      final stats = await _fetchStatsFast(branches, profiles);
+
+      final content = DashboardContent(
+        huffaz: results[1] as List<HuffazEntry>,
+        news: results[2] as List<NewsItem>,
         branches: branches,
         branchProfiles: profiles,
-        about: results[2] as AboutInfo,
-        stats: results[3] as DashboardStats,
+        about: results[3] as AboutInfo,
+        stats: stats,
       );
+
+      _memoryCache = content;
+      _memoryCacheAt = DateTime.now();
+      _publishCache();
+
+      unawaited(_refreshStatsInBackground(branches, profiles));
+
+      return content;
     } catch (_) {
       final branches = await fetchBranchesData();
       return DashboardContent(
@@ -291,7 +476,44 @@ class DashboardContentService {
     }
   }
 
-  static Future<DashboardStats> _fetchStats(
+  static DashboardContent? peekCache() => _memoryCache;
+
+  static Future<void> _refreshStatsInBackground(
+    List<String> branches,
+    Map<String, BranchProfile> profiles,
+  ) async {
+    try {
+      final stats = await _fetchStatsLive(branches, profiles);
+      if (_memoryCache != null) {
+        _memoryCache = _memoryCache!.copyWith(stats: stats);
+        _memoryCacheAt = DateTime.now();
+        _publishCache();
+      }
+    } catch (_) {}
+  }
+
+  static Future<DashboardStats> _fetchStatsFast(
+    List<String> branches,
+    Map<String, BranchProfile> profiles,
+  ) async {
+    try {
+      final cachedStudentTotal = _sumCachedStudentCounts(branches, profiles);
+      final huffazCount = await firestore.FirebaseFirestore.instance
+          .collection('dashboard_huffaz')
+          .count()
+          .get();
+
+      return DashboardStats(
+        branchCount: branches.length,
+        studentCount: cachedStudentTotal ?? 0,
+        huffazCount: huffazCount.count ?? 0,
+      );
+    } catch (_) {
+      return DashboardStats(branchCount: branches.length);
+    }
+  }
+
+  static Future<DashboardStats> _fetchStatsLive(
     List<String> branches,
     Map<String, BranchProfile> profiles,
   ) async {
@@ -358,21 +580,27 @@ class DashboardContentService {
     List<String> branches,
   ) async {
     if (branches.isEmpty) return {};
-    final map = <String, BranchProfile>{};
-    for (final branch in branches) {
-      try {
-        final doc = await firestore.FirebaseFirestore.instance
-            .collection('dashboard_branches')
-            .doc(_branchDocId(branch))
-            .get();
-        map[branch] = doc.exists
-            ? BranchProfile.fromMap(branch, doc.data() ?? {})
-            : BranchProfile.fallback(branch);
-      } catch (_) {
-        map[branch] = BranchProfile.fallback(branch);
-      }
-    }
-    return map;
+
+    final entries = await Future.wait(
+      branches.map((branch) async {
+        try {
+          final doc = await firestore.FirebaseFirestore.instance
+              .collection('dashboard_branches')
+              .doc(_branchDocId(branch))
+              .get(const firestore.GetOptions(
+                source: firestore.Source.serverAndCache,
+              ));
+          final profile = doc.exists
+              ? BranchProfile.fromMap(branch, doc.data() ?? {})
+              : BranchProfile.fallback(branch);
+          return MapEntry(branch, profile);
+        } catch (_) {
+          return MapEntry(branch, BranchProfile.fallback(branch));
+        }
+      }),
+    );
+
+    return Map.fromEntries(entries);
   }
 
   static String _branchDocId(String branchName) =>
@@ -428,7 +656,12 @@ class DashboardContentService {
     await firestore.FirebaseFirestore.instance
         .collection('dashboard_about')
         .doc('info')
-        .set(about.toMap(), firestore.SetOptions(merge: true));
+        .set(about.toMap());
+    if (_memoryCache != null) {
+      _memoryCache = _memoryCache!.copyWith(about: about);
+      _memoryCacheAt = DateTime.now();
+      _publishCache();
+    }
   }
 
   static Future<List<HuffazEntry>> _fetchHuffaz() async {
@@ -436,7 +669,9 @@ class DashboardContentService {
       final snapshot = await firestore.FirebaseFirestore.instance
           .collection('dashboard_huffaz')
           .limit(100)
-          .get();
+          .get(const firestore.GetOptions(
+            source: firestore.Source.serverAndCache,
+          ));
       final list = snapshot.docs
           .map((doc) => HuffazEntry.fromMap(doc.data(), id: doc.id))
           .where((e) => e.name.isNotEmpty)
@@ -453,7 +688,9 @@ class DashboardContentService {
       final snapshot = await firestore.FirebaseFirestore.instance
           .collection('dashboard_news')
           .limit(50)
-          .get();
+          .get(const firestore.GetOptions(
+            source: firestore.Source.serverAndCache,
+          ));
       final list = snapshot.docs
           .map((doc) => NewsItem.fromMap(doc.data(), id: doc.id))
           .where((e) => e.title.isNotEmpty && e.title != 'مسودة')
@@ -470,7 +707,9 @@ class DashboardContentService {
       final doc = await firestore.FirebaseFirestore.instance
           .collection('dashboard_about')
           .doc('info')
-          .get();
+          .get(const firestore.GetOptions(
+            source: firestore.Source.serverAndCache,
+          ));
       if (!doc.exists) return defaultAboutInfo;
       return AboutInfo.fromMap(doc.data() ?? {});
     } catch (_) {

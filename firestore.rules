@@ -23,8 +23,7 @@ service cloud.firestore {
     match /user_notifications/{userKey}/items/{itemId} {
       allow read: if true;
       allow create: if true;
-      allow update: if false;
-      allow delete: if true;
+      allow update, delete: if false;
     }
 
     match /dashboard_huffaz/{docId} {
@@ -59,9 +58,15 @@ service cloud.firestore {
       allow update, delete: if true;
     }
 
+    match /dashboard_messages/{docId} {
+      allow read: if true;
+      allow create: if true;
+      allow update, delete: if true;
+    }
+
     match /brancheslist/{docId} {
       allow read: if true;
-      allow write: if false;
+      allow write: if true;
     }
 
     match /branches/{branchId}/{document=**} {

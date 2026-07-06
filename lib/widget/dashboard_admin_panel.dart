@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 
 import '../app_theme.dart';
+import '../dashboard_contact_service.dart';
 import '../dashboard_registration_service.dart';
 import '../responsive_layout.dart';
 import 'dashboard_page_layout.dart';
@@ -43,7 +45,27 @@ class DashboardAdminPanel extends StatelessWidget {
         ),
         SizedBox(height: r.sp(20, desktop: 24)),
         DashboardFoldableSection(
-          title: 'إضافة فرع / حلقة / معلم',
+          title: 'رسائل التواصل',
+          icon: Icons.mail_outline,
+          initiallyExpanded: false,
+          child: StreamBuilder<List<DashboardContactMessage>>(
+            stream: DashboardContactService.watchMessages(),
+            builder: (context, snapshot) {
+              final items = snapshot.data ?? [];
+              if (items.isEmpty) {
+                return _emptyBox(context, 'لا توجد رسائل تواصل');
+              }
+              return Column(
+                children: items
+                    .map((msg) => _contactMessageCard(context, msg))
+                    .toList(),
+              );
+            },
+          ),
+        ),
+        SizedBox(height: r.sp(20, desktop: 24)),
+        DashboardFoldableSection(
+          title: 'إضافة فرع / حلقة',
           icon: Icons.add_business_outlined,
           initiallyExpanded: false,
           child: _structuralRequestForm(context),
@@ -151,7 +173,91 @@ class DashboardAdminPanel extends StatelessWidget {
   }
 
   Widget _structuralRequestForm(BuildContext context) {
-  return _StructuralRequestForm(branches: branches);
+    return _StructuralRequestForm(branches: branches);
+  }
+
+  Widget _contactMessageCard(BuildContext context, DashboardContactMessage msg) {
+    final r = context.responsive;
+    final date = msg.createdAt != null
+        ? DateFormat('yyyy/MM/dd  HH:mm', 'ar').format(msg.createdAt!)
+        : '';
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: EdgeInsets.all(r.sp(14, desktop: 16)),
+      decoration: BoxDecoration(
+        color: msg.read ? Colors.white : AppColors.primary.withValues(alpha: 0.06),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: msg.read
+              ? Colors.grey.shade200
+              : AppColors.primary.withValues(alpha: 0.35),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  msg.name,
+                  style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: r.sp(16, desktop: 17),
+                    color: AppColors.primaryDark,
+                  ),
+                ),
+              ),
+              if (!msg.read)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: AppColors.primary,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Text(
+                    'جديدة',
+                    style: TextStyle(color: Colors.white, fontSize: 11),
+                  ),
+                ),
+            ],
+          ),
+          if (date.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(date, style: TextStyle(color: Colors.grey.shade600, fontSize: 12)),
+          ],
+          const SizedBox(height: 8),
+          _meta(Icons.contact_phone_outlined, msg.contact),
+          const SizedBox(height: 10),
+          Text(
+            msg.message,
+            style: TextStyle(
+              color: Colors.grey.shade800,
+              fontSize: r.sp(14, desktop: 15),
+              height: 1.55,
+            ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              if (!msg.read)
+                TextButton.icon(
+                  onPressed: () => DashboardContactService.markRead(msg.id),
+                  icon: const Icon(Icons.mark_email_read_outlined, size: 18),
+                  label: const Text('تعليم كمقروءة'),
+                ),
+              const Spacer(),
+              IconButton(
+                tooltip: 'حذف',
+                onPressed: () => DashboardContactService.deleteMessage(msg.id),
+                icon: Icon(Icons.delete_outline, color: Colors.red.shade400),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
   }
 
   Widget _emptyBox(BuildContext context, String message) {
@@ -191,6 +297,14 @@ class _StructuralRequestFormState extends State<_StructuralRequestForm> {
   bool _saving = false;
 
   @override
+  void initState() {
+    super.initState();
+    if (widget.branches.isNotEmpty) {
+      _selectedBranch = widget.branches.first;
+    }
+  }
+
+  @override
   void dispose() {
     _branchCtrl.dispose();
     _sectionCtrl.dispose();
@@ -202,7 +316,14 @@ class _StructuralRequestFormState extends State<_StructuralRequestForm> {
   Future<void> _submit() async {
     final branch = _type == 'add_branch'
         ? _branchCtrl.text.trim()
-        : (_selectedBranch ?? _branchCtrl.text.trim());
+        : (_selectedBranch ?? _branchDropdownValue ?? '').trim();
+
+    if (branch.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('اسم الفرع مطلوب')),
+      );
+      return;
+    }
 
     setState(() => _saving = true);
     final error = await DashboardRegistrationService.submitAdminRequest(
@@ -226,8 +347,22 @@ class _StructuralRequestFormState extends State<_StructuralRequestForm> {
     _teacherCtrl.clear();
     _detailsCtrl.clear();
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('تم إرسال الطلب للمشرف')),
+      SnackBar(
+        content: Text(
+          _type == 'add_branch'
+              ? 'تم إرسال طلب الفرع للمدير للموافقة'
+              : 'تم إرسال طلب الحلقة للمشرف',
+        ),
+      ),
     );
+  }
+
+  String? get _branchDropdownValue {
+    if (widget.branches.isEmpty) return null;
+    if (_selectedBranch != null && widget.branches.contains(_selectedBranch)) {
+      return _selectedBranch;
+    }
+    return widget.branches.first;
   }
 
   @override
@@ -247,8 +382,10 @@ class _StructuralRequestFormState extends State<_StructuralRequestForm> {
             decoration: const InputDecoration(labelText: 'نوع الطلب'),
             items: const [
               DropdownMenuItem(value: 'add_branch', child: Text('إضافة فرع')),
-              DropdownMenuItem(value: 'add_section', child: Text('إضافة حلقة')),
-              DropdownMenuItem(value: 'add_teacher', child: Text('إضافة معلم')),
+              DropdownMenuItem(
+                value: 'add_section_with_teacher',
+                child: Text('إضافة حلقة مع معلمها'),
+              ),
             ],
             onChanged: (v) => setState(() => _type = v ?? 'add_branch'),
           ),
@@ -258,27 +395,27 @@ class _StructuralRequestFormState extends State<_StructuralRequestForm> {
               controller: _branchCtrl,
               decoration: const InputDecoration(labelText: 'اسم الفرع الجديد'),
             )
+          else if (widget.branches.isEmpty)
+            const Text('لا توجد فروع متاحة. يجب إضافة فرع أولاً.')
           else
             DropdownButtonFormField<String>(
-              value: _selectedBranch ?? (widget.branches.isNotEmpty ? widget.branches.first : null),
+              value: _branchDropdownValue,
               decoration: const InputDecoration(labelText: 'الفرع'),
               items: widget.branches
                   .map((b) => DropdownMenuItem(value: b, child: Text(b)))
                   .toList(),
               onChanged: (v) => setState(() => _selectedBranch = v),
             ),
-          if (_type == 'add_section' || _type == 'add_teacher') ...[
+          if (_type == 'add_section_with_teacher') ...[
             const SizedBox(height: 12),
             TextField(
               controller: _sectionCtrl,
               decoration: const InputDecoration(labelText: 'اسم الحلقة'),
             ),
-          ],
-          if (_type == 'add_teacher') ...[
             const SizedBox(height: 12),
             TextField(
               controller: _teacherCtrl,
-              decoration: const InputDecoration(labelText: 'اسم المعلم'),
+              decoration: const InputDecoration(labelText: 'اسم معلم الحلقة'),
             ),
           ],
           const SizedBox(height: 12),
@@ -289,7 +426,11 @@ class _StructuralRequestFormState extends State<_StructuralRequestForm> {
           ),
           const SizedBox(height: 16),
           FilledButton(
-            onPressed: _saving ? null : _submit,
+            onPressed: _saving ||
+                    (_type == 'add_section_with_teacher' &&
+                        widget.branches.isEmpty)
+                ? null
+                : _submit,
             style: FilledButton.styleFrom(backgroundColor: AppColors.primary),
             child: _saving
                 ? const SizedBox(
@@ -300,7 +441,11 @@ class _StructuralRequestFormState extends State<_StructuralRequestForm> {
                       color: Colors.white,
                     ),
                   )
-                : const Text('إرسال للمشرف'),
+                : Text(
+                    _type == 'add_branch'
+                        ? 'إرسال للمدير'
+                        : 'إرسال للمشرف',
+                  ),
           ),
         ],
       ),

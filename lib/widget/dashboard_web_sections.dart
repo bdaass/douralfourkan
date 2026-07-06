@@ -5,20 +5,22 @@ import '../app_theme.dart';
 import '../dashboard_contact_service.dart';
 import '../dashboard_content_service.dart';
 import '../responsive_layout.dart';
-import '../widget/network_image_gallery.dart';
 import 'dashboard_page_layout.dart';
+import 'web_layout.dart';
 
 /// Website-style sections below branches and huffaz on the home page.
 class DashboardWebSections extends StatelessWidget {
   final AboutInfo about;
   final bool isAdmin;
-  final VoidCallback? onEditAbout;
+  final VoidCallback? onEditWhoWeAre;
+  final VoidCallback? onEditContact;
 
   const DashboardWebSections({
     super.key,
     required this.about,
     this.isAdmin = false,
-    this.onEditAbout,
+    this.onEditWhoWeAre,
+    this.onEditContact,
   });
 
   @override
@@ -33,12 +35,19 @@ class DashboardWebSections extends StatelessWidget {
           title: 'من نحن',
           icon: Icons.info_outline,
           initiallyExpanded: true,
+          trailing: isAdmin && onEditWhoWeAre != null
+              ? IconButton(
+                  tooltip: 'تعديل من نحن',
+                  onPressed: onEditWhoWeAre,
+                  icon: const Icon(Icons.edit_outlined, color: AppColors.primary),
+                )
+              : null,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _InstituteBody(),
+              _InstituteBody(about: about),
               SizedBox(height: gap),
-              const _MissionBody(),
+              _MissionBody(about: about),
             ],
           ),
         ),
@@ -50,17 +59,10 @@ class DashboardWebSections extends StatelessWidget {
           child: const _ParticipateBody(),
         ),
         SizedBox(height: gap),
-        DashboardFoldableSection(
-          title: 'ألبوم الصور',
-          icon: Icons.photo_library_outlined,
-          initiallyExpanded: false,
-          child: const _GalleryBody(),
-        ),
-        SizedBox(height: gap),
         DashboardContactFormSection(
           about: about,
           isAdmin: isAdmin,
-          onEditAbout: onEditAbout,
+          onEditContact: onEditContact,
         ),
         SizedBox(height: gap),
         DashboardFooterSection(about: about),
@@ -70,15 +72,13 @@ class DashboardWebSections extends StatelessWidget {
 }
 
 class _InstituteBody extends StatelessWidget {
-  const _InstituteBody();
+  final AboutInfo about;
+
+  const _InstituteBody({required this.about});
 
   @override
   Widget build(BuildContext context) {
     final r = context.responsive;
-    const instituteText =
-        'دور الفرقان للحفظ و التلاوة هي دور تعنى بحفظ و تلاوة القرآن الكريم في منطقة عكار - لبنان. '
-        'تتبع دور الفرقان للحفظ و التلاوة لمعهد الفرقان للعلوم الشرعية, الذي يندرج في إطار جمعية شباب العطاء الجزيل. '
-        'تأسس هذا المعهد في لبنان في العام 1427هـ \\ 2006مـ، و هو مؤسسة تختص في تقديم العلوم الشرعية للطلاب و الطالبات في المراحل الإعدادية و الثانوية.';
 
     final textStyle = TextStyle(
       color: Colors.grey.shade800,
@@ -95,102 +95,54 @@ class _InstituteBody extends StatelessWidget {
       ),
       child: Padding(
         padding: EdgeInsets.all(r.sp(18, desktop: 24)),
-        child: r.isPhone
-            ? Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    'معهد الفرقان للعلوم الشرعية',
-                    style: textStyle.copyWith(
-                      fontWeight: FontWeight.bold,
-                      color: AppColors.primaryDark,
-                      fontSize: r.sp(17, desktop: 19),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text('ضمن جمعية شباب العطاء الجزيل - لبنان',
-                      style: textStyle.copyWith(fontWeight: FontWeight.w600)),
-                  const SizedBox(height: 12),
-                  Text(instituteText, style: textStyle, textAlign: TextAlign.justify),
-                  SizedBox(height: r.sp(16, desktop: 20)),
-                  _logosRow(r),
-                  SizedBox(height: r.sp(16, desktop: 20)),
-                  _servicePhotos(r),
-                ],
-              )
-            : Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    flex: 5,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Text(
-                          'معهد الفرقان للعلوم الشرعية',
-                          style: textStyle.copyWith(
-                            fontWeight: FontWeight.bold,
-                            color: AppColors.primaryDark,
-                            fontSize: r.sp(17, desktop: 19),
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        Text('ضمن جمعية شباب العطاء الجزيل - لبنان',
-                            style: textStyle.copyWith(fontWeight: FontWeight.w600)),
-                        const SizedBox(height: 12),
-                        Text(instituteText, style: textStyle, textAlign: TextAlign.justify),
-                        SizedBox(height: r.sp(16, desktop: 20)),
-                        _logosRow(r),
-                      ],
-                    ),
-                  ),
-                  SizedBox(width: r.sp(20, desktop: 28)),
-                  Expanded(flex: 3, child: _servicePhotos(r)),
-                ],
-              ),
-      ),
-    );
-  }
-
-  Widget _logosRow(AppResponsive r) {
-    return Row(
-      children: [
-        Expanded(child: Image.asset(AppAssets.logo, height: r.sp(72, desktop: 90))),
-        const SizedBox(width: 12),
-        Expanded(child: Image.asset(AppAssets.instituteLogo, height: r.sp(72, desktop: 90))),
-      ],
-    );
-  }
-
-  Widget _servicePhotos(AppResponsive r) {
-    const images = [AppAssets.service1, AppAssets.service2, AppAssets.service3];
-    return Row(
-      children: [
-        for (var i = 0; i < images.length; i++) ...[
-          if (i > 0) SizedBox(width: r.sp(6, desktop: 8)),
-          Expanded(
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(10),
-              child: AspectRatio(
-                aspectRatio: 1,
-                child: Image.asset(images[i], fit: BoxFit.cover),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              about.instituteTitle,
+              style: textStyle.copyWith(
+                fontWeight: FontWeight.bold,
+                color: AppColors.primaryDark,
+                fontSize: r.sp(17, desktop: 19),
               ),
             ),
-          ),
-        ],
-      ],
+            if (about.instituteSubtitle.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Text(
+                about.instituteSubtitle,
+                style: textStyle.copyWith(fontWeight: FontWeight.w600),
+              ),
+            ],
+            const SizedBox(height: 12),
+            Text(about.instituteBody, style: textStyle, textAlign: TextAlign.justify),
+            SizedBox(height: r.sp(24, desktop: 32)),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Image.asset(
+                  AppAssets.logo,
+                  height: r.sp(110, desktop: 140),
+                  fit: BoxFit.contain,
+                ),
+                SizedBox(width: r.sp(20, desktop: 32)),
+                Image.asset(
+                  AppAssets.instituteLogo,
+                  height: r.sp(110, desktop: 140),
+                  fit: BoxFit.contain,
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
 
 class _MissionBody extends StatelessWidget {
-  const _MissionBody();
+  final AboutInfo about;
 
-  static const _points = [
-    'العناية بإتقان التلاوة و الحفظ',
-    'منح إجازة بالسند المتصل الى حضرة النبي ﷺ',
-    'القيام بأنشطة ترفيهية و تربوية للطلاب',
-  ];
+  const _MissionBody({required this.about});
 
   @override
   Widget build(BuildContext context) {
@@ -209,26 +161,27 @@ class _MissionBody extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
-              'دورنا في تحفيظ القرآن وتعليمه',
+              about.missionTitle,
               style: TextStyle(
                 fontSize: r.sp(17, desktop: 19),
                 fontWeight: FontWeight.bold,
                 color: AppColors.primaryDark,
               ),
             ),
-            const SizedBox(height: 6),
-            Text(
-              'مساهماتنا في بناء الأجيال',
-              style: TextStyle(
-                fontSize: r.sp(15, desktop: 16),
-                fontWeight: FontWeight.w600,
-                color: Colors.grey.shade700,
+            if (about.missionSubtitle.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(
+                about.missionSubtitle,
+                style: TextStyle(
+                  fontSize: r.sp(15, desktop: 16),
+                  fontWeight: FontWeight.w600,
+                  color: Colors.grey.shade700,
+                ),
               ),
-            ),
+            ],
             SizedBox(height: r.sp(12, desktop: 14)),
             Text(
-              'تعمل دور الفرقان للحفظ و التلاوة على تقديم تجربة تعليمية شاملة ومتميزة للطلاب في مجال تحفيظ القرآن الكريم وتعليمه. '
-              'نحن نؤمن بأن التعليم الجيد لا يقتصر فقط على الحفظ والتلاوة، بل يمتد ليشمل تطوير مهارات الطالب وتنميته تربويًا وروحيًا.',
+              about.missionBody,
               style: TextStyle(
                 color: Colors.grey.shade800,
                 height: 1.75,
@@ -237,7 +190,7 @@ class _MissionBody extends StatelessWidget {
               textAlign: TextAlign.justify,
             ),
             SizedBox(height: r.sp(12, desktop: 14)),
-            for (final point in _points)
+            for (final point in about.missionPoints)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
                 child: Row(
@@ -269,11 +222,13 @@ class _ParticipateItem {
   final String image;
   final String title;
   final String description;
+  final IconData icon;
 
   const _ParticipateItem({
     required this.image,
     required this.title,
     required this.description,
+    required this.icon,
   });
 }
 
@@ -283,30 +238,35 @@ class _ParticipateBody extends StatelessWidget {
   static const _items = [
     _ParticipateItem(
       image: AppAssets.donate1,
+      icon: Icons.add_location_alt_outlined,
       title: 'إنشاء فرع جديد',
       description:
           'إنشاء فرع جديد لدار الفرقان في منطقة جديدة، ليتسنى لنا نشر الخير وتعميم بركة حفظ وتلاوة القرآن في مناطق أوسع',
     ),
     _ParticipateItem(
       image: AppAssets.donate2,
+      icon: Icons.school_outlined,
       title: 'دعم المعلمين و المعلمات',
       description:
           'بدعمك للمعلمين والمعلمات، تساهم في نشر نور القرآن وتربية جيل قرآني ينير المستقبل',
     ),
     _ParticipateItem(
       image: AppAssets.donate3,
+      icon: Icons.emoji_events_outlined,
       title: 'دعم الطلاب المتميزين',
       description:
           'ساهم في دعم الطلاب من خلال الجوائز التحفيزية في المسابقات ومكافأة المتميزين',
     ),
     _ParticipateItem(
       image: AppAssets.donate4,
+      icon: Icons.menu_book_outlined,
       title: 'شراء المصاحف و الوسائل المادية',
       description:
           'ساهم في شراء مصاحف وأجزاء من المصحف والوسائل المادية لتعزيز تعلم القرآن الكريم',
     ),
     _ParticipateItem(
       image: AppAssets.donate5,
+      icon: Icons.favorite_outline,
       title: 'مساهمة شهرية',
       description:
           'اجعل لك مساهمة شهرية في دعم تعليم وتحفيظ القرآن، ليكون لك أجرٌ مستمرٌ بإذن الله',
@@ -316,36 +276,67 @@ class _ParticipateBody extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final r = context.responsive;
-    final columns = r.isPhone ? 1 : (r.isTablet ? 2 : 3);
+
+    final intro = Container(
+      padding: EdgeInsets.symmetric(
+        horizontal: r.sp(16, desktop: 20),
+        vertical: r.sp(14, desktop: 16),
+      ),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: [
+            AppColors.primary.withValues(alpha: 0.12),
+            AppColors.primary.withValues(alpha: 0.04),
+          ],
+        ),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.primary.withValues(alpha: 0.2)),
+      ),
+      child: Text(
+        'خيركم من تعلم القرآن وعلمه — ساهم بصدقة جارية وكن شريكًا في الخير',
+        textAlign: TextAlign.center,
+        style: TextStyle(
+          color: AppColors.primaryDarker,
+          fontSize: r.sp(15, desktop: 16),
+          fontWeight: FontWeight.w600,
+          height: 1.6,
+        ),
+      ),
+    );
+
+    if (WebLayout.isWebsite(context)) {
+      final columns = r.isDesktop ? 3 : 2;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          intro,
+          SizedBox(height: r.sp(16, desktop: 20)),
+          GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: columns,
+              mainAxisSpacing: 16,
+              crossAxisSpacing: 16,
+              childAspectRatio: r.isDesktop ? 1.35 : 1.1,
+            ),
+            itemCount: _items.length,
+            itemBuilder: (context, index) =>
+                _ParticipateCard(item: _items[index]),
+          ),
+        ],
+      );
+    }
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
-          'خيركم من تعلم القرآن وعلمه — ساهم بصدقة جارية وكن شريكًا في الخير',
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            color: Colors.grey.shade700,
-            fontSize: r.sp(14, desktop: 15),
-            height: 1.6,
-          ),
-        ),
-        SizedBox(height: r.sp(14, desktop: 18)),
-        LayoutBuilder(
-          builder: (context, constraints) {
-            final itemWidth = (constraints.maxWidth - (columns - 1) * 12) / columns;
-            return Wrap(
-              spacing: 12,
-              runSpacing: 12,
-              children: _items
-                  .map((item) => SizedBox(
-                        width: columns == 1 ? double.infinity : itemWidth,
-                        child: _ParticipateCard(item: item),
-                      ))
-                  .toList(),
-            );
-          },
-        ),
+        intro,
+        SizedBox(height: r.sp(16, desktop: 20)),
+        ..._items.map((item) => Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: _ParticipateCard(item: item),
+            )),
       ],
     );
   }
@@ -359,81 +350,137 @@ class _ParticipateCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final r = context.responsive;
+    final imageSize = r.sp(56, desktop: 64);
+    final onWeb = WebLayout.isWebsite(context);
 
-    return Card(
-      elevation: 0,
-      clipBehavior: Clip.antiAlias,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
-        side: BorderSide(color: Colors.grey.shade200),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          AspectRatio(
-            aspectRatio: 16 / 10,
-            child: Image.asset(item.image, fit: BoxFit.cover),
-          ),
-          Padding(
-            padding: EdgeInsets.all(r.sp(14, desktop: 16)),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+    if (onWeb) {
+      return WebContentCard(
+        padding: EdgeInsets.all(r.sp(14, desktop: 16)),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(12),
+              child: Image.asset(
+                item.image,
+                height: r.sp(100, desktop: 120),
+                width: double.infinity,
+                fit: BoxFit.cover,
+              ),
+            ),
+            SizedBox(height: r.sp(12, desktop: 14)),
+            Row(
               children: [
-                Text(
-                  item.title,
-                  style: TextStyle(
-                    fontWeight: FontWeight.bold,
-                    fontSize: r.sp(15, desktop: 16),
-                    color: AppColors.primaryDark,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  item.description,
-                  style: TextStyle(
-                    color: Colors.grey.shade700,
-                    fontSize: r.sp(13, desktop: 14),
-                    height: 1.6,
+                Icon(item.icon, color: AppColors.primary, size: 18),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    item.title,
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: r.sp(15, desktop: 16),
+                      color: AppColors.primaryDark,
+                    ),
                   ),
                 ),
               ],
             ),
+            const SizedBox(height: 8),
+            Text(
+              item.description,
+              style: TextStyle(
+                color: Colors.grey.shade700,
+                fontSize: r.sp(13, desktop: 14),
+                height: 1.55,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: Colors.grey.shade200),
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.primary.withValues(alpha: 0.08),
+            blurRadius: 16,
+            offset: const Offset(0, 6),
           ),
         ],
       ),
-    );
-  }
-}
-
-class _GalleryBody extends StatelessWidget {
-  const _GalleryBody();
-
-  @override
-  Widget build(BuildContext context) {
-    final r = context.responsive;
-    final columns = r.isPhone ? 2 : 4;
-
-    return GridView.builder(
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: columns,
-        crossAxisSpacing: 4,
-        mainAxisSpacing: 4,
-        childAspectRatio: 1,
-      ),
-      itemCount: AppAssets.galleryImages.length,
-      itemBuilder: (context, index) {
-        final path = AppAssets.galleryImages[index];
-        return InkWell(
-          onTap: () => NetworkImageGallery.openAssets(
-            context,
-            assetPaths: AppAssets.galleryImages,
-            initialIndex: index,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(18),
+        child: IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Container(
+                width: 5,
+                color: AppColors.primary,
+              ),
+              ClipRRect(
+                borderRadius: const BorderRadius.horizontal(left: Radius.circular(0)),
+                child: Image.asset(
+                  item.image,
+                  width: imageSize,
+                  height: imageSize,
+                  fit: BoxFit.cover,
+                ),
+              ),
+              Expanded(
+                child: Padding(
+                  padding: EdgeInsets.all(r.sp(14, desktop: 16)),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(6),
+                            decoration: BoxDecoration(
+                              color: AppColors.primary.withValues(alpha: 0.1),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Icon(
+                              item.icon,
+                              color: AppColors.primary,
+                              size: r.sp(14, desktop: 16),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              item.title,
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: r.sp(15, desktop: 16),
+                                color: AppColors.primaryDark,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        item.description,
+                        style: TextStyle(
+                          color: Colors.grey.shade700,
+                          fontSize: r.sp(13, desktop: 14),
+                          height: 1.6,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
           ),
-          child: Image.asset(path, fit: BoxFit.cover),
-        );
-      },
+        ),
+      ),
     );
   }
 }
@@ -441,13 +488,13 @@ class _GalleryBody extends StatelessWidget {
 class DashboardContactFormSection extends StatefulWidget {
   final AboutInfo about;
   final bool isAdmin;
-  final VoidCallback? onEditAbout;
+  final VoidCallback? onEditContact;
 
   const DashboardContactFormSection({
     super.key,
     required this.about,
     this.isAdmin = false,
-    this.onEditAbout,
+    this.onEditContact,
   });
 
   @override
@@ -457,14 +504,14 @@ class DashboardContactFormSection extends StatefulWidget {
 
 class _DashboardContactFormSectionState extends State<DashboardContactFormSection> {
   final _nameCtrl = TextEditingController();
-  final _subjectCtrl = TextEditingController();
+  final _contactCtrl = TextEditingController();
   final _messageCtrl = TextEditingController();
   bool _saving = false;
 
   @override
   void dispose() {
     _nameCtrl.dispose();
-    _subjectCtrl.dispose();
+    _contactCtrl.dispose();
     _messageCtrl.dispose();
     super.dispose();
   }
@@ -473,7 +520,7 @@ class _DashboardContactFormSectionState extends State<DashboardContactFormSectio
     setState(() => _saving = true);
     final error = await DashboardContactService.submit(
       name: _nameCtrl.text,
-      subject: _subjectCtrl.text,
+      contact: _contactCtrl.text,
       message: _messageCtrl.text,
     );
     if (!mounted) return;
@@ -485,7 +532,7 @@ class _DashboardContactFormSectionState extends State<DashboardContactFormSectio
     }
 
     _nameCtrl.clear();
-    _subjectCtrl.clear();
+    _contactCtrl.clear();
     _messageCtrl.clear();
     if (!mounted) return;
     await showDialog<void>(
@@ -507,78 +554,147 @@ class _DashboardContactFormSectionState extends State<DashboardContactFormSectio
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        DashboardSectionTitle(
+        DashboardFoldableSection(
           title: 'تواصل معنا',
           icon: Icons.contact_mail_outlined,
-          trailing: widget.isAdmin && widget.onEditAbout != null
+          initiallyExpanded: false,
+          trailing: widget.isAdmin && widget.onEditContact != null
               ? IconButton(
                   tooltip: 'تعديل بيانات التواصل',
-                  onPressed: widget.onEditAbout,
+                  onPressed: widget.onEditContact,
                   icon: const Icon(Icons.edit_outlined, color: AppColors.primary),
                 )
               : null,
-        ),
-        SizedBox(height: r.sp(12, desktop: 16)),
-        Card(
-          elevation: 0,
-          color: const Color(0xFFF4F4F4),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-          child: Padding(
-            padding: EdgeInsets.all(r.sp(18, desktop: 24)),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                TextField(
-                  controller: _nameCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'الاسم',
-                    filled: true,
-                    fillColor: Colors.white,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (widget.about.address.isNotEmpty ||
+                  widget.about.phone.isNotEmpty ||
+                  widget.about.email.isNotEmpty)
+                Container(
+                  margin: EdgeInsets.only(bottom: r.sp(12, desktop: 16)),
+                  padding: EdgeInsets.all(r.sp(14, desktop: 16)),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: Colors.grey.shade200),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (widget.about.address.isNotEmpty)
+                        _contactInfoRow(
+                          Icons.location_on_outlined,
+                          widget.about.address,
+                        ),
+                      if (widget.about.phone.isNotEmpty)
+                        _contactInfoRow(
+                          Icons.phone_outlined,
+                          widget.about.phone,
+                        ),
+                      if (widget.about.email.isNotEmpty)
+                        _contactInfoRow(
+                          Icons.email_outlined,
+                          widget.about.email,
+                        ),
+                    ],
                   ),
                 ),
-                SizedBox(height: r.sp(10, desktop: 12)),
-                TextField(
-                  controller: _subjectCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'البريد الالكتروني أو رقم الهاتف',
-                    filled: true,
-                    fillColor: Colors.white,
-                  ),
+              Card(
+                elevation: 0,
+                color: const Color(0xFFF4F4F4),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
                 ),
-                SizedBox(height: r.sp(10, desktop: 12)),
-                TextField(
-                  controller: _messageCtrl,
-                  maxLines: 5,
-                  decoration: const InputDecoration(
-                    labelText: 'الرسالة',
-                    filled: true,
-                    fillColor: Colors.white,
-                    alignLabelWithHint: true,
-                  ),
-                ),
-                SizedBox(height: r.sp(14, desktop: 16)),
-                FilledButton(
-                  onPressed: _saving ? null : _submit,
-                  style: FilledButton.styleFrom(
-                    backgroundColor: AppColors.primaryDarker,
-                    padding: EdgeInsets.symmetric(vertical: r.sp(13, desktop: 15)),
-                  ),
-                  child: _saving
-                      ? const SizedBox(
-                          height: 22,
-                          width: 22,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Colors.white,
+                child: Padding(
+                  padding: EdgeInsets.all(r.sp(18, desktop: 24)),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        'أرسل لنا رسالة',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: r.sp(15, desktop: 16),
+                          color: AppColors.primaryDark,
+                        ),
+                      ),
+                      SizedBox(height: r.sp(12, desktop: 14)),
+                      TextField(
+                        controller: _nameCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'الاسم',
+                          filled: true,
+                          fillColor: Colors.white,
+                        ),
+                      ),
+                      SizedBox(height: r.sp(10, desktop: 12)),
+                      TextField(
+                        controller: _contactCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'البريد الالكتروني أو رقم الهاتف',
+                          filled: true,
+                          fillColor: Colors.white,
+                        ),
+                      ),
+                      SizedBox(height: r.sp(10, desktop: 12)),
+                      TextField(
+                        controller: _messageCtrl,
+                        maxLines: 5,
+                        decoration: const InputDecoration(
+                          labelText: 'الرسالة',
+                          filled: true,
+                          fillColor: Colors.white,
+                          alignLabelWithHint: true,
+                        ),
+                      ),
+                      SizedBox(height: r.sp(14, desktop: 16)),
+                      FilledButton(
+                        onPressed: _saving ? null : _submit,
+                        style: FilledButton.styleFrom(
+                          backgroundColor: AppColors.primaryDarker,
+                          padding: EdgeInsets.symmetric(
+                            vertical: r.sp(13, desktop: 15),
                           ),
-                        )
-                      : const Text('إرسال'),
+                        ),
+                        child: _saving
+                            ? const SizedBox(
+                                height: 22,
+                                width: 22,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : const Text('إرسال'),
+                      ),
+                    ],
+                  ),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ],
+    );
+  }
+
+  Widget _contactInfoRow(IconData icon, String text) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: 18, color: AppColors.primary),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              text,
+              style: TextStyle(color: Colors.grey.shade800, height: 1.45),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -606,16 +722,7 @@ class DashboardFooterSection extends StatelessWidget {
         color: const Color(0xFF1D8554),
         borderRadius: BorderRadius.circular(14),
       ),
-      child: r.isPhone
-          ? _footerColumn(r)
-          : Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(child: _footerColumn(r)),
-                const SizedBox(width: 32),
-                Expanded(child: _hoursColumn(r)),
-              ],
-            ),
+      child: _footerColumn(r),
     );
   }
 
@@ -632,22 +739,19 @@ class DashboardFooterSection extends StatelessWidget {
           ),
         ),
         SizedBox(height: r.sp(10, desktop: 12)),
-        _footerLine(Icons.location_on_outlined,
-            'جمعية شباب العطاء الجزيل, البيرة - عكار, لبنان'),
+        _footerLine(Icons.location_on_outlined, about.address),
         _footerLine(Icons.phone_outlined, about.phone),
         _footerLine(Icons.email_outlined, about.email),
         SizedBox(height: r.sp(8, desktop: 10)),
         Row(
           children: [
-            _socialButton(Icons.facebook, () => _openUrl(_facebook)),
+            _socialButton(const Icon(Icons.facebook, color: Colors.white, size: 18),
+                () => _openUrl(_facebook)),
             const SizedBox(width: 8),
-            _socialButton(Icons.camera_alt_outlined, () => _openUrl(_instagram)),
+            _socialButton(const _InstagramIcon(color: Colors.white, size: 18),
+                () => _openUrl(_instagram)),
           ],
         ),
-        if (r.isPhone) ...[
-          SizedBox(height: r.sp(16, desktop: 20)),
-          _hoursColumn(r),
-        ],
         SizedBox(height: r.sp(16, desktop: 20)),
         Divider(color: Colors.white.withValues(alpha: 0.25)),
         const SizedBox(height: 10),
@@ -659,26 +763,6 @@ class DashboardFooterSection extends StatelessWidget {
             fontSize: r.sp(12, desktop: 13),
           ),
         ),
-      ],
-    );
-  }
-
-  Widget _hoursColumn(AppResponsive r) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text(
-          'ساعات العمل',
-          style: TextStyle(
-            color: Colors.white,
-            fontWeight: FontWeight.bold,
-            fontSize: r.sp(18, desktop: 20),
-          ),
-        ),
-        SizedBox(height: r.sp(8, desktop: 10)),
-        _hoursBlock('الاثنين - الجمعة', '09:00 صباحًا - 07:00 مساءً'),
-        _hoursBlock('السبت', '09:00 صباحًا - 12:00 مساءً'),
-        _hoursBlock('الأحد', '09:00 صباحًا - 07:00 مساءً'),
       ],
     );
   }
@@ -702,23 +786,7 @@ class DashboardFooterSection extends StatelessWidget {
     );
   }
 
-  Widget _hoursBlock(String day, String hours) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 6),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(day, style: TextStyle(color: Colors.white.withValues(alpha: 0.85), fontSize: 13)),
-          Text(
-            hours,
-            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 14),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _socialButton(IconData icon, VoidCallback onTap) {
+  Widget _socialButton(Widget icon, VoidCallback onTap) {
     return Material(
       color: Colors.white.withValues(alpha: 0.2),
       borderRadius: BorderRadius.circular(8),
@@ -727,9 +795,67 @@ class DashboardFooterSection extends StatelessWidget {
         borderRadius: BorderRadius.circular(8),
         child: Padding(
           padding: const EdgeInsets.all(8),
-          child: Icon(icon, color: Colors.white, size: 18),
+          child: icon,
         ),
       ),
     );
   }
+}
+
+/// Instagram brand-style outline icon.
+class _InstagramIcon extends StatelessWidget {
+  final Color color;
+  final double size;
+
+  const _InstagramIcon({required this.color, required this.size});
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomPaint(
+      size: Size(size, size),
+      painter: _InstagramIconPainter(color),
+    );
+  }
+}
+
+class _InstagramIconPainter extends CustomPainter {
+  final Color color;
+
+  _InstagramIconPainter(this.color);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final side = size.width;
+    final stroke = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = side * 0.09;
+
+    final cornerRadius = side * 0.22;
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(
+          stroke.strokeWidth / 2,
+          stroke.strokeWidth / 2,
+          side - stroke.strokeWidth,
+          side - stroke.strokeWidth,
+        ),
+        Radius.circular(cornerRadius),
+      ),
+      stroke,
+    );
+
+    canvas.drawCircle(Offset(side / 2, side / 2), side * 0.22, stroke);
+
+    final dot = Paint()..color = color;
+    canvas.drawCircle(
+      Offset(side * 0.73, side * 0.27),
+      side * 0.055,
+      dot,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _InstagramIconPainter oldDelegate) =>
+      oldDelegate.color != color;
 }

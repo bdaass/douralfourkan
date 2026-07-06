@@ -1,106 +1,9 @@
 import 'package:flutter/material.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../app_theme.dart';
 import '../dashboard_content_service.dart';
 import '../responsive_layout.dart';
-
-/// Thin top bar — phone and social links (matches the public website).
-class DashboardTopBar extends StatelessWidget {
-  final String phone;
-
-  const DashboardTopBar({super.key, required this.phone});
-
-  static const _facebook = 'https://www.facebook.com/maahadelfourkan';
-  static const _instagram = 'https://www.instagram.com/maahad.alfurqan/';
-
-  Future<void> _open(String url) async {
-    final uri = Uri.parse(url);
-    if (await canLaunchUrl(uri)) await launchUrl(uri);
-  }
-
-  Future<void> _call() async {
-    final uri = Uri(scheme: 'tel', path: phone);
-    if (await canLaunchUrl(uri)) await launchUrl(uri);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final r = context.responsive;
-
-    return Material(
-      color: const Color(0xFF94E9A2),
-      child: SafeArea(
-        bottom: false,
-        child: Center(
-          child: ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: r.shellMaxWidth),
-            child: Padding(
-              padding: EdgeInsets.symmetric(
-                horizontal: r.horizontalPadding,
-                vertical: r.sp(6, desktop: 8),
-              ),
-              child: Row(
-                children: [
-                  InkWell(
-                    onTap: _call,
-                    borderRadius: BorderRadius.circular(8),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF09722C),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(Icons.phone, color: Colors.white, size: 16),
-                          const SizedBox(width: 6),
-                          Text(
-                            phone,
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontWeight: FontWeight.w600,
-                              fontSize: r.sp(13, desktop: 14),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const Spacer(),
-                  Text(
-                    'تابعنا',
-                    style: TextStyle(
-                      color: Colors.grey.shade900,
-                      fontSize: r.sp(13, desktop: 14),
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  IconButton(
-                    visualDensity: VisualDensity.compact,
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                    onPressed: () => _open(_facebook),
-                    icon: Icon(Icons.facebook, size: r.sp(20, desktop: 22)),
-                  ),
-                  IconButton(
-                    visualDensity: VisualDensity.compact,
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                    onPressed: () => _open(_instagram),
-                    icon: Icon(Icons.camera_alt_outlined, size: r.sp(20, desktop: 22)),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
+import 'web_layout.dart';
 
 /// Compact live-stats row shown under the news slider.
 class DashboardStatsStrip extends StatelessWidget {
@@ -191,6 +94,84 @@ class DashboardSiteHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final r = context.responsive;
+
+    if (r.isWebsite) {
+      return SliverAppBar(
+        pinned: true,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        toolbarHeight: r.sp(76, desktop: 84),
+        backgroundColor: Colors.white,
+        surfaceTintColor: Colors.white,
+        automaticallyImplyLeading: false,
+        flexibleSpace: DecoratedBox(
+          decoration: BoxDecoration(
+            color: Colors.white,
+            border: Border(bottom: BorderSide(color: Colors.grey.shade200)),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.04),
+                blurRadius: 12,
+                offset: const Offset(0, 2),
+              ),
+            ],
+          ),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: r.shellMaxWidth),
+              child: Padding(
+                padding: EdgeInsets.symmetric(horizontal: r.horizontalPadding),
+                child: Row(
+                  children: [
+                    Image.asset(AppAssets.logo, height: r.sp(44, desktop: 48)),
+                    const SizedBox(width: 14),
+                    Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'دور الفرقان',
+                          style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: r.sp(20, desktop: 22),
+                            color: AppColors.primaryDark,
+                          ),
+                        ),
+                        Text(
+                          'حفظ وتلاوة القرآن الكريم',
+                          style: TextStyle(
+                            fontSize: r.sp(12, desktop: 13),
+                            color: Colors.grey.shade600,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const Spacer(),
+                    _navLink(context, r, 'الأخبار'),
+                    _navLink(context, r, 'الفروع'),
+                    _navLink(context, r, 'من نحن'),
+                    _navLink(context, r, 'تواصل معنا'),
+                    const SizedBox(width: 16),
+                    if (isContentAdmin)
+                      Padding(
+                        padding: const EdgeInsets.only(left: 8),
+                        child: Text(
+                          adminName,
+                          style: TextStyle(
+                            color: Colors.grey.shade700,
+                            fontSize: r.sp(13, desktop: 14),
+                          ),
+                        ),
+                      ),
+                    _loginButton(context, r, compact: false),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
 
     if (r.isPhone) {
       return SliverAppBar(
@@ -285,6 +266,23 @@ class DashboardSiteHeader extends StatelessWidget {
     );
   }
 
+  Widget _navLink(BuildContext context, AppResponsive r, String label) {
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: r.sp(8, desktop: 12)),
+      child: TextButton(
+        onPressed: () {},
+        style: TextButton.styleFrom(
+          foregroundColor: AppColors.primaryDark,
+          textStyle: TextStyle(
+            fontWeight: FontWeight.w600,
+            fontSize: r.sp(14, desktop: 15),
+          ),
+        ),
+        child: Text(label),
+      ),
+    );
+  }
+
   Widget _loginButton(
     BuildContext context,
     AppResponsive r, {
@@ -355,6 +353,20 @@ class _DashboardFoldableSectionState extends State<DashboardFoldableSection> {
   @override
   Widget build(BuildContext context) {
     final r = context.responsive;
+
+    if (WebLayout.isWebsite(context)) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          WebSectionHeading(
+            title: widget.title,
+            icon: widget.icon,
+            trailing: widget.trailing,
+          ),
+          widget.child,
+        ],
+      );
+    }
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,

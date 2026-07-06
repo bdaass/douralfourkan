@@ -16,8 +16,10 @@ import 'modify_password.dart';
 import '../director_session_cache.dart';
 import '../widget/supervisor_topmenu.dart';
 import '../responsive_layout.dart';
+import '../widget/web_layout.dart';
 import '../widget/role_home_widgets.dart';
 import 'messages_page.dart';
+import 'director_branch_requests.dart';
 import '../notification_service.dart';
 
 class DirectorPage extends StatefulWidget {
@@ -455,7 +457,7 @@ Future<Director> _getDirectorDataFromLocalDatabase() async {
       child: Directionality(
         textDirection: TextDirection.rtl,
         child: Scaffold(
-          backgroundColor: AppColors.background,
+          backgroundColor: WebLayout.pageBackground(context),
           body: Stack(
             children: [
               Column(
@@ -535,7 +537,8 @@ Future<Director> _getDirectorDataFromLocalDatabase() async {
                                   crossAxisCount: crossAxisCount,
                                   mainAxisSpacing: 12,
                                   crossAxisSpacing: 12,
-                                  childAspectRatio: 0.92,
+                                  childAspectRatio:
+                                      context.responsive.isWebsite ? 2.4 : 0.92,
                                   children: [
                                     RoleActionTile(
                                       icon: Icons.bar_chart_rounded,
@@ -570,6 +573,22 @@ Future<Director> _getDirectorDataFromLocalDatabase() async {
                                         ),
                                         refreshRosterOnReturn: true,
                                       ),
+                                    ),
+                                    RoleActionTile(
+                                      icon: Icons.add_business_outlined,
+                                      label: 'طلبات الفروع',
+                                      color: const Color(0xFF43A047),
+                                      onTap: () {
+                                        Navigator.push(
+                                          context,
+                                          MaterialPageRoute(
+                                            builder: (_) =>
+                                                DirectorBranchRequestsPage(
+                                              directorName: directorName,
+                                            ),
+                                          ),
+                                        );
+                                      },
                                     ),
                                     RoleActionTile(
                                       icon: Icons.mail_rounded,

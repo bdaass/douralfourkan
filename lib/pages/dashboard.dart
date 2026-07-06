@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -13,6 +15,7 @@ import '../widget/dashboard_content_editor.dart';
 import '../widget/dashboard_page_layout.dart';
 import '../widget/dashboard_news_section.dart';
 import '../widget/dashboard_web_sections.dart';
+import '../widget/web_layout.dart';
 import 'branch_detail_page.dart';
 import 'login.dart';
 
@@ -27,26 +30,45 @@ class _DashboardPageState extends State<DashboardPage> {
   late Future<DashboardContent> _contentFuture;
   DashboardContent? _cachedContent;
   bool _isContentAdmin = false;
+  StreamSubscription<DashboardContent>? _cacheSubscription;
 
   @override
   void initState() {
     super.initState();
     prefetchBranchesData();
-    _contentFuture = _loadContent();
+    _contentFuture = DashboardContentService.load().then((content) {
+      _cachedContent = content;
+      return content;
+    });
+    _cacheSubscription = DashboardContentService.onCacheUpdated.listen((_) {
+      _applyCachedContent();
+    });
     _isContentAdmin = globalcurrentusertype == 'admin';
     _loadAdminSession();
   }
 
-  Future<DashboardContent> _loadContent() {
-    return DashboardContentService.load().then((content) {
+  @override
+  void dispose() {
+    _cacheSubscription?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _reloadContent({bool forceRefresh = false}) async {
+    final future = DashboardContentService.load(forceRefresh: forceRefresh)
+        .then((content) {
       _cachedContent = content;
       return content;
     });
+    setState(() => _contentFuture = future);
+    await future;
   }
 
-  void _reloadContent() {
+  void _applyCachedContent() {
+    final cached = DashboardContentService.peekCache();
+    if (cached == null || !mounted) return;
     setState(() {
-      _contentFuture = _loadContent();
+      _cachedContent = cached;
+      _contentFuture = Future.value(cached);
     });
   }
 
@@ -106,12 +128,20 @@ class _DashboardPageState extends State<DashboardPage> {
     _reloadContent();
   }
 
-  Future<void> _editAbout(AboutInfo about) async {
-    final saved = await DashboardContentEditor.showAboutDialog(
+  Future<void> _editWhoWeAre(AboutInfo about) async {
+    final saved = await DashboardContentEditor.showWhoWeAreDialog(
       context,
       existing: about,
     );
-    if (saved) _reloadContent();
+    if (saved) _applyCachedContent();
+  }
+
+  Future<void> _editContact(AboutInfo about) async {
+    final saved = await DashboardContentEditor.showContactDialog(
+      context,
+      existing: about,
+    );
+    if (saved) _applyCachedContent();
   }
 
   Future<void> _editBranch(String branch) async {
@@ -139,9 +169,7 @@ class _DashboardPageState extends State<DashboardPage> {
         child: Directionality(
           textDirection: TextDirection.rtl,
           child: Scaffold(
-            backgroundColor: r.isPhone
-                ? const Color(0xFFF5F7FA)
-                : const Color(0xFFF0F4F8),
+            backgroundColor: WebLayout.pageBackground(context),
             body: FutureBuilder<DashboardContent>(
               future: _contentFuture,
               builder: (context, snapshot) {
@@ -177,9 +205,6 @@ class _DashboardPageState extends State<DashboardPage> {
 
                 return CustomScrollView(
                   slivers: [
-                    SliverToBoxAdapter(
-                      child: DashboardTopBar(phone: content.about.phone),
-                    ),
                     DashboardSiteHeader(
                       isContentAdmin: _isContentAdmin,
                       adminName: globalcurrentusername,
@@ -231,8 +256,60 @@ class _DashboardPageState extends State<DashboardPage> {
 
   Widget _buildHomeContent(BuildContext context, DashboardContent content) {
     final r = context.responsive;
-    final gap = r.sp(20, desktop: 28);
-    final bottomGap = r.sp(32, desktop: 48);
+    final gap = r.sp(20, desktop: 32);
+    final bottomGap = r.sp(32, desktop: 56);
+
+    if (r.isWebsite) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SizedBox(height: r.sp(16, desktop: 24)),
+          WebHeroBanner(
+            onLogin: _isContentAdmin ? null : _openLogin,
+          ),
+          if (r.isDesktop)
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  flex: 3,
+                  child: _buildNewsSection(context, content.news),
+                ),
+                SizedBox(width: gap),
+                Expanded(
+                  flex: 2,
+                  child: Column(
+                    children: [
+                      DashboardStatsStrip(stats: content.stats),
+                      SizedBox(height: gap),
+                      _buildHuffazSection(context, content.huffaz, content.branches),
+                    ],
+                  ),
+                ),
+              ],
+            )
+          else ...[
+            _buildNewsSection(context, content.news),
+            SizedBox(height: gap),
+            DashboardStatsStrip(stats: content.stats),
+          ],
+          SizedBox(height: gap),
+          _buildBranchesSection(context, content.branches, content.branchProfiles),
+          if (!r.isDesktop) ...[
+            SizedBox(height: gap),
+            _buildHuffazSection(context, content.huffaz, content.branches),
+          ],
+          SizedBox(height: gap),
+          DashboardWebSections(
+            about: content.about,
+            isAdmin: _isContentAdmin,
+            onEditWhoWeAre: () => _editWhoWeAre(content.about),
+            onEditContact: () => _editContact(content.about),
+          ),
+          SizedBox(height: bottomGap),
+        ],
+      );
+    }
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -249,7 +326,8 @@ class _DashboardPageState extends State<DashboardPage> {
         DashboardWebSections(
           about: content.about,
           isAdmin: _isContentAdmin,
-          onEditAbout: () => _editAbout(content.about),
+          onEditWhoWeAre: () => _editWhoWeAre(content.about),
+          onEditContact: () => _editContact(content.about),
         ),
         SizedBox(height: bottomGap),
       ],
@@ -288,7 +366,7 @@ class _DashboardPageState extends State<DashboardPage> {
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
-                  'وضع الإدارة — يمكنك تعديل الأخبار والحفاظ والفروع واعتماد التسجيلات',
+                  'وضع الإدارة — يمكنك تعديل الأخبار والحفاظ والفروع واعتماد التسجيلات وإرسال طلبات الفروع للمدير',
                   style: TextStyle(
                     color: Colors.grey.shade800,
                     fontWeight: FontWeight.w600,
@@ -548,11 +626,20 @@ class _DashboardPageState extends State<DashboardPage> {
               style: TextStyle(fontSize: r.sp(14, desktop: 15)),
             )
           else
-            ...branches.map(
-              (branch) => _branchTile(
+            GridView.builder(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: r.isWebsite ? (r.isDesktop ? 4 : 3) : 2,
+                mainAxisSpacing: 12,
+                crossAxisSpacing: 12,
+                childAspectRatio: r.isWebsite ? 2.4 : (r.isPhone ? 2.8 : 3.2),
+              ),
+              itemCount: branches.length,
+              itemBuilder: (context, index) => _branchTile(
                 context,
-                branch,
-                profiles[branch],
+                branches[index],
+                profiles[branches[index]],
               ),
             ),
         ],
@@ -567,78 +654,84 @@ class _DashboardPageState extends State<DashboardPage> {
   ) {
     final r = context.responsive;
 
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: Material(
-        color: Colors.white,
+    return Material(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        onTap: () {
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (context) => BranchDetailPage(
+                branchName: branch,
+                initialProfile: profile,
+              ),
+            ),
+          );
+        },
         borderRadius: BorderRadius.circular(14),
-        child: InkWell(
-          onTap: () {
-            Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (context) => BranchDetailPage(
-                  branchName: branch,
-                  initialProfile: profile,
-                ),
-              ),
-            );
-          },
-          borderRadius: BorderRadius.circular(14),
-          child: Container(
-            padding: EdgeInsets.symmetric(
-              horizontal: r.sp(14, desktop: 16),
-              vertical: r.sp(14, desktop: 16),
+        child: Container(
+          padding: EdgeInsets.symmetric(
+            horizontal: r.sp(10, desktop: 12),
+            vertical: r.sp(10, desktop: 12),
+          ),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: AppColors.primary.withValues(alpha: 0.2),
             ),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(
-                color: AppColors.primary.withValues(alpha: 0.2),
-              ),
-              gradient: LinearGradient(
-                colors: [
-                  AppColors.primary.withValues(alpha: 0.06),
-                  Colors.white,
-                ],
-              ),
-            ),
-            child: Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: AppColors.primary.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: const Icon(
-                    Icons.location_city,
-                    color: AppColors.primary,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    branch,
-                    style: TextStyle(
-                      fontWeight: FontWeight.w600,
-                      fontSize: r.sp(15, desktop: 16),
-                      color: AppColors.primaryDark,
-                    ),
-                  ),
-                ),
-                if (_isContentAdmin)
-                  IconButton(
-                    tooltip: 'تعديل الفرع',
-                    onPressed: () => _editBranch(branch),
-                    icon: Icon(Icons.edit_outlined, color: Colors.grey.shade600),
-                  ),
-                Icon(
-                  Icons.arrow_back_ios_new,
-                  size: 16,
-                  color: Colors.grey.shade500,
-                ),
+            gradient: LinearGradient(
+              colors: [
+                AppColors.primary.withValues(alpha: 0.06),
+                Colors.white,
               ],
             ),
+          ),
+          child: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: AppColors.primary.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(
+                  Icons.location_city,
+                  color: AppColors.primary,
+                  size: r.sp(18, desktop: 20),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  branch,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    fontSize: r.sp(13, desktop: 14),
+                    color: AppColors.primaryDark,
+                  ),
+                ),
+              ),
+              if (_isContentAdmin)
+                IconButton(
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(),
+                  tooltip: 'تعديل الفرع',
+                  onPressed: () => _editBranch(branch),
+                  icon: Icon(
+                    Icons.edit_outlined,
+                    color: Colors.grey.shade600,
+                    size: 18,
+                  ),
+                ),
+              Icon(
+                Icons.arrow_back_ios_new,
+                size: 14,
+                color: Colors.grey.shade500,
+              ),
+            ],
           ),
         ),
       ),

@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart' as firestore;
 
+import 'common_functions.dart';
 import 'student_request_service.dart';
 
 class DashboardRegistration {
@@ -87,9 +88,9 @@ class DashboardAdminRequest {
       case 'add_branch':
         return 'إضافة فرع';
       case 'add_section':
-        return 'إضافة حلقة';
       case 'add_teacher':
-        return 'إضافة معلم';
+      case 'add_section_with_teacher':
+        return 'إضافة حلقة مع معلم';
       default:
         return type;
     }
@@ -240,23 +241,138 @@ class DashboardRegistrationService {
     String? details,
   }) async {
     if (branch.trim().isEmpty) return 'اسم الفرع مطلوب';
-    if (type == 'add_section' && (section == null || section.trim().isEmpty)) {
-      return 'اسم الحلقة مطلوب';
-    }
-    if (type == 'add_teacher' &&
-        (teacherName == null || teacherName.trim().isEmpty)) {
-      return 'اسم المعلم مطلوب';
+
+    final normalizedType = type == 'add_section' || type == 'add_teacher'
+        ? 'add_section_with_teacher'
+        : type;
+
+    if (normalizedType == 'add_section_with_teacher') {
+      if (section == null || section.trim().isEmpty) {
+        return 'اسم الحلقة مطلوب';
+      }
+      if (teacherName == null || teacherName.trim().isEmpty) {
+        return 'اسم معلم الحلقة مطلوب';
+      }
     }
 
+    final status =
+        normalizedType == 'add_branch' ? 'pending_director' : 'pending_supervisor';
+
     await _adminRequests.add({
-      'type': type,
+      'type': normalizedType,
       'branch': branch.trim(),
       if (section != null) 'section': section.trim(),
       if (teacherName != null) 'teacherName': teacherName.trim(),
       if (details != null && details.isNotEmpty) 'details': details.trim(),
-      'status': 'pending_supervisor',
+      'status': status,
       'requestedAt': firestore.FieldValue.serverTimestamp(),
     });
+    return null;
+  }
+
+  static Stream<List<DashboardAdminRequest>> watchPendingDirectorBranchRequests() {
+    return _adminRequests
+        .where('status', isEqualTo: 'pending_director')
+        .orderBy('requestedAt', descending: true)
+        .limit(50)
+        .snapshots()
+        .map((snap) => snap.docs.map(DashboardAdminRequest.fromDoc).toList());
+  }
+
+  static Future<String?> directorApproveBranchRequest({
+    required DashboardAdminRequest request,
+    required String directorName,
+  }) async {
+    if (request.type != 'add_branch') return 'نوع الطلب غير صالح';
+    final branchName = request.branch.trim();
+    if (branchName.isEmpty) return 'اسم الفرع مطلوب';
+
+    final existing = await _db.collection('brancheslist').get();
+    final taken = existing.docs.any(
+      (doc) => (doc.data()['name']?.toString() ?? '').trim() == branchName,
+    );
+    if (taken) return 'هذا الفرع موجود بالفعل';
+
+    final branchDocId = branchName.replaceAll('/', '_').trim();
+    final batch = _db.batch();
+
+    batch.set(_db.collection('brancheslist').doc(branchDocId), {
+      'name': branchName,
+      'createdAt': firestore.FieldValue.serverTimestamp(),
+    });
+    batch.set(_db.collection('branches').doc(branchName), {
+      'name': branchName,
+      'createdAt': firestore.FieldValue.serverTimestamp(),
+    });
+    batch.set(_db.collection('dashboard_branches').doc(branchDocId), {
+      'name': branchName,
+      'location': 'عكار — لبنان',
+      'updatedAt': firestore.FieldValue.serverTimestamp(),
+    }, firestore.SetOptions(merge: true));
+    batch.update(_adminRequests.doc(request.id), {
+      'status': 'approved',
+      'reviewedBy': directorName,
+      'reviewedAt': firestore.FieldValue.serverTimestamp(),
+    });
+
+    await batch.commit();
+    invalidateBranchesCache();
+    return null;
+  }
+
+  static Future<void> directorRejectBranchRequest(String id) async {
+    await _adminRequests.doc(id).update({
+      'status': 'rejected',
+      'reviewedAt': firestore.FieldValue.serverTimestamp(),
+    });
+  }
+
+  static Future<String?> supervisorApproveSectionRequest({
+    required DashboardAdminRequest request,
+    required String supervisorName,
+  }) async {
+    if (request.type != 'add_section_with_teacher' &&
+        request.type != 'add_section' &&
+        request.type != 'add_teacher') {
+      return 'نوع الطلب غير صالح';
+    }
+
+    final branch = request.branch.trim();
+    final section = request.section?.trim() ?? '';
+    final teacherName = request.teacherName?.trim() ?? '';
+    if (branch.isEmpty || section.isEmpty || teacherName.isEmpty) {
+      return 'بيانات الحلقة غير مكتملة';
+    }
+
+    final sectionRef = _db
+        .collection('branches')
+        .doc(branch)
+        .collection('sections')
+        .doc(section);
+
+    final sectionSnap = await sectionRef.get();
+    if (sectionSnap.exists) return 'الحلقة موجودة بالفعل';
+
+    final teacherRef = sectionRef.collection('teachers').doc();
+    final batch = _db.batch();
+    batch.set(sectionRef, {
+      'name': section,
+      'teacherName': teacherName,
+      'createdAt': firestore.FieldValue.serverTimestamp(),
+    });
+    batch.set(teacherRef, {
+      'name': teacherName,
+      'password': teacherName,
+      'gender': 'ذكر',
+      'createdAt': firestore.FieldValue.serverTimestamp(),
+    });
+    batch.update(_adminRequests.doc(request.id), {
+      'status': 'approved',
+      'handledBy': supervisorName,
+      'handledAt': firestore.FieldValue.serverTimestamp(),
+    });
+
+    await batch.commit();
     return null;
   }
 
@@ -286,5 +402,24 @@ class DashboardRegistrationService {
       'status': 'acknowledged',
       'handledAt': firestore.FieldValue.serverTimestamp(),
     });
+  }
+
+  static Future<String?> processAdminRequest({
+    required DashboardAdminRequest request,
+    required String supervisorName,
+  }) async {
+    if (request.type == 'add_section_with_teacher' ||
+        request.type == 'add_section' ||
+        request.type == 'add_teacher') {
+      return supervisorApproveSectionRequest(
+        request: request,
+        supervisorName: supervisorName,
+      );
+    }
+    if (request.type == 'add_branch') {
+      return 'طلب إضافة الفرع يحتاج موافقة المدير';
+    }
+    await markAdminRequestHandled(request.id);
+    return null;
   }
 }

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../app_theme.dart';
 import '../responsive_layout.dart';
 import 'responsive_form_widgets.dart';
+import 'web_layout.dart';
 
 /// Mobile login — stacked card on gradient background.
 class LoginMobileLayout extends StatelessWidget {
@@ -506,24 +507,20 @@ class LoginFormCard extends StatelessWidget {
                   ),
           ],
           SizedBox(height: r.sp(20, desktop: 24)),
-          TextField(
+          ResponsiveTextField(
             controller: usernameController,
-            textAlign: TextAlign.right,
             textInputAction: TextInputAction.next,
-            style: TextStyle(fontSize: r.sp(16, desktop: 17)),
             decoration: fieldDecoration(
               label: 'اسم المستخدم',
               icon: Icons.person_outline,
             ),
           ),
           SizedBox(height: r.sp(16, desktop: 18)),
-          TextField(
+          ResponsiveTextField(
             controller: passwordController,
             obscureText: !isPasswordVisible,
-            textAlign: TextAlign.right,
             textInputAction: TextInputAction.done,
             onSubmitted: (_) => onSubmit(),
-            style: TextStyle(fontSize: r.sp(16, desktop: 17)),
             decoration: fieldDecoration(
               label: 'كلمة المرور',
               icon: Icons.lock_outline,
@@ -566,37 +563,42 @@ class LoginFormCard extends StatelessWidget {
             ),
           ],
           SizedBox(height: r.sp(24, desktop: 28)),
-          SizedBox(
-            height: r.sp(52, desktop: 54),
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(16),
-                gradient: const LinearGradient(
-                  colors: [AppColors.primaryDark, AppColors.primary],
-                ),
-                boxShadow: [
-                  BoxShadow(
-                    color: AppColors.primary.withValues(alpha: 0.35),
-                    blurRadius: 16,
-                    offset: const Offset(0, 6),
+          WebLayout.formAction(
+            context,
+            alignment: Alignment.center,
+            child: SizedBox(
+              width: r.isWebsite ? null : double.infinity,
+              height: r.isWebsite ? 42 : r.sp(52, desktop: 54),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(r.isWebsite ? 8 : 16),
+                  gradient: const LinearGradient(
+                    colors: [AppColors.primaryDark, AppColors.primary],
                   ),
-                ],
-              ),
-              child: ElevatedButton(
-                onPressed: isLoading ? null : onSubmit,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.transparent,
-                  shadowColor: Colors.transparent,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
-                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: AppColors.primary.withValues(alpha: 0.35),
+                      blurRadius: r.isWebsite ? 8 : 16,
+                      offset: Offset(0, r.isWebsite ? 3 : 6),
+                    ),
+                  ],
                 ),
-                child: Text(
-                  'تسجيل الدخول',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: r.sp(17, desktop: 18),
-                    fontWeight: FontWeight.bold,
+                child: ElevatedButton(
+                  onPressed: isLoading ? null : onSubmit,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.transparent,
+                    shadowColor: Colors.transparent,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(r.isWebsite ? 8 : 16),
+                    ),
+                  ),
+                  child: Text(
+                    'تسجيل الدخول',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: r.isWebsite ? 15 : r.sp(17, desktop: 18),
+                      fontWeight: FontWeight.bold,
+                    ),
                   ),
                 ),
               ),
@@ -629,7 +631,7 @@ class _DesktopUserTypeGrid extends StatelessWidget {
       crossAxisCount: 2,
       mainAxisSpacing: 10,
       crossAxisSpacing: 10,
-      childAspectRatio: 2.6,
+      childAspectRatio: context.responsive.isWebsite ? 3.2 : 2.6,
       children: userTypes.map((type) {
         final isSelected = selected == type;
         return Material(

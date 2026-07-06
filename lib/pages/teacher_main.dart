@@ -9,6 +9,7 @@ import '../teacher_session_cache.dart';
 import '../static_classes.dart';
 import '../SQLITE.dart';
 import '../web.dart';
+import '../widget/web_layout.dart';
 import 'student_grade.dart';
 import 'student_homeworks.dart';
 import 'student_attendance.dart';
@@ -719,7 +720,7 @@ class _TeacherPageState extends State<TeacherPage> {
         body: Directionality(
           textDirection: TextDirection.rtl,
           child: Scaffold(
-            backgroundColor: AppColors.background,
+            backgroundColor: WebLayout.pageBackground(context),
             body: Stack(
               children: [
                 Column(

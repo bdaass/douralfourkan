@@ -8,6 +8,7 @@ import '../branch_image_service.dart';
 import '../dashboard_content_service.dart';
 import '../dashboard_registration_service.dart';
 import '../responsive_layout.dart';
+import '../widget/web_layout.dart';
 import '../static_classes.dart';
 import '../widget/dashboard_content_editor.dart';
 
@@ -155,6 +156,35 @@ class _BranchDetailPageState extends State<BranchDetailPage> {
     }
   }
 
+  Future<void> _selectBirthday() async {
+    DateTime initial = DateTime.now();
+    final current = _birthdayCtrl.text.trim();
+    if (current.isNotEmpty) {
+      final parts = current.split('-');
+      if (parts.length == 3) {
+        final year = int.tryParse(parts[0]);
+        final month = int.tryParse(parts[1]);
+        final day = int.tryParse(parts[2]);
+        if (year != null && month != null && day != null) {
+          initial = DateTime(year, month, day);
+        }
+      }
+    }
+
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: DateTime(1990),
+      lastDate: DateTime.now(),
+      locale: const Locale('ar'),
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      _birthdayCtrl.text =
+          '${picked.year}-${picked.month.toString().padLeft(2, '0')}-${picked.day.toString().padLeft(2, '0')}';
+    });
+  }
+
   Future<void> _submitRegistration() async {
     if (!_formKey.currentState!.validate()) return;
 
@@ -206,7 +236,7 @@ class _BranchDetailPageState extends State<BranchDetailPage> {
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
-        backgroundColor: const Color(0xFFF5F7FA),
+        backgroundColor: WebLayout.pageBackground(context),
         body: CustomScrollView(
           slivers: [
             SliverAppBar(
@@ -266,8 +296,7 @@ class _BranchDetailPageState extends State<BranchDetailPage> {
               ),
             ),
             SliverToBoxAdapter(
-              child: Padding(
-                padding: EdgeInsets.all(r.horizontalPadding),
+              child: WebPageContainer(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -463,8 +492,11 @@ class _BranchDetailPageState extends State<BranchDetailPage> {
             const SizedBox(height: 12),
             TextFormField(
               controller: _birthdayCtrl,
+              readOnly: true,
+              onTap: _selectBirthday,
               decoration: const InputDecoration(
-                labelText: 'تاريخ الميلاد (YYYY-MM-DD)',
+                labelText: 'تاريخ الميلاد',
+                suffixIcon: Icon(Icons.calendar_today_outlined),
               ),
               validator: (v) =>
                   v == null || v.trim().isEmpty ? 'تاريخ الميلاد مطلوب' : null,

@@ -18,6 +18,7 @@ import '../student_session_cache.dart';
 import '../widget/student_topmenu.dart';
 import '../widget/student_home_widgets.dart';
 import '../responsive_layout.dart';
+import '../widget/web_layout.dart';
 import '../widget/role_home_widgets.dart';
 
 class StudentPage extends StatefulWidget {
@@ -336,7 +337,7 @@ class StudentPageState extends State<StudentPage> {
           await showLogoutConfirmation(studentId);
         },
         child: Scaffold(
-          backgroundColor: AppColors.background,
+          backgroundColor: WebLayout.pageBackground(context),
           body: Stack(
             children: [
               Column(

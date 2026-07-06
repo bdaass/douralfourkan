@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutterdour/static_classes.dart';
 import '../pages/messages_page.dart';
+import '../widget/web_layout.dart';
 
 class TopMenuTeacher extends StatelessWidget {
   final String usertype;
@@ -27,6 +28,17 @@ class TopMenuTeacher extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+
+    if (WebLayout.isWebsite(context)) {
+      return WebRoleBar(
+        roleLabel: usertype,
+        subtitle: section.isNotEmpty ? '$teacherName · $section' : teacherName,
+        showBack: showBackArrow,
+        onBack: showBackArrow ? () => Navigator.pop(context) : null,
+        onLogout: () => logout(teacherID),
+        onModifyPassword: () => modifyPassword(context, teacherName, section),
+      );
+    }
 
     return Directionality(
       textDirection: TextDirection.rtl,

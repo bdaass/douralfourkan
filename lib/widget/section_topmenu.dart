@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'web_layout.dart';
+
 class SectionTopMenu extends StatelessWidget {
   final String usertype;
   final String teacherName;
@@ -24,6 +26,17 @@ class SectionTopMenu extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (WebLayout.isWebsite(context)) {
+      return WebRoleBar(
+        roleLabel: usertype,
+        subtitle: '$teacherName · $section',
+        showBack: showBackArrow,
+        onBack: showBackArrow ? () => Navigator.pop(context) : null,
+        onLogout: () => logout(teacherID),
+        onModifyPassword: () => modifyPassword(context, teacherName, section),
+      );
+    }
+
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 0),
       color: Colors.teal, // Same color scheme as before

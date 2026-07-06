@@ -6,6 +6,8 @@ import '../dashboard_contact_service.dart';
 import '../dashboard_registration_service.dart';
 import '../responsive_layout.dart';
 import 'dashboard_page_layout.dart';
+import 'responsive_form_widgets.dart';
+import 'web_layout.dart';
 
 class DashboardAdminPanel extends StatelessWidget {
   final List<String> branches;
@@ -109,27 +111,25 @@ class DashboardAdminPanel extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 12),
-          Row(
+          Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            alignment: WrapAlignment.end,
             children: [
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: () => _reject(context, reg),
-                  icon: const Icon(Icons.close, size: 18),
-                  label: const Text('رفض'),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: Colors.red.shade700,
-                  ),
+              OutlinedButton.icon(
+                onPressed: () => _reject(context, reg),
+                icon: const Icon(Icons.close, size: 18),
+                label: const Text('رفض'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: Colors.red.shade700,
                 ),
               ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: FilledButton.icon(
-                  onPressed: () => _approve(context, reg),
-                  icon: const Icon(Icons.check, size: 18),
-                  label: const Text('إرسال للمشرف'),
-                  style: FilledButton.styleFrom(
-                    backgroundColor: AppColors.primary,
-                  ),
+              FilledButton.icon(
+                onPressed: () => _approve(context, reg),
+                icon: const Icon(Icons.check, size: 18),
+                label: const Text('إرسال للمشرف'),
+                style: FilledButton.styleFrom(
+                  backgroundColor: AppColors.primary,
                 ),
               ),
             ],
@@ -374,80 +374,86 @@ class _StructuralRequestFormState extends State<_StructuralRequestForm> {
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: Colors.grey.shade200),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          DropdownButtonFormField<String>(
-            value: _type,
-            decoration: const InputDecoration(labelText: 'نوع الطلب'),
-            items: const [
-              DropdownMenuItem(value: 'add_branch', child: Text('إضافة فرع')),
-              DropdownMenuItem(
-                value: 'add_section_with_teacher',
-                child: Text('إضافة حلقة مع معلمها'),
+      child: WebLayout.formScope(
+        context,
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ResponsiveFormDropdown<String>(
+              value: _type,
+              decoration: const InputDecoration(labelText: 'نوع الطلب'),
+              items: const [
+                DropdownMenuItem(value: 'add_branch', child: Text('إضافة فرع')),
+                DropdownMenuItem(
+                  value: 'add_section_with_teacher',
+                  child: Text('إضافة حلقة مع معلمها'),
+                ),
+              ],
+              onChanged: (v) => setState(() => _type = v ?? 'add_branch'),
+            ),
+            const SizedBox(height: 12),
+            if (_type == 'add_branch')
+              ResponsiveTextField(
+                controller: _branchCtrl,
+                decoration: const InputDecoration(labelText: 'اسم الفرع الجديد'),
+              )
+            else if (widget.branches.isEmpty)
+              const Text('لا توجد فروع متاحة. يجب إضافة فرع أولاً.')
+            else
+              ResponsiveFormDropdown<String>(
+                value: _branchDropdownValue,
+                decoration: const InputDecoration(labelText: 'الفرع'),
+                items: widget.branches
+                    .map((b) => DropdownMenuItem(value: b, child: Text(b)))
+                    .toList(),
+                onChanged: (v) => setState(() => _selectedBranch = v),
+              ),
+            if (_type == 'add_section_with_teacher') ...[
+              const SizedBox(height: 12),
+              ResponsiveTextField(
+                controller: _sectionCtrl,
+                decoration: const InputDecoration(labelText: 'اسم الحلقة'),
+              ),
+              const SizedBox(height: 12),
+              ResponsiveTextField(
+                controller: _teacherCtrl,
+                decoration: const InputDecoration(labelText: 'اسم معلم الحلقة'),
               ),
             ],
-            onChanged: (v) => setState(() => _type = v ?? 'add_branch'),
-          ),
-          const SizedBox(height: 12),
-          if (_type == 'add_branch')
-            TextField(
-              controller: _branchCtrl,
-              decoration: const InputDecoration(labelText: 'اسم الفرع الجديد'),
-            )
-          else if (widget.branches.isEmpty)
-            const Text('لا توجد فروع متاحة. يجب إضافة فرع أولاً.')
-          else
-            DropdownButtonFormField<String>(
-              value: _branchDropdownValue,
-              decoration: const InputDecoration(labelText: 'الفرع'),
-              items: widget.branches
-                  .map((b) => DropdownMenuItem(value: b, child: Text(b)))
-                  .toList(),
-              onChanged: (v) => setState(() => _selectedBranch = v),
-            ),
-          if (_type == 'add_section_with_teacher') ...[
             const SizedBox(height: 12),
-            TextField(
-              controller: _sectionCtrl,
-              decoration: const InputDecoration(labelText: 'اسم الحلقة'),
+            ResponsiveTextField(
+              controller: _detailsCtrl,
+              decoration: const InputDecoration(labelText: 'ملاحظات (اختياري)'),
+              maxLines: 2,
             ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _teacherCtrl,
-              decoration: const InputDecoration(labelText: 'اسم معلم الحلقة'),
+            const SizedBox(height: 16),
+            WebLayout.formAction(
+              context,
+              child: FilledButton(
+                onPressed: _saving ||
+                        (_type == 'add_section_with_teacher' &&
+                            widget.branches.isEmpty)
+                    ? null
+                    : _submit,
+                style: FilledButton.styleFrom(backgroundColor: AppColors.primary),
+                child: _saving
+                    ? const SizedBox(
+                        height: 20,
+                        width: 20,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : Text(
+                        _type == 'add_branch'
+                            ? 'إرسال للمدير'
+                            : 'إرسال للمشرف',
+                      ),
+              ),
             ),
           ],
-          const SizedBox(height: 12),
-          TextField(
-            controller: _detailsCtrl,
-            decoration: const InputDecoration(labelText: 'ملاحظات (اختياري)'),
-            maxLines: 2,
-          ),
-          const SizedBox(height: 16),
-          FilledButton(
-            onPressed: _saving ||
-                    (_type == 'add_section_with_teacher' &&
-                        widget.branches.isEmpty)
-                ? null
-                : _submit,
-            style: FilledButton.styleFrom(backgroundColor: AppColors.primary),
-            child: _saving
-                ? const SizedBox(
-                    height: 20,
-                    width: 20,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: Colors.white,
-                    ),
-                  )
-                : Text(
-                    _type == 'add_branch'
-                        ? 'إرسال للمدير'
-                        : 'إرسال للمشرف',
-                  ),
-          ),
-        ],
+        ),
       ),
     );
   }

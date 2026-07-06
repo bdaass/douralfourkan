@@ -6,12 +6,15 @@ import '../dashboard_contact_service.dart';
 import '../dashboard_content_service.dart';
 import '../responsive_layout.dart';
 import 'dashboard_page_layout.dart';
+import 'responsive_form_widgets.dart';
 import 'web_layout.dart';
 
 /// Website-style sections below branches and huffaz on the home page.
 class DashboardWebSections extends StatelessWidget {
   final AboutInfo about;
   final bool isAdmin;
+  final Key? whoWeAreSectionKey;
+  final Key? contactSectionKey;
   final VoidCallback? onEditWhoWeAre;
   final VoidCallback? onEditContact;
 
@@ -19,6 +22,8 @@ class DashboardWebSections extends StatelessWidget {
     super.key,
     required this.about,
     this.isAdmin = false,
+    this.whoWeAreSectionKey,
+    this.contactSectionKey,
     this.onEditWhoWeAre,
     this.onEditContact,
   });
@@ -31,24 +36,27 @@ class DashboardWebSections extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        DashboardFoldableSection(
-          title: 'من نحن',
-          icon: Icons.info_outline,
-          initiallyExpanded: true,
-          trailing: isAdmin && onEditWhoWeAre != null
-              ? IconButton(
-                  tooltip: 'تعديل من نحن',
-                  onPressed: onEditWhoWeAre,
-                  icon: const Icon(Icons.edit_outlined, color: AppColors.primary),
-                )
-              : null,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _InstituteBody(about: about),
-              SizedBox(height: gap),
-              _MissionBody(about: about),
-            ],
+        KeyedSubtree(
+          key: whoWeAreSectionKey,
+          child: DashboardFoldableSection(
+            title: 'من نحن',
+            icon: Icons.info_outline,
+            initiallyExpanded: true,
+            trailing: isAdmin && onEditWhoWeAre != null
+                ? IconButton(
+                    tooltip: 'تعديل من نحن',
+                    onPressed: onEditWhoWeAre,
+                    icon: const Icon(Icons.edit_outlined, color: AppColors.primary),
+                  )
+                : null,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _InstituteBody(about: about),
+                SizedBox(height: gap),
+                _MissionBody(about: about),
+              ],
+            ),
           ),
         ),
         SizedBox(height: gap),
@@ -59,10 +67,13 @@ class DashboardWebSections extends StatelessWidget {
           child: const _ParticipateBody(),
         ),
         SizedBox(height: gap),
-        DashboardContactFormSection(
-          about: about,
-          isAdmin: isAdmin,
-          onEditContact: onEditContact,
+        KeyedSubtree(
+          key: contactSectionKey,
+          child: DashboardContactFormSection(
+            about: about,
+            isAdmin: isAdmin,
+            onEditContact: onEditContact,
+          ),
         ),
         SizedBox(height: gap),
         DashboardFooterSection(about: about),
@@ -318,7 +329,7 @@ class _ParticipateBody extends StatelessWidget {
               crossAxisCount: columns,
               mainAxisSpacing: 16,
               crossAxisSpacing: 16,
-              childAspectRatio: r.isDesktop ? 1.35 : 1.1,
+              childAspectRatio: r.isDesktop ? 1.55 : 1.35,
             ),
             itemCount: _items.length,
             itemBuilder: (context, index) =>
@@ -347,43 +358,44 @@ class _ParticipateCard extends StatelessWidget {
 
   const _ParticipateCard({required this.item});
 
+  Widget _iconBadge(AppResponsive r, {required double size}) {
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        color: AppColors.primary.withValues(alpha: 0.1),
+        borderRadius: BorderRadius.circular(size * 0.28),
+      ),
+      alignment: Alignment.center,
+      child: Icon(
+        item.icon,
+        color: AppColors.primary,
+        size: size * 0.52,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final r = context.responsive;
-    final imageSize = r.sp(56, desktop: 64);
     final onWeb = WebLayout.isWebsite(context);
+    final iconSize = r.sp(52, desktop: 56);
 
     if (onWeb) {
       return WebContentCard(
-        padding: EdgeInsets.all(r.sp(14, desktop: 16)),
+        padding: EdgeInsets.all(r.sp(16, desktop: 18)),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(12),
-              child: Image.asset(
-                item.image,
-                height: r.sp(100, desktop: 120),
-                width: double.infinity,
-                fit: BoxFit.cover,
-              ),
-            ),
+            _iconBadge(r, size: iconSize),
             SizedBox(height: r.sp(12, desktop: 14)),
-            Row(
-              children: [
-                Icon(item.icon, color: AppColors.primary, size: 18),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    item.title,
-                    style: TextStyle(
-                      fontWeight: FontWeight.bold,
-                      fontSize: r.sp(15, desktop: 16),
-                      color: AppColors.primaryDark,
-                    ),
-                  ),
-                ),
-              ],
+            Text(
+              item.title,
+              style: TextStyle(
+                fontWeight: FontWeight.bold,
+                fontSize: r.sp(15, desktop: 16),
+                color: AppColors.primaryDark,
+              ),
             ),
             const SizedBox(height: 8),
             Text(
@@ -422,47 +434,28 @@ class _ParticipateCard extends StatelessWidget {
                 width: 5,
                 color: AppColors.primary,
               ),
-              ClipRRect(
-                borderRadius: const BorderRadius.horizontal(left: Radius.circular(0)),
-                child: Image.asset(
-                  item.image,
-                  width: imageSize,
-                  height: imageSize,
-                  fit: BoxFit.cover,
-                ),
+              Padding(
+                padding: EdgeInsets.all(r.sp(14, desktop: 16)),
+                child: _iconBadge(r, size: iconSize),
               ),
               Expanded(
                 child: Padding(
-                  padding: EdgeInsets.all(r.sp(14, desktop: 16)),
+                  padding: EdgeInsets.fromLTRB(
+                    0,
+                    r.sp(14, desktop: 16),
+                    r.sp(14, desktop: 16),
+                    r.sp(14, desktop: 16),
+                  ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Row(
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.all(6),
-                            decoration: BoxDecoration(
-                              color: AppColors.primary.withValues(alpha: 0.1),
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: Icon(
-                              item.icon,
-                              color: AppColors.primary,
-                              size: r.sp(14, desktop: 16),
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                              item.title,
-                              style: TextStyle(
-                                fontWeight: FontWeight.bold,
-                                fontSize: r.sp(15, desktop: 16),
-                                color: AppColors.primaryDark,
-                              ),
-                            ),
-                          ),
-                        ],
+                      Text(
+                        item.title,
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: r.sp(15, desktop: 16),
+                          color: AppColors.primaryDark,
+                        ),
                       ),
                       const SizedBox(height: 8),
                       Text(
@@ -550,6 +543,119 @@ class _DashboardContactFormSectionState extends State<DashboardContactFormSectio
   @override
   Widget build(BuildContext context) {
     final r = context.responsive;
+    final onWeb = WebLayout.isWebsite(context);
+
+    Widget formCard = Card(
+      elevation: 0,
+      color: onWeb ? Colors.white : const Color(0xFFF4F4F4),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(onWeb ? 12 : 14),
+        side: onWeb
+            ? BorderSide(color: Colors.grey.shade200)
+            : BorderSide.none,
+      ),
+      child: Padding(
+        padding: EdgeInsets.all(r.sp(18, desktop: onWeb ? 20 : 24)),
+        child: WebLayout.formScope(
+          context,
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'أرسل لنا رسالة',
+                style: TextStyle(
+                  fontWeight: FontWeight.w600,
+                  fontSize: r.sp(15, desktop: 16),
+                  color: AppColors.primaryDark,
+                ),
+              ),
+              SizedBox(height: r.sp(12, desktop: 14)),
+              ResponsiveTextField(
+                controller: _nameCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'الاسم',
+                  filled: true,
+                  fillColor: Colors.white,
+                ),
+              ),
+              SizedBox(height: r.sp(10, desktop: 12)),
+              ResponsiveTextField(
+                controller: _contactCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'البريد الالكتروني أو رقم الهاتف',
+                  filled: true,
+                  fillColor: Colors.white,
+                ),
+              ),
+              SizedBox(height: r.sp(10, desktop: 12)),
+              ResponsiveTextField(
+                controller: _messageCtrl,
+                maxLines: 5,
+                decoration: const InputDecoration(
+                  labelText: 'الرسالة',
+                  filled: true,
+                  fillColor: Colors.white,
+                  alignLabelWithHint: true,
+                ),
+              ),
+              SizedBox(height: r.sp(14, desktop: 16)),
+              WebLayout.formAction(
+                context,
+                child: FilledButton(
+                  onPressed: _saving ? null : _submit,
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppColors.primaryDarker,
+                  ),
+                  child: _saving
+                      ? const SizedBox(
+                          height: 20,
+                          width: 20,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Text('إرسال'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    final contactInfo = widget.about.address.isNotEmpty ||
+            widget.about.phone.isNotEmpty ||
+            widget.about.email.isNotEmpty
+        ? Container(
+            padding: EdgeInsets.all(r.sp(14, desktop: 16)),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: Colors.grey.shade200),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (widget.about.address.isNotEmpty)
+                  _contactInfoRow(
+                    Icons.location_on_outlined,
+                    widget.about.address,
+                  ),
+                if (widget.about.phone.isNotEmpty)
+                  _contactInfoRow(
+                    Icons.phone_outlined,
+                    widget.about.phone,
+                  ),
+                if (widget.about.email.isNotEmpty)
+                  _contactInfoRow(
+                    Icons.email_outlined,
+                    widget.about.email,
+                  ),
+              ],
+            ),
+          )
+        : null;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -565,115 +671,31 @@ class _DashboardContactFormSectionState extends State<DashboardContactFormSectio
                   icon: const Icon(Icons.edit_outlined, color: AppColors.primary),
                 )
               : null,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (widget.about.address.isNotEmpty ||
-                  widget.about.phone.isNotEmpty ||
-                  widget.about.email.isNotEmpty)
-                Container(
-                  margin: EdgeInsets.only(bottom: r.sp(12, desktop: 16)),
-                  padding: EdgeInsets.all(r.sp(14, desktop: 16)),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: Colors.grey.shade200),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (widget.about.address.isNotEmpty)
-                        _contactInfoRow(
-                          Icons.location_on_outlined,
-                          widget.about.address,
-                        ),
-                      if (widget.about.phone.isNotEmpty)
-                        _contactInfoRow(
-                          Icons.phone_outlined,
-                          widget.about.phone,
-                        ),
-                      if (widget.about.email.isNotEmpty)
-                        _contactInfoRow(
-                          Icons.email_outlined,
-                          widget.about.email,
-                        ),
+          child: onWeb && contactInfo != null && r.isDesktop
+              ? Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(child: contactInfo),
+                    const SizedBox(width: 24),
+                    Expanded(child: formCard),
+                  ],
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (contactInfo != null) ...[
+                      contactInfo,
+                      SizedBox(height: r.sp(12, desktop: 16)),
                     ],
-                  ),
+                    if (onWeb)
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: formCard,
+                      )
+                    else
+                      formCard,
+                  ],
                 ),
-              Card(
-                elevation: 0,
-                color: const Color(0xFFF4F4F4),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Padding(
-                  padding: EdgeInsets.all(r.sp(18, desktop: 24)),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Text(
-                        'أرسل لنا رسالة',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w600,
-                          fontSize: r.sp(15, desktop: 16),
-                          color: AppColors.primaryDark,
-                        ),
-                      ),
-                      SizedBox(height: r.sp(12, desktop: 14)),
-                      TextField(
-                        controller: _nameCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'الاسم',
-                          filled: true,
-                          fillColor: Colors.white,
-                        ),
-                      ),
-                      SizedBox(height: r.sp(10, desktop: 12)),
-                      TextField(
-                        controller: _contactCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'البريد الالكتروني أو رقم الهاتف',
-                          filled: true,
-                          fillColor: Colors.white,
-                        ),
-                      ),
-                      SizedBox(height: r.sp(10, desktop: 12)),
-                      TextField(
-                        controller: _messageCtrl,
-                        maxLines: 5,
-                        decoration: const InputDecoration(
-                          labelText: 'الرسالة',
-                          filled: true,
-                          fillColor: Colors.white,
-                          alignLabelWithHint: true,
-                        ),
-                      ),
-                      SizedBox(height: r.sp(14, desktop: 16)),
-                      FilledButton(
-                        onPressed: _saving ? null : _submit,
-                        style: FilledButton.styleFrom(
-                          backgroundColor: AppColors.primaryDarker,
-                          padding: EdgeInsets.symmetric(
-                            vertical: r.sp(13, desktop: 15),
-                          ),
-                        ),
-                        child: _saving
-                            ? const SizedBox(
-                                height: 22,
-                                width: 22,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: Colors.white,
-                                ),
-                              )
-                            : const Text('إرسال'),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
         ),
       ],
     );

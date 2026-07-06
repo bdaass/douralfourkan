@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutterdour/static_classes.dart';
 import '../app_theme.dart';
 import '../pages/messages_page.dart';
+import '../widget/web_layout.dart';
 
 class TopMenu extends StatelessWidget {
   final String usertype;
@@ -33,6 +34,22 @@ class TopMenu extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isStudent = usertype == "طالب";
+    final displayName = isStudent ? studentName : teacherName;
+
+    if (WebLayout.isWebsite(context)) {
+      return WebRoleBar(
+        roleLabel: usertype,
+        subtitle: displayName.isNotEmpty ? displayName : section,
+        showBack: showBackArrow,
+        onBack: showBackArrow ? () => Navigator.pop(context) : null,
+        onLogout: () => logout(studentID),
+        onModifyPassword: () => modifyPassword(
+          context,
+          isStudent ? studentName : teacherName,
+          section,
+        ),
+      );
+    }
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8),

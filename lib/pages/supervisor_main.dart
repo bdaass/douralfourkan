@@ -16,6 +16,7 @@ import '../student_request_service.dart';
 import '../supervisor_session_cache.dart';
 import '../widget/supervisor_topmenu.dart';
 import '../responsive_layout.dart';
+import '../widget/web_layout.dart';
 import '../widget/role_home_widgets.dart';
 import 'messages_page.dart';
 import '../messaging_service.dart';
@@ -497,7 +498,7 @@ class _SupervisorPageState extends State<SupervisorPage> {
       child: Directionality(
         textDirection: TextDirection.rtl,
         child: Scaffold(
-          backgroundColor: AppColors.background,
+          backgroundColor: WebLayout.pageBackground(context),
           body: Stack(
             children: [
               Column(
@@ -581,7 +582,8 @@ class _SupervisorPageState extends State<SupervisorPage> {
                                       crossAxisCount: crossAxisCount,
                                       mainAxisSpacing: 12,
                                       crossAxisSpacing: 12,
-                                      childAspectRatio: 0.92,
+                                      childAspectRatio:
+                                          context.responsive.isWebsite ? 1.15 : 0.92,
                                       children: [
                                         RoleActionTile(
                                           icon: Icons.bar_chart_rounded,

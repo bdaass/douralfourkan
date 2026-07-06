@@ -78,8 +78,19 @@ class _DashboardNewsSectionState extends State<DashboardNewsSection> {
   }
 
   void _openDetail(NewsItem item) {
-    Navigator.of(context).push(
+    Navigator.of(context, rootNavigator: true).push(
       MaterialPageRoute(builder: (_) => NewsDetailPage(item: item)),
+    );
+  }
+
+  void _goToPage(int delta) {
+    if (!_pageController.hasClients || widget.news.isEmpty) return;
+    final next = (_page + delta).clamp(0, widget.news.length - 1);
+    if (next == _page) return;
+    _pageController.animateToPage(
+      next,
+      duration: const Duration(milliseconds: 320),
+      curve: Curves.easeOutCubic,
     );
   }
 
@@ -114,20 +125,45 @@ class _DashboardNewsSectionState extends State<DashboardNewsSection> {
         else ...[
           AspectRatio(
             aspectRatio: _slideAspectRatio,
-            child: PageView.builder(
-              controller: _pageController,
-              itemCount: items.length,
-              onPageChanged: (i) => setState(() => _page = i),
-              itemBuilder: (context, index) {
-                final item = items[index];
-                return _NewsImageSlide(
-                  item: item,
-                  isAdmin: widget.isAdmin,
-                  onTap: () => _openDetail(item),
-                  onEdit: () => _openEditor(item),
-                  onDelete: () => _delete(item),
-                );
-              },
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                PageView.builder(
+                  controller: _pageController,
+                  itemCount: items.length,
+                  physics: r.isWebsite
+                      ? const NeverScrollableScrollPhysics()
+                      : null,
+                  onPageChanged: (i) => setState(() => _page = i),
+                  itemBuilder: (context, index) {
+                    final item = items[index];
+                    return _NewsImageSlide(
+                      item: item,
+                      isAdmin: widget.isAdmin,
+                      onTap: () => _openDetail(item),
+                      onEdit: () => _openEditor(item),
+                      onDelete: () => _delete(item),
+                    );
+                  },
+                ),
+                if (r.isWebsite && items.length > 1) ...[
+                  Positioned(
+                    right: 12,
+                    child: _CarouselArrow(
+                      icon: Icons.chevron_right_rounded,
+                      onPressed: _page > 0 ? () => _goToPage(-1) : null,
+                    ),
+                  ),
+                  Positioned(
+                    left: 12,
+                    child: _CarouselArrow(
+                      icon: Icons.chevron_left_rounded,
+                      onPressed:
+                          _page < items.length - 1 ? () => _goToPage(1) : null,
+                    ),
+                  ),
+                ],
+              ],
             ),
           ),
           if (items.length > 1) ...[
@@ -221,7 +257,8 @@ class _NewsImageSlide extends StatelessWidget {
       shadowColor: Colors.black26,
       borderRadius: BorderRadius.circular(16),
       clipBehavior: Clip.antiAlias,
-      child: InkWell(
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
         onTap: onTap,
         child: Stack(
           fit: StackFit.expand,
@@ -239,6 +276,33 @@ class _NewsImageSlide extends StatelessWidget {
               )
             else
               _noImage(),
+            Positioned(
+              left: 12,
+              bottom: 12,
+              right: 12,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: Colors.black.withValues(alpha: 0.45),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
+                  ),
+                  child: Text(
+                    item.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w600,
+                      fontSize: 15,
+                    ),
+                  ),
+                ),
+              ),
+            ),
             if (isAdmin && item.id != null)
               Positioned(
                 top: 8,
@@ -300,6 +364,38 @@ class _NewsImageSlide extends StatelessWidget {
           Icons.image_outlined,
           size: 56,
           color: AppColors.primary.withValues(alpha: 0.35),
+        ),
+      ),
+    );
+  }
+}
+
+class _CarouselArrow extends StatelessWidget {
+  final IconData icon;
+  final VoidCallback? onPressed;
+
+  const _CarouselArrow({
+    required this.icon,
+    this.onPressed,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = onPressed != null;
+
+    return Material(
+      color: Colors.black.withValues(alpha: enabled ? 0.45 : 0.2),
+      borderRadius: BorderRadius.circular(24),
+      child: InkWell(
+        onTap: onPressed,
+        borderRadius: BorderRadius.circular(24),
+        child: Padding(
+          padding: const EdgeInsets.all(8),
+          child: Icon(
+            icon,
+            color: Colors.white.withValues(alpha: enabled ? 1 : 0.5),
+            size: 28,
+          ),
         ),
       ),
     );

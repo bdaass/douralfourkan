@@ -537,8 +537,8 @@ Future<Director> _getDirectorDataFromLocalDatabase() async {
                                   crossAxisCount: crossAxisCount,
                                   mainAxisSpacing: 12,
                                   crossAxisSpacing: 12,
-                                  childAspectRatio:
-                                      context.responsive.isWebsite ? 2.4 : 0.92,
+                                      childAspectRatio:
+                                          context.responsive.isWebsite ? 1.15 : 0.92,
                                   children: [
                                     RoleActionTile(
                                       icon: Icons.bar_chart_rounded,

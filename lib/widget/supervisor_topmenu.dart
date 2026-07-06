@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../widget/web_layout.dart';
+
 class CustomToolbar extends StatelessWidget {
   final String supervisorName;
   final String usertype;
@@ -22,6 +24,19 @@ class CustomToolbar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final roleLabel = usertype == 'supervisor' ? 'مشرف' : 'مدير';
+
+    if (WebLayout.isWebsite(context)) {
+      return WebRoleBar(
+        roleLabel: roleLabel,
+        subtitle: supervisorName,
+        showBack: showBackArrow,
+        onBack: onBackPressed,
+        onLogout: () => logout(supervisorName),
+        onModifyPassword: () => modifyPassword(supervisorName),
+      );
+    }
+
     return Container(
       height: 90,
       width: double.infinity,

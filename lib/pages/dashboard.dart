@@ -31,6 +31,11 @@ class _DashboardPageState extends State<DashboardPage> {
   DashboardContent? _cachedContent;
   bool _isContentAdmin = false;
   StreamSubscription<DashboardContent>? _cacheSubscription;
+  final _scrollController = ScrollController();
+  final _newsSectionKey = GlobalKey();
+  final _branchesSectionKey = GlobalKey();
+  final _whoWeAreSectionKey = GlobalKey();
+  final _contactSectionKey = GlobalKey();
 
   @override
   void initState() {
@@ -50,7 +55,34 @@ class _DashboardPageState extends State<DashboardPage> {
   @override
   void dispose() {
     _cacheSubscription?.cancel();
+    _scrollController.dispose();
     super.dispose();
+  }
+
+  void _scrollToNavSection(String label) {
+    final GlobalKey targetKey;
+    switch (label) {
+      case 'الأخبار':
+        targetKey = _newsSectionKey;
+      case 'الفروع':
+        targetKey = _branchesSectionKey;
+      case 'من نحن':
+        targetKey = _whoWeAreSectionKey;
+      case 'تواصل معنا':
+        targetKey = _contactSectionKey;
+      default:
+        return;
+    }
+
+    final targetContext = targetKey.currentContext;
+    if (targetContext == null) return;
+
+    Scrollable.ensureVisible(
+      targetContext,
+      duration: const Duration(milliseconds: 450),
+      curve: Curves.easeInOutCubic,
+      alignment: 0.06,
+    );
   }
 
   Future<void> _reloadContent({bool forceRefresh = false}) async {
@@ -204,12 +236,14 @@ class _DashboardPageState extends State<DashboardPage> {
                     );
 
                 return CustomScrollView(
+                  controller: _scrollController,
                   slivers: [
                     DashboardSiteHeader(
                       isContentAdmin: _isContentAdmin,
                       adminName: globalcurrentusername,
                       onLogin: _openLogin,
                       onLogout: _adminLogout,
+                      onNavTap: r.isWebsite ? _scrollToNavSection : null,
                     ),
                     if (_isContentAdmin) ...[
                       SliverToBoxAdapter(child: _buildAdminBanner(context)),
@@ -303,6 +337,8 @@ class _DashboardPageState extends State<DashboardPage> {
           DashboardWebSections(
             about: content.about,
             isAdmin: _isContentAdmin,
+            whoWeAreSectionKey: _whoWeAreSectionKey,
+            contactSectionKey: _contactSectionKey,
             onEditWhoWeAre: () => _editWhoWeAre(content.about),
             onEditContact: () => _editContact(content.about),
           ),
@@ -326,6 +362,8 @@ class _DashboardPageState extends State<DashboardPage> {
         DashboardWebSections(
           about: content.about,
           isAdmin: _isContentAdmin,
+          whoWeAreSectionKey: _whoWeAreSectionKey,
+          contactSectionKey: _contactSectionKey,
           onEditWhoWeAre: () => _editWhoWeAre(content.about),
           onEditContact: () => _editContact(content.about),
         ),
@@ -590,10 +628,13 @@ class _DashboardPageState extends State<DashboardPage> {
   }
 
   Widget _buildNewsSection(BuildContext context, List<NewsItem> news) {
-    return DashboardNewsSection(
-      news: news,
-      isAdmin: _isContentAdmin,
-      onChanged: _reloadContent,
+    return KeyedSubtree(
+      key: _newsSectionKey,
+      child: DashboardNewsSection(
+        news: news,
+        isAdmin: _isContentAdmin,
+        onChanged: _reloadContent,
+      ),
     );
   }
 
@@ -604,28 +645,21 @@ class _DashboardPageState extends State<DashboardPage> {
   ) {
     final r = context.responsive;
 
-    return DashboardFoldableSection(
-      title: 'فروع الدور',
-      icon: Icons.location_city,
-      initiallyExpanded: false,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(14),
-            child: Image.asset(
-              AppAssets.branchesMap,
-              height: r.sp(160, desktop: 200),
-              fit: BoxFit.cover,
-            ),
-          ),
-          SizedBox(height: r.sp(14, desktop: 16)),
-          if (branches.isEmpty)
-            Text(
-              'جاري تحميل الفروع...',
-              style: TextStyle(fontSize: r.sp(14, desktop: 15)),
-            )
-          else
+    return KeyedSubtree(
+      key: _branchesSectionKey,
+      child: DashboardFoldableSection(
+        title: 'فروع الدور',
+        icon: Icons.location_city,
+        initiallyExpanded: false,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (branches.isEmpty)
+              Text(
+                'جاري تحميل الفروع...',
+                style: TextStyle(fontSize: r.sp(14, desktop: 15)),
+              )
+            else
             GridView.builder(
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
@@ -642,7 +676,8 @@ class _DashboardPageState extends State<DashboardPage> {
                 profiles[branches[index]],
               ),
             ),
-        ],
+          ],
+        ),
       ),
     );
   }

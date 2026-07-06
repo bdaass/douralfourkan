@@ -82,6 +82,7 @@ class DashboardSiteHeader extends StatelessWidget {
   final String adminName;
   final VoidCallback onLogin;
   final VoidCallback onLogout;
+  final ValueChanged<String>? onNavTap;
 
   const DashboardSiteHeader({
     super.key,
@@ -89,6 +90,7 @@ class DashboardSiteHeader extends StatelessWidget {
     required this.adminName,
     required this.onLogin,
     required this.onLogout,
+    this.onNavTap,
   });
 
   @override
@@ -270,7 +272,7 @@ class DashboardSiteHeader extends StatelessWidget {
     return Padding(
       padding: EdgeInsets.symmetric(horizontal: r.sp(8, desktop: 12)),
       child: TextButton(
-        onPressed: () {},
+        onPressed: onNavTap == null ? null : () => onNavTap!(label),
         style: TextButton.styleFrom(
           foregroundColor: AppColors.primaryDark,
           textStyle: TextStyle(
@@ -307,11 +309,12 @@ class DashboardSiteHeader extends StatelessWidget {
           backgroundColor: compact ? Colors.white : AppColors.primary,
           foregroundColor: compact ? AppColors.primaryDark : Colors.white,
           padding: EdgeInsets.symmetric(
-            horizontal: r.sp(16, desktop: 22),
-            vertical: r.sp(12, desktop: 14),
+            horizontal: r.isWebsite ? 16 : r.sp(16, desktop: 22),
+            vertical: r.isWebsite ? 10 : r.sp(12, desktop: 14),
           ),
+          minimumSize: r.isWebsite ? const Size(0, 38) : null,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(r.isWebsite ? 8 : 12),
           ),
         ),
       ),

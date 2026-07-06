@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../app_theme.dart';
 import '../responsive_layout.dart';
+import 'web_layout.dart';
 
 class RoleHomeHeader extends StatelessWidget {
   final String name;
@@ -20,6 +21,73 @@ class RoleHomeHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final r = context.responsive;
+
+    if (WebLayout.isWebsite(context)) {
+      return WebPageContainer(
+        padding: EdgeInsets.fromLTRB(
+          r.horizontalPadding,
+          r.sp(20, desktop: 28),
+          r.horizontalPadding,
+          0,
+        ),
+        child: WebContentCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  CircleAvatar(
+                    radius: r.sp(28, desktop: 32),
+                    backgroundColor: AppColors.primary.withValues(alpha: 0.12),
+                    child: Icon(
+                      Icons.account_circle,
+                      color: AppColors.primary,
+                      size: r.sp(36, desktop: 40),
+                    ),
+                  ),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          name,
+                          style: TextStyle(
+                            fontSize: r.sp(24, desktop: 28),
+                            fontWeight: FontWeight.bold,
+                            color: AppColors.primaryDark,
+                          ),
+                        ),
+                        Text(
+                          roleLabel,
+                          style: TextStyle(
+                            fontSize: r.sp(14, desktop: 15),
+                            color: Colors.grey.shade600,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              if (subtitle.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Text(
+                  subtitle,
+                  style: TextStyle(color: Colors.grey.shade700, fontSize: 14),
+                ),
+              ],
+              if (stats.isNotEmpty) ...[
+                const SizedBox(height: 16),
+                Wrap(spacing: 10, runSpacing: 10, children: stats),
+              ],
+            ],
+          ),
+        ),
+      );
+    }
+
     return Container(
       margin: EdgeInsets.fromLTRB(r.horizontalPadding, 8, r.horizontalPadding, 0),
       padding: EdgeInsets.all(r.sp(20, desktop: 24)),
@@ -120,22 +188,31 @@ class RoleStatChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final onWeb = WebLayout.isWebsite(context);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.15),
+        color: onWeb
+            ? AppColors.primary.withValues(alpha: 0.08)
+            : Colors.white.withValues(alpha: 0.15),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.white24),
+        border: Border.all(
+          color: onWeb ? AppColors.primary.withValues(alpha: 0.2) : Colors.white24,
+        ),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, color: Colors.white, size: 16),
+          Icon(
+            icon,
+            color: onWeb ? AppColors.primary : Colors.white,
+            size: 16,
+          ),
           const SizedBox(width: 6),
           Text(
             '$value $label',
-            style: const TextStyle(
-              color: Colors.white,
+            style: TextStyle(
+              color: onWeb ? AppColors.primaryDark : Colors.white,
               fontWeight: FontWeight.w600,
               fontSize: 13,
             ),
@@ -235,6 +312,76 @@ class RoleActionTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final r = context.responsive;
+    final onWeb = WebLayout.isWebsite(context);
+
+    if (onWeb) {
+      return Material(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(12),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: Colors.grey.shade200),
+            ),
+            child: Stack(
+              children: [
+                Center(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: color.withValues(alpha: 0.1),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Icon(icon, color: color, size: 24),
+                      ),
+                      const SizedBox(height: 10),
+                      Text(
+                        label,
+                        textAlign: TextAlign.center,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: r.sp(14, desktop: 14),
+                          color: AppColors.primaryDark,
+                          height: 1.3,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (badgeCount != null && badgeCount! > 0)
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    child: CircleAvatar(
+                      radius: 11,
+                      backgroundColor: Colors.red,
+                      child: Text(
+                        '$badgeCount',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
     return Material(
       color: Colors.white,
       borderRadius: BorderRadius.circular(18),

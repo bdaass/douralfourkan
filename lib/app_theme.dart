@@ -19,28 +19,13 @@ class AppAssets {
   static const gradeIcon = 'assets/gradeicon.png';
   static const menuLogo = 'assets/logointaige.png';
   static const branchesMap = 'assets/branches_list.jpg';
-  static const instituteLogo = 'assets/web/logo1.png';
+  static const instituteLogo = 'assets/logo1.png';
 
-  static const service1 = 'assets/web/service-1.jpg';
-  static const service2 = 'assets/web/service-2.jpg';
-  static const service3 = 'assets/web/service-3.jpg';
-
-  static const donate1 = 'assets/web/donate-1.jpg';
-  static const donate2 = 'assets/web/donate-2.jpg';
-  static const donate3 = 'assets/web/donate-3.jpg';
-  static const donate4 = 'assets/web/donate-4.jpg';
-  static const donate5 = 'assets/web/donate-5.jpg';
-
-  static const galleryImages = [
-    'assets/web/gallery-5.jpg',
-    'assets/web/gallery-1.jpg',
-    'assets/web/gallery-2.jpg',
-    'assets/web/gallery-6.jpg',
-    'assets/web/gallery-7.jpg',
-    'assets/web/gallery-3.jpg',
-    'assets/web/gallery-4.jpg',
-    'assets/web/gallery-8.jpg',
-  ];
+  static const donate1 = 'assets/donate-1.jpg';
+  static const donate2 = 'assets/donate-2.jpg';
+  static const donate3 = 'assets/donate-3.jpg';
+  static const donate4 = 'assets/donate-4.jpg';
+  static const donate5 = 'assets/donate-5.jpg';
 
   static String genderIcon(String? gender) =>
       gender == 'أنثى' ? 'assets/girlicon.png' : 'assets/boyicon.png';
@@ -55,6 +40,10 @@ class AppTheme {
       _buildTheme(AppResponsive.fromWidth(width));
 
   static ThemeData _buildTheme(AppResponsive r) {
+    final onWeb = r.isWebsite;
+    final fieldRadius = onWeb ? 8.0 : 12.0;
+    final buttonRadius = onWeb ? 8.0 : 12.0;
+
     final base = ThemeData(
       useMaterial3: true,
       colorScheme: ColorScheme.fromSeed(
@@ -64,8 +53,9 @@ class AppTheme {
         surface: Colors.white,
         onSurface: Colors.black87,
       ),
-      visualDensity:
-          r.isDesktop ? VisualDensity.standard : VisualDensity.compact,
+      visualDensity: onWeb
+          ? VisualDensity.compact
+          : (r.isDesktop ? VisualDensity.standard : VisualDensity.compact),
     );
 
     final textTheme = GoogleFonts.notoNaskhArabicTextTheme(base.textTheme)
@@ -73,6 +63,14 @@ class AppTheme {
       bodyColor: Colors.black87,
       displayColor: Colors.black87,
     );
+
+    final buttonPadding = onWeb
+        ? const EdgeInsets.symmetric(horizontal: 18, vertical: 10)
+        : EdgeInsets.symmetric(
+            horizontal: 20,
+            vertical: r.sp(12, desktop: 14),
+          );
+    final buttonMinSize = onWeb ? const Size(0, 38) : const Size(64, 44);
 
     return base.copyWith(
       textTheme: textTheme,
@@ -86,24 +84,80 @@ class AppTheme {
           fontWeight: FontWeight.bold,
           fontSize: r.sp(18, tablet: 20, desktop: 22),
         ),
-        toolbarHeight: r.sp(56, desktop: 64),
+        toolbarHeight: onWeb ? r.sp(56, desktop: 60) : r.sp(56, desktop: 64),
       ),
       floatingActionButtonTheme: const FloatingActionButtonThemeData(
         backgroundColor: AppColors.primary,
         foregroundColor: Colors.white,
       ),
-      inputDecorationTheme: InputDecorationTheme(
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-        contentPadding: EdgeInsets.symmetric(
-          horizontal: 16,
-          vertical: r.sp(14, desktop: 16),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          minimumSize: buttonMinSize,
+          padding: buttonPadding,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(buttonRadius),
+          ),
+          textStyle: TextStyle(
+            fontSize: onWeb ? 14 : r.sp(15, desktop: 16),
+            fontWeight: FontWeight.w600,
+          ),
         ),
-        labelStyle: TextStyle(fontSize: r.sp(14, desktop: 16)),
-        hintStyle: TextStyle(fontSize: r.sp(14, desktop: 16)),
+      ),
+      elevatedButtonTheme: ElevatedButtonThemeData(
+        style: ElevatedButton.styleFrom(
+          minimumSize: buttonMinSize,
+          padding: buttonPadding,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(buttonRadius),
+          ),
+          textStyle: TextStyle(
+            fontSize: onWeb ? 14 : r.sp(15, desktop: 16),
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          minimumSize: buttonMinSize,
+          padding: buttonPadding,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(buttonRadius),
+          ),
+          textStyle: TextStyle(fontSize: onWeb ? 14 : r.sp(14, desktop: 15)),
+        ),
+      ),
+      textButtonTheme: TextButtonThemeData(
+        style: TextButton.styleFrom(
+          padding: onWeb
+              ? const EdgeInsets.symmetric(horizontal: 12, vertical: 8)
+              : const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          textStyle: TextStyle(
+            fontSize: onWeb ? 14 : r.sp(14, desktop: 15),
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        isDense: onWeb,
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(fieldRadius)),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(fieldRadius),
+          borderSide: BorderSide(color: Colors.grey.shade300),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(fieldRadius),
+          borderSide: const BorderSide(color: AppColors.primary, width: 1.5),
+        ),
+        contentPadding: EdgeInsets.symmetric(
+          horizontal: onWeb ? 12 : 16,
+          vertical: onWeb ? 10 : r.sp(14, desktop: 16),
+        ),
+        labelStyle: TextStyle(fontSize: onWeb ? 13 : r.sp(14, desktop: 16)),
+        hintStyle: TextStyle(fontSize: onWeb ? 13 : r.sp(14, desktop: 16)),
       ),
       dropdownMenuTheme: DropdownMenuThemeData(
         textStyle: TextStyle(
-          fontSize: r.sp(15, desktop: 17),
+          fontSize: onWeb ? 14 : r.sp(15, desktop: 17),
           color: Colors.black87,
         ),
         menuStyle: MenuStyle(
@@ -111,19 +165,24 @@ class AppTheme {
             Size(r.controlMaxWidth, 320),
           ),
           shape: WidgetStatePropertyAll(
-            RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            RoundedRectangleBorder(borderRadius: BorderRadius.circular(fieldRadius)),
           ),
         ),
       ),
       chipTheme: base.chipTheme.copyWith(
-        labelStyle: TextStyle(fontSize: r.sp(14, desktop: 15)),
+        labelStyle: TextStyle(fontSize: onWeb ? 13 : r.sp(14, desktop: 15)),
+        padding: onWeb
+            ? const EdgeInsets.symmetric(horizontal: 8, vertical: 2)
+            : base.chipTheme.padding,
       ),
       listTileTheme: ListTileThemeData(
+        dense: onWeb,
+        minVerticalPadding: onWeb ? 4 : null,
         titleTextStyle: textTheme.titleMedium?.copyWith(
-          fontSize: r.sp(16, desktop: 18),
+          fontSize: onWeb ? 15 : r.sp(16, desktop: 18),
         ),
         subtitleTextStyle: textTheme.bodyMedium?.copyWith(
-          fontSize: r.sp(14, desktop: 16),
+          fontSize: onWeb ? 13 : r.sp(14, desktop: 16),
         ),
       ),
     );

@@ -172,9 +172,9 @@ class _LoginLayoutState extends State<LoginLayout> {
               constrainWidth: false,
               body: Scaffold(
                 resizeToAvoidBottomInset: true,
-                body: r.isPhone
-                    ? LoginMobileLayout(onHome: _goHome, formCard: formCard)
-                    : LoginDesktopLayout(onHome: _goHome, formCard: formCard),
+                body: r.isWebsite
+                    ? LoginDesktopLayout(onHome: _goHome, formCard: formCard)
+                    : LoginMobileLayout(onHome: _goHome, formCard: formCard),
               ),
             ),
             if (_isLoading)

@@ -24,12 +24,14 @@ class RecapMonthLocalPatch {
   final String month;
   final String norr;
   final double pageCount;
+  final bool remove;
 
   const RecapMonthLocalPatch({
     required this.year,
     required this.month,
     required this.norr,
     required this.pageCount,
+    this.remove = false,
   });
 }
 
@@ -38,11 +40,13 @@ class GradeEditLocalPatch {
   final String partId;
   final List<PageGradeLocalPatch> pages;
   final RecapMonthLocalPatch? recap;
+  final bool isDelete;
 
   const GradeEditLocalPatch({
     required this.partId,
     required this.pages,
     this.recap,
+    this.isDelete = false,
   });
 }
 
@@ -72,6 +76,28 @@ Map<String, dynamic> patchStudentPartsLocally(
   );
 
   for (final pagePatch in patch.pages) {
+    if (patch.isDelete) {
+      final existing = pages[pagePatch.pageId];
+      if (existing is! Map) continue;
+
+      final studyHistory = _studyHistoryList(existing['studyHistory'])
+        ..remove(pagePatch.dateWithPrefix);
+
+      if (studyHistory.isEmpty) {
+        pages.remove(pagePatch.pageId);
+      } else {
+        final pageData = Map<String, dynamic>.from(existing);
+        pageData['studyHistory'] = studyHistory;
+        final lastEntry = studyHistory.last;
+        final prefixEnd = lastEntry.indexOf('-');
+        if (prefixEnd >= 0 && prefixEnd < lastEntry.length - 1) {
+          pageData['lastData'] = lastEntry.substring(prefixEnd + 1);
+        }
+        pages[pagePatch.pageId] = pageData;
+      }
+      continue;
+    }
+
     final existing = pages[pagePatch.pageId];
     final studyHistory = existing is Map
         ? _studyHistoryList(existing['studyHistory'])
@@ -111,13 +137,17 @@ Map<String, dynamic> patchStudentRecapLocally(
   final existing = yearMap[monthKey]?.toString() ?? '';
 
   if (existing.isEmpty || existing == 'null') {
-    yearMap[monthKey] = '${patch.norr}-${patch.pageCount}';
+    if (patch.remove) {
+      yearMap.remove(monthKey);
+    } else {
+      yearMap[monthKey] = '${patch.norr}-${patch.pageCount}';
+    }
   } else {
     yearMap[monthKey] = updateRecapstringOneMonth(
       existing,
       patch.pageCount,
       patch.norr,
-      false,
+      patch.remove,
     );
   }
 
@@ -138,4 +168,24 @@ Student applyGradeEditPatch(Student student, GradeEditLocalPatch patch) {
     studentHomeworks: Map<String, dynamic>.from(student.studentHomeworks),
     studentRecap: recap,
   );
+}
+
+bool serverPartPagesCoverLocal(
+  Map<String, dynamic> localPages,
+  Map<String, dynamic> serverPages,
+) {
+  for (final entry in localPages.entries) {
+    final localPage = entry.value;
+    if (localPage is! Map) continue;
+    final localHistory = _studyHistoryList(localPage['studyHistory']);
+    if (localHistory.isEmpty) continue;
+
+    final serverPage = serverPages[entry.key];
+    if (serverPage is! Map) return false;
+    final serverHistory = _studyHistoryList(serverPage['studyHistory']);
+    for (final item in localHistory) {
+      if (!serverHistory.contains(item)) return false;
+    }
+  }
+  return true;
 }

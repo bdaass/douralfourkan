@@ -119,7 +119,9 @@ class _GradesPageState extends State<GradesPage> {
     required String section,
     required String teacherName,
     bool closeFormDialog = true,
+    bool closeLoading = true,
     GradeEditLocalPatch? localPatch,
+    bool switchToPagesView = false,
   }) async {
     try {
       final studentId = student.studentInfo['studentID']?.toString() ?? '';
@@ -128,13 +130,19 @@ class _GradesPageState extends State<GradesPage> {
         if (overlayContext.mounted) {
           closeGradeEditOverlays(
             overlayContext,
+            closeLoading: closeLoading,
             closeFormDialog: closeFormDialog,
           );
         }
         if (!mounted) return;
 
         final refreshed = applyGradeEditPatch(student, localPatch);
-        setState(() => student = refreshed);
+        setState(() {
+          student = refreshed;
+          if (switchToPagesView) {
+            ismodeButtonSelected = 'right';
+          }
+        });
         unawaited(_refreshAndRestartTimer());
 
         StudentSessionCache.patchFromStudent(
@@ -163,59 +171,118 @@ class _GradesPageState extends State<GradesPage> {
         return;
       }
 
-      final gradeData = await refreshStudentGradeData(
-        branch: widget.branch,
-        section: section,
-        studentId: studentId,
-        studentName: widget.studentName,
-      );
-      if (!mounted) return;
-
-      if (overlayContext.mounted) {
-        closeGradeEditOverlays(
-          overlayContext,
-          closeFormDialog: closeFormDialog,
+      if (closeLoading || closeFormDialog) {
+        final sync = await refreshStudentGradeData(
+          branch: widget.branch,
+          section: section,
+          studentId: studentId,
+          studentName: widget.studentName,
         );
-      }
+        if (!mounted) return;
 
-      final refreshed = Student(
-        studentInfo: Map<String, dynamic>.from(student.studentInfo),
-        studentParts: Map<String, dynamic>.from(
-          gradeData['studentParts'] as Map<String, dynamic>? ?? {},
-        ),
-        studentAttendances: Map<String, dynamic>.from(student.studentAttendances),
-        studentHomeworks: Map<String, dynamic>.from(student.studentHomeworks),
-        studentRecap: Map<String, dynamic>.from(
-          gradeData['studentRecap'] as Map<String, dynamic>? ?? {},
-        ),
-      );
+        if (overlayContext.mounted) {
+          closeGradeEditOverlays(
+            overlayContext,
+            closeLoading: closeLoading,
+            closeFormDialog: closeFormDialog,
+          );
+        }
 
-      setState(() => student = refreshed);
-      await _refreshAndRestartTimer();
+        final refreshed = Student(
+          studentInfo: Map<String, dynamic>.from(student.studentInfo),
+          studentParts: Map<String, dynamic>.from(
+            sync['studentParts'] as Map<String, dynamic>? ?? {},
+          ),
+          studentAttendances:
+              Map<String, dynamic>.from(student.studentAttendances),
+          studentHomeworks: Map<String, dynamic>.from(student.studentHomeworks),
+          studentRecap: Map<String, dynamic>.from(
+            sync['studentRecap'] as Map<String, dynamic>? ?? {},
+          ),
+        );
 
-      StudentSessionCache.patchFromStudent(
-        widget.branch,
-        widget.studentName,
-        refreshed,
-      );
-      if (globalcurrentusertype == 'teacher') {
-        TeacherSessionCache.patchStudentData(
+        setState(() {
+          student = refreshed;
+          if (switchToPagesView) {
+            ismodeButtonSelected = 'right';
+          }
+        });
+        await _refreshAndRestartTimer();
+
+        StudentSessionCache.patchFromStudent(
           widget.branch,
-          teacherName,
-          studentId,
-          parts: refreshed.studentParts,
-          recap: refreshed.studentRecap,
+          widget.studentName,
+          refreshed,
         );
+        if (globalcurrentusertype == 'teacher') {
+          TeacherSessionCache.patchStudentData(
+            widget.branch,
+            teacherName,
+            studentId,
+            parts: refreshed.studentParts,
+            recap: refreshed.studentRecap,
+          );
+        }
       }
     } catch (e) {
       if (overlayContext.mounted) {
         closeGradeEditOverlays(
           overlayContext,
+          closeLoading: closeLoading,
           closeFormDialog: closeFormDialog,
         );
       }
       if (mounted) showToast('خطأ: $e');
     }
+  }
+
+  GradeEditLocalPatch? _patchFromDeleteChange(Map<String, dynamic> change) {
+    final partId = change['partId']?.toString() ?? '';
+    final pageId = change['pageId']?.toString() ?? '';
+    final selectedDate = change['selectedDate']?.toString() ?? '';
+    final dateWithPrefix = change['dateWithPrefix']?.toString() ?? '';
+    if (partId.isEmpty || pageId.isEmpty || selectedDate.isEmpty) {
+      return null;
+    }
+
+    final dateParts = selectedDate.split('-');
+    final pageCount = (change['pageCount'] as num?)?.toDouble() ?? 1.0;
+    return GradeEditLocalPatch(
+      partId: partId,
+      isDelete: true,
+      pages: [
+        PageGradeLocalPatch(
+          pageId: pageId,
+          selectedDate: selectedDate,
+          dateWithPrefix: dateWithPrefix,
+        ),
+      ],
+      recap: dateParts.length >= 2
+          ? RecapMonthLocalPatch(
+              year: dateParts[0],
+              month: dateParts[1],
+              norr: dateWithPrefix.split('-').first,
+              pageCount: pageCount,
+              remove: true,
+            )
+          : null,
+    );
+  }
+
+  Future<void> _handleGradesChanged(
+    Map<String, dynamic> change, {
+    required String section,
+    required String teacherName,
+  }) {
+    return _reloadAfterGradeEdit(
+      context,
+      section: section,
+      teacherName: teacherName,
+      closeFormDialog: false,
+      closeLoading: true,
+      localPatch: _patchFromDeleteChange(change),
+      switchToPagesView: true,
+    );
   }
 
   Future<void> _backgroundSyncGradeEdit({
@@ -238,6 +305,17 @@ class _GradesPageState extends State<GradesPage> {
       );
 
       if (!mounted) return;
+
+      final serverPages =
+          Map<String, dynamic>.from(sync['pages'] as Map<String, dynamic>? ?? {});
+      final localPart = student.studentParts[patch.partId];
+      final localPages = localPart is Map
+          ? Map<String, dynamic>.from(localPart['pages'] as Map? ?? {})
+          : <String, dynamic>{};
+
+      if (!serverPartPagesCoverLocal(localPages, serverPages)) {
+        return;
+      }
 
       late Student merged;
       setState(() {
@@ -927,14 +1005,13 @@ class _GradesPageState extends State<GradesPage> {
                                 widget.student.studentInfo['teacherName'],
                                 widget.student.studentInfo['studentName'],
                                 widget.userType,
-                                onGradesChanged: () => _reloadAfterGradeEdit(
-                                  context,
+                                onGradesChanged: (change) => _handleGradesChanged(
+                                  change,
                                   section: section,
                                   teacherName:
                                       widget.student.studentInfo['teacherName']
                                           ?.toString() ??
                                           '',
-                                  closeFormDialog: false,
                                 ),
                               ),
                             ),
@@ -1300,10 +1377,9 @@ Widget _buildSurahProgressTile({
         selectedDate,
       );
     } else if (selectedType == "DeleteNew" || selectedType == "DeleteRevision") {
-      await _deleteParts(
+      patch = await _deleteParts(
         studentid,
         selectedType,
-        context,
         studentName,
         branch,
         section,
@@ -1321,6 +1397,7 @@ Widget _buildSurahProgressTile({
       section: section,
       teacherName: teacherName,
       localPatch: patch,
+      switchToPagesView: true,
     );
   } catch (e) {
     hideLoadingDialog(context);
@@ -1541,10 +1618,9 @@ Future<GradeEditLocalPatch?> _writePartsOTHERS(
 }
 
 
-  Future<void> _deleteParts(
-  String  studentId,
-  String selectedType, // "DeleteNew" || "DeleteRevision"
-  BuildContext context,
+  Future<GradeEditLocalPatch?> _deleteParts(
+  String studentId,
+  String selectedType,
   String studentName,
   String branch,
   String section,
@@ -1557,9 +1633,9 @@ Future<GradeEditLocalPatch?> _writePartsOTHERS(
   String pageCount,
 ) async {
   try {
-final firestore.FirebaseFirestore firestore1 = firestore.FirebaseFirestore.instance;
+    final firestore.FirebaseFirestore firestore1 =
+        firestore.FirebaseFirestore.instance;
 
-    // Reference the part document
     final partDocRef = firestore1
         .collection("branches")
         .doc(branch)
@@ -1570,58 +1646,85 @@ final firestore.FirebaseFirestore firestore1 = firestore.FirebaseFirestore.insta
         .collection("parts")
         .doc(part);
 
-    // Validate part document existence
     if (!(await partDocRef.get()).exists) {
-      Navigator.of(context).pop();
-      showToast("Error: Part not found.");
-      return;
+      showToast("الجزء غير موجود.");
+      return null;
     }
 
     final pagesRef = partDocRef.collection("pages");
-
-    // Format recap date
-    final dateWithPrefix =  selectedType == "DeleteNew" ? "N-$selectedDate" : "R-$selectedDate";
-    final recapDocRef = firestore1.collection("branches")
-        .doc(branch).collection("sections").doc(section).collection("students").doc(studentId).collection("recap")
+    final dateWithPrefix =
+        selectedType == "DeleteNew" ? "N-$selectedDate" : "R-$selectedDate";
+    final recapDocRef = firestore1
+        .collection("branches")
+        .doc(branch)
+        .collection("sections")
+        .doc(section)
+        .collection("students")
+        .doc(studentId)
+        .collection("recap")
         .doc(selectedDate.split('-')[0]);
 
-    if (isOnePageSelected) {
-      // Delete the selected page
-      final pageDocRef = pagesRef.doc(selectedPage);
+    final pagePatches = <PageGradeLocalPatch>[];
+    var deletedCount = 0.0;
+    final pageCountValue = double.tryParse(pageCount) ?? 1.0;
 
+    if (isOnePageSelected) {
       await updatepartsAndRecapafterdelete(
-        pageDocRef: pageDocRef,
+        pageDocRef: pagesRef.doc(selectedPage),
         recapDocRef: recapDocRef,
         selectedDate: selectedDate,
         dateWithPrefix: dateWithPrefix,
-        pageCount : pageCount,
+        pageCount: pageCount,
       );
-
-
+      pagePatches.add(PageGradeLocalPatch(
+        pageId: selectedPage,
+        selectedDate: selectedDate,
+        dateWithPrefix: dateWithPrefix,
+      ));
+      deletedCount += pageCountValue;
     } else {
-      // Delete pages within the specified range
       final pagesSnapshot = await pagesRef.get();
-
-      for (var pageDoc in pagesSnapshot.docs) {
+      for (final pageDoc in pagesSnapshot.docs) {
         final pageNumber = int.tryParse(pageDoc.id) ?? -1;
+        if (pageNumber < selectedStart || pageNumber > selectedEnd) continue;
 
-        if (pageNumber >= selectedStart && pageNumber <= selectedEnd) {
-          final pageDocRef = pagesRef.doc(pageDoc.id);
-
-          await updatepartsAndRecapafterdelete(
-            pageDocRef: pageDocRef,
-            recapDocRef : recapDocRef,
-            selectedDate: selectedDate,
-            dateWithPrefix: dateWithPrefix,
-            pageCount : pageCount,
-          );
-        }
+        await updatepartsAndRecapafterdelete(
+          pageDocRef: pagesRef.doc(pageDoc.id),
+          recapDocRef: recapDocRef,
+          selectedDate: selectedDate,
+          dateWithPrefix: dateWithPrefix,
+          pageCount: pageCount,
+        );
+        pagePatches.add(PageGradeLocalPatch(
+          pageId: pageDoc.id,
+          selectedDate: selectedDate,
+          dateWithPrefix: dateWithPrefix,
+        ));
+        deletedCount += pageCountValue;
       }
-
       showToast("تم حذف حفظ الصفحات بنجاح");
     }
+
+    if (pagePatches.isEmpty) return null;
+
+    final dateParts = selectedDate.split('-');
+    return GradeEditLocalPatch(
+      partId: part,
+      isDelete: true,
+      pages: pagePatches,
+      recap: dateParts.length >= 2
+          ? RecapMonthLocalPatch(
+              year: dateParts[0],
+              month: dateParts[1],
+              norr: dateWithPrefix.split('-').first,
+              pageCount: deletedCount,
+              remove: true,
+            )
+          : null,
+    );
   } catch (e) {
     showToast("Error while deleting pages: $e");
+    rethrow;
   }
 }
 
@@ -1951,6 +2054,7 @@ final firestore.FirebaseFirestore firestore1 = firestore.FirebaseFirestore.insta
       section: section,
       teacherName: widget.student.studentInfo['teacherName']?.toString() ?? '',
       localPatch: patch,
+      switchToPagesView: true,
     );
   }
 catch (e) {
@@ -2468,6 +2572,7 @@ else if (selectedType == "AddRevision") {
       section: section,
       teacherName: widget.student.studentInfo['teacherName']?.toString() ?? '',
       localPatch: patch,
+      switchToPagesView: true,
     );
   } catch (e) {
     hideLoadingDialog(context);

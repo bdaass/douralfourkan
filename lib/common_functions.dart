@@ -1343,7 +1343,7 @@ Map<String, Map<String, Map<String, double>>> getGroupedCounts(Map<String, dynam
     teacherName,
     studentName,
     String userType, {
-    Future<void> Function()? onGradesChanged,
+    Future<void> Function(Map<String, dynamic> change)? onGradesChanged,
   }) {
   if (studentParts.isEmpty) {
     return Column(
@@ -1585,7 +1585,7 @@ Map<String, Map<String, Map<String, double>>> getGroupedCounts(Map<String, dynam
     String teacherName,
     String studentName,
     String userType, {
-    Future<void> Function()? onGradesChanged,
+    Future<void> Function(Map<String, dynamic> change)? onGradesChanged,
   }) async {
     showDialog(
       context: context,
@@ -1638,9 +1638,17 @@ Map<String, Map<String, Map<String, double>>> getGroupedCounts(Map<String, dynam
         pageCount: pageCount,
       );
 
-      hideLoadingDialog(context);
       if (onGradesChanged != null) {
-        await onGradesChanged();
+        await onGradesChanged({
+          'partId': partID,
+          'pageId': pageID,
+          'selectedDate': date,
+          'dateWithPrefix': dateWithPrefix,
+          'pageCount': double.tryParse(pageCount) ?? 1.0,
+          'isDelete': true,
+        });
+      } else {
+        hideLoadingDialog(context);
       }
     } catch (e) {
       hideLoadingDialog(context);
@@ -2200,17 +2208,19 @@ void showLoadingDialog(
 
 void hideLoadingDialog(BuildContext context) {
   final navigator = Navigator.of(context, rootNavigator: true);
-  if (navigator.canPop()) {
-    navigator.pop();
-  }
+  if (!navigator.canPop()) return;
+  navigator.pop();
 }
 
-/// Closes a loading overlay and an optional form dialog above the current page.
+/// Closes grade-edit overlays without popping the grades page route.
 void closeGradeEditOverlays(
   BuildContext context, {
+  bool closeLoading = true,
   bool closeFormDialog = true,
 }) {
-  hideLoadingDialog(context);
+  if (closeLoading) {
+    hideLoadingDialog(context);
+  }
   if (!closeFormDialog) return;
   final navigator = Navigator.of(context, rootNavigator: true);
   if (navigator.canPop()) {

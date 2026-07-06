@@ -1,8 +1,10 @@
+import 'dart:async';
+
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
-/// Network image that loads Firebase Storage files via the SDK on web (avoids CORS).
+/// Network image with reliable Firebase Storage loading on Flutter web.
 class AppNetworkImage extends StatefulWidget {
   final String url;
   final BoxFit fit;
@@ -22,9 +24,36 @@ class AppNetworkImage extends StatefulWidget {
   });
 
   static bool isFirebaseStorageUrl(String url) {
-    final trimmed = url.trim();
+    final trimmed = url.trim().toLowerCase();
     return trimmed.contains('firebasestorage.googleapis.com') ||
+        trimmed.contains('firebasestorage.app') ||
         trimmed.startsWith('gs://');
+  }
+
+  static Reference? storageRefForUrl(String url) {
+    final trimmed = url.trim();
+    if (trimmed.isEmpty) return null;
+
+    try {
+      return FirebaseStorage.instance.refFromURL(trimmed);
+    } catch (_) {}
+
+    final uri = Uri.tryParse(trimmed);
+    if (uri == null) return null;
+
+    if (uri.host.contains('firebasestorage.googleapis.com')) {
+      final segments = uri.pathSegments;
+      final objectIndex = segments.indexOf('o');
+      if (objectIndex != -1 && objectIndex + 1 < segments.length) {
+        final encodedPath = segments.sublist(objectIndex + 1).join('/');
+        final path = Uri.decodeFull(encodedPath.split('?').first);
+        if (path.isNotEmpty) {
+          return FirebaseStorage.instance.ref(path);
+        }
+      }
+    }
+
+    return null;
   }
 
   @override
@@ -33,12 +62,11 @@ class AppNetworkImage extends StatefulWidget {
 
 class _AppNetworkImageState extends State<AppNetworkImage> {
   Uint8List? _memoryBytes;
-  bool _useNetworkFallback = false;
 
   @override
   void initState() {
     super.initState();
-    _loadForWeb();
+    _loadFirebaseBytes();
   }
 
   @override
@@ -46,32 +74,23 @@ class _AppNetworkImageState extends State<AppNetworkImage> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.url != widget.url) {
       _memoryBytes = null;
-      _useNetworkFallback = false;
-      _loadForWeb();
+      _loadFirebaseBytes();
     }
   }
 
-  Future<void> _loadForWeb() async {
-    if (!kIsWeb || !AppNetworkImage.isFirebaseStorageUrl(widget.url)) {
-      if (mounted) setState(() => _useNetworkFallback = true);
-      return;
-    }
+  Future<void> _loadFirebaseBytes() async {
+    if (!kIsWeb || !AppNetworkImage.isFirebaseStorageUrl(widget.url)) return;
+
+    final ref = AppNetworkImage.storageRefForUrl(widget.url);
+    if (ref == null) return;
 
     try {
-      final data = await FirebaseStorage.instance
-          .refFromURL(widget.url)
-          .getData(4 * 1024 * 1024);
-      if (!mounted) return;
-      if (data != null) {
-        setState(() {
-          _memoryBytes = data;
-          _useNetworkFallback = false;
-        });
-        return;
-      }
+      final data = await ref
+          .getData(8 * 1024 * 1024)
+          .timeout(const Duration(seconds: 20));
+      if (!mounted || data == null) return;
+      setState(() => _memoryBytes = data);
     } catch (_) {}
-
-    if (mounted) setState(() => _useNetworkFallback = true);
   }
 
   @override
@@ -99,21 +118,20 @@ class _AppNetworkImageState extends State<AppNetworkImage> {
       );
     }
 
-    if (!kIsWeb || _useNetworkFallback) {
-      return Image.network(
-        widget.url,
-        fit: widget.fit,
-        width: widget.width,
-        height: widget.height,
-        gaplessPlayback: true,
-        loadingBuilder: (context, child, progress) {
-          if (progress == null) return child;
-          return placeholder;
-        },
-        errorBuilder: (_, __, ___) => error,
-      );
-    }
-
-    return placeholder;
+    return Image.network(
+      widget.url,
+      fit: widget.fit,
+      width: widget.width,
+      height: widget.height,
+      gaplessPlayback: true,
+      webHtmlElementStrategy: kIsWeb
+          ? WebHtmlElementStrategy.prefer
+          : WebHtmlElementStrategy.never,
+      loadingBuilder: (context, child, progress) {
+        if (progress == null) return child;
+        return placeholder;
+      },
+      errorBuilder: (_, __, ___) => error,
+    );
   }
 }

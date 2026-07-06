@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart' as firestore;
+import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -12,11 +13,65 @@ import 'user_identity.dart';
 import 'pages/messages_page.dart';
 import 'pages/student_homeworks.dart';
 import 'student_session_cache.dart';
+import 'firebase_options.dart';
 
 /// Top-level handler required by Firebase Messaging for background messages.
 @pragma('vm:entry-point')
 Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
-  // Background display is handled by the OS when a notification payload is present.
+  WidgetsFlutterBinding.ensureInitialized();
+  await Firebase.initializeApp(
+    options: DefaultFirebaseOptions.currentPlatform,
+  );
+
+  final title =
+      message.notification?.title ?? message.data['title']?.toString() ?? '';
+  final body =
+      message.notification?.body ?? message.data['body']?.toString() ?? '';
+  if (title.isEmpty && body.isEmpty) return;
+
+  // When FCM includes a notification payload, Android already shows it.
+  if (message.notification != null) return;
+
+  final plugin = FlutterLocalNotificationsPlugin();
+  const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
+  await plugin.initialize(
+    const InitializationSettings(android: androidInit),
+  );
+
+  const channelId = 'flutterdour_default';
+  const channelName = 'إشعارات دور الفرقان';
+  await plugin
+      .resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin>()
+      ?.createNotificationChannel(
+        const AndroidNotificationChannel(
+          channelId,
+          channelName,
+          importance: Importance.high,
+        ),
+      );
+
+  final dedupeId = message.data['announcementId']?.toString().isNotEmpty == true
+      ? message.data['announcementId'].toString()
+      : message.data['itemId']?.toString().isNotEmpty == true
+          ? message.data['itemId'].toString()
+          : '${title.hashCode}_${body.hashCode}';
+
+  await plugin.show(
+    dedupeId.hashCode & 0x7fffffff,
+    title.isEmpty ? 'إشعار جديد' : title,
+    body,
+    const NotificationDetails(
+      android: AndroidNotificationDetails(
+        channelId,
+        channelName,
+        importance: Importance.high,
+        priority: Priority.high,
+        icon: '@mipmap/ic_launcher',
+      ),
+    ),
+    payload: message.data['type']?.toString() ?? 'message',
+  );
 }
 
 class NotificationService {
@@ -38,7 +93,10 @@ class NotificationService {
   static String? _pendingNotificationType;
   static StreamSubscription<firestore.QuerySnapshot<Map<String, dynamic>>>?
       _userNotificationSub;
+  static StreamSubscription<firestore.QuerySnapshot<Map<String, dynamic>>>?
+      _announcementSub;
   static final Set<String> _knownNotificationIds = {};
+  static final Set<String> _knownAnnouncementIds = {};
 
   static String userKey({
     required String role,
@@ -70,6 +128,11 @@ class NotificationService {
             importance: Importance.high,
           ),
         );
+
+    await _local
+        .resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin>()
+        ?.requestNotificationsPermission();
 
     await _messaging.requestPermission(
       alert: true,
@@ -206,23 +269,8 @@ class NotificationService {
   }
 
   static Future<void> _onForegroundMessage(RemoteMessage message) async {
-    final title =
-        message.notification?.title ?? message.data['title']?.toString() ?? '';
-    final body =
-        message.notification?.body ?? message.data['body']?.toString() ?? '';
-    if (title.isEmpty && body.isEmpty) return;
-
-    final dedupeId = message.data['announcementId']?.toString().isNotEmpty == true
-        ? message.data['announcementId'].toString()
-        : message.data['itemId']?.toString().isNotEmpty == true
-            ? message.data['itemId'].toString()
-            : '${title.hashCode}_${body.hashCode}';
-    await _showMessageNotification(
-      dedupeId: dedupeId,
-      title: title,
-      body: body,
-      payload: message.data['type']?.toString() ?? 'message',
-    );
+    // Foreground delivery is handled by Firestore watchers (announcements / homework).
+    // FCM is only for background/killed when the OS displays the push.
   }
 
   static Future<void> _onOpenedFromTray(RemoteMessage message) async {
@@ -245,7 +293,12 @@ class NotificationService {
     final key = userKey(role: role, name: name, branch: branch);
     if (_boundUserKey == key) {
       await _saveToken(role: role, name: name, branch: branch, section: section);
-      _startNotificationWatcher(key);
+      _restartWatchers(
+        userKey: key,
+        role: role,
+        branch: branch,
+        section: section,
+      );
       tryOpenPendingDestination();
       return;
     }
@@ -253,8 +306,60 @@ class NotificationService {
     await unbindUser();
     _boundUserKey = key;
     await _saveToken(role: role, name: name, branch: branch, section: section);
-    _startNotificationWatcher(key);
+    _restartWatchers(
+      userKey: key,
+      role: role,
+      branch: branch,
+      section: section,
+    );
     tryOpenPendingDestination();
+  }
+
+  static void _restartWatchers({
+    required String userKey,
+    required String role,
+    required String branch,
+    String? section,
+  }) {
+    _startNotificationWatcher(userKey);
+    _startAnnouncementWatcher(role: role, branch: branch, section: section);
+  }
+
+  static void _processFirestoreNotificationChange(
+    firestore.DocumentChange<Map<String, dynamic>> change,
+    Set<String> knownIds,
+    String defaultPayload,
+  ) {
+    if (change.type != firestore.DocumentChangeType.added &&
+        change.type != firestore.DocumentChangeType.modified) {
+      return;
+    }
+
+    final doc = change.doc;
+    if (!knownIds.add(doc.id)) return;
+
+    final data = doc.data();
+    if (data == null || data['read'] == true) return;
+
+    final type = data['type']?.toString() ?? defaultPayload;
+    // Message pushes use the announcement watcher; skip duplicate queue items.
+    if (type == 'message') return;
+
+    unawaited(_showMessageNotification(
+      dedupeId: doc.id,
+      title: data['title']?.toString() ?? '',
+      body: data['body']?.toString() ?? '',
+      payload: type,
+    ));
+  }
+
+  static void _primeKnownIds(
+    firestore.QuerySnapshot<Map<String, dynamic>> snap,
+    Set<String> knownIds,
+  ) {
+    for (final doc in snap.docs) {
+      knownIds.add(doc.id);
+    }
   }
 
   static void _startNotificationWatcher(String userKey) {
@@ -270,31 +375,75 @@ class NotificationService {
         .orderBy('createdAt', descending: true)
         .limit(25)
         .snapshots()
-        .listen((snap) {
-      if (!primed) {
-        primed = true;
-        for (final doc in snap.docs) {
-          _knownNotificationIds.add(doc.id);
+        .listen(
+      (snap) {
+        if (!primed) {
+          primed = true;
+          _primeKnownIds(snap, _knownNotificationIds);
+          return;
         }
-        return;
-      }
 
-      for (final change in snap.docChanges) {
-        if (change.type != firestore.DocumentChangeType.added) continue;
-        final doc = change.doc;
-        if (!_knownNotificationIds.add(doc.id)) continue;
+        for (final change in snap.docChanges) {
+          _processFirestoreNotificationChange(
+            change,
+            _knownNotificationIds,
+            'message',
+          );
+        }
+      },
+      onError: (error) => debugPrint('Notification watcher error: $error'),
+    );
+  }
 
-        final data = doc.data();
-        if (data == null || data['read'] == true) continue;
+  static void _startAnnouncementWatcher({
+    required String role,
+    required String branch,
+    String? section,
+  }) {
+    if (kIsWeb) return;
+    _announcementSub?.cancel();
+    _knownAnnouncementIds.clear();
 
-        unawaited(_showMessageNotification(
-          dedupeId: doc.id,
-          title: data['title']?.toString() ?? '',
-          body: data['body']?.toString() ?? '',
-          payload: data['type']?.toString() ?? 'message',
-        ));
-      }
-    });
+    final audienceKeys = MessagingService.inboxAudienceKeysForUser(
+      role: role,
+      branch: branch,
+      section: section,
+    );
+    if (audienceKeys.isEmpty) return;
+
+    var primed = false;
+    _announcementSub = _db
+        .collection('announcements')
+        .where('audienceKeys', arrayContainsAny: audienceKeys)
+        .orderBy('createdAt', descending: true)
+        .limit(20)
+        .snapshots()
+        .listen(
+      (snap) {
+        if (!primed) {
+          primed = true;
+          _primeKnownIds(snap, _knownAnnouncementIds);
+          return;
+        }
+
+        for (final change in snap.docChanges) {
+          if (change.type != firestore.DocumentChangeType.added) continue;
+          final doc = change.doc;
+          if (!_knownAnnouncementIds.add(doc.id)) continue;
+
+          final data = doc.data();
+          if (data == null) continue;
+
+          unawaited(_showMessageNotification(
+            dedupeId: 'msg_${doc.id}',
+            title: data['title']?.toString() ?? '',
+            body: data['body']?.toString() ?? '',
+            payload: 'message',
+          ));
+        }
+      },
+      onError: (error) => debugPrint('Announcement watcher error: $error'),
+    );
   }
 
   /// Re-register FCM token and audience keys (e.g. after app resume).
@@ -316,6 +465,14 @@ class NotificationService {
       branch: branch,
       section: section,
     );
+    if (_boundUserKey != null) {
+      _restartWatchers(
+        userKey: _boundUserKey!,
+        role: role,
+        branch: branch,
+        section: section,
+      );
+    }
   }
 
   /// Refresh token using last bound session (app resume).
@@ -342,7 +499,10 @@ class NotificationService {
     _shownInAppIds.clear();
     await _userNotificationSub?.cancel();
     _userNotificationSub = null;
+    await _announcementSub?.cancel();
+    _announcementSub = null;
     _knownNotificationIds.clear();
+    _knownAnnouncementIds.clear();
 
     if (key == null || kIsWeb) return;
     try {
@@ -450,7 +610,7 @@ class NotificationService {
       if (section != null && section.isNotEmpty) 'section': section,
       if (data != null) 'data': data,
       'createdAt': firestore.FieldValue.serverTimestamp(),
-    }, firestore.SetOptions(merge: true));
+    });
   }
 
   static String stablePart(String value) =>
@@ -471,7 +631,8 @@ class NotificationService {
     final idSuffix = studentId?.trim().isNotEmpty == true
         ? studentId!.trim()
         : stablePart(studentName);
-    final itemDocId = 'homework_${date}_$idSuffix';
+    final itemDocId =
+        'homework_${date}_${idSuffix}_${DateTime.now().millisecondsSinceEpoch}';
 
     await notifyUser(
       role: 'student',

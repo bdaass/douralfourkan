@@ -149,16 +149,19 @@ class _DashboardNewsSectionState extends State<DashboardNewsSection> {
                 if (r.isWebsite)
                   IndexedStack(
                     index: _page,
+                    sizing: StackFit.expand,
                     children: [
                       for (final item in items)
-                        _NewsImageSlide(
-                          item: item,
-                          isAdmin: widget.isAdmin,
-                          openImageOnTap: true,
-                          onImageTap: () => _openImage(item),
-                          onDetailTap: () => _openDetail(item),
-                          onEdit: () => _openEditor(item),
-                          onDelete: () => _delete(item),
+                        SizedBox.expand(
+                          child: _NewsImageSlide(
+                            item: item,
+                            isAdmin: widget.isAdmin,
+                            openImageOnTap: true,
+                            onImageTap: () => _openImage(item),
+                            onDetailTap: () => _openDetail(item),
+                            onEdit: () => _openEditor(item),
+                            onDelete: () => _delete(item),
+                          ),
                         ),
                     ],
                   )
@@ -179,20 +182,22 @@ class _DashboardNewsSectionState extends State<DashboardNewsSection> {
                       );
                     },
                   ),
-                if (r.isWebsite && items.length > 1) ...[
+                if (items.length > 1) ...[
                   Positioned(
-                    right: 12,
+                    right: r.isPhone ? 6 : 12,
                     child: _CarouselArrow(
                       icon: Icons.chevron_right_rounded,
                       onPressed: _page > 0 ? () => _goToPage(-1) : null,
+                      compact: r.isPhone,
                     ),
                   ),
                   Positioned(
-                    left: 12,
+                    left: r.isPhone ? 6 : 12,
                     child: _CarouselArrow(
                       icon: Icons.chevron_left_rounded,
                       onPressed:
                           _page < items.length - 1 ? () => _goToPage(1) : null,
+                      compact: r.isPhone,
                     ),
                   ),
                 ],
@@ -435,15 +440,19 @@ class _NewsImageSlide extends StatelessWidget {
 class _CarouselArrow extends StatelessWidget {
   final IconData icon;
   final VoidCallback? onPressed;
+  final bool compact;
 
   const _CarouselArrow({
     required this.icon,
     this.onPressed,
+    this.compact = false,
   });
 
   @override
   Widget build(BuildContext context) {
     final enabled = onPressed != null;
+    final iconSize = compact ? 22.0 : 28.0;
+    final padding = compact ? 6.0 : 8.0;
 
     return Material(
       color: Colors.black.withValues(alpha: enabled ? 0.45 : 0.2),
@@ -452,11 +461,11 @@ class _CarouselArrow extends StatelessWidget {
         onTap: onPressed,
         borderRadius: BorderRadius.circular(24),
         child: Padding(
-          padding: const EdgeInsets.all(8),
+          padding: EdgeInsets.all(padding),
           child: Icon(
             icon,
             color: Colors.white.withValues(alpha: enabled ? 1 : 0.5),
-            size: 28,
+            size: iconSize,
           ),
         ),
       ),

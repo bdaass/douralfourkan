@@ -160,21 +160,17 @@ class MessagingService {
     for (final userKey in matchedUserKeys) {
       final itemRef =
           _userNotifications.doc(userKey).collection('items').doc(itemDocId);
-      batch.set(
-        itemRef,
-        {
-          'title': title.isEmpty
-              ? (type == 'homework' ? 'واجب جديد' : 'رسالة جديدة')
-              : title,
-          'body': body,
-          'type': type,
-          'read': false,
-          if (announcementId != null && announcementId.isNotEmpty)
-            'announcementId': announcementId,
-          'createdAt': firestore.FieldValue.serverTimestamp(),
-        },
-        firestore.SetOptions(merge: true),
-      );
+      batch.set(itemRef, {
+        'title': title.isEmpty
+            ? (type == 'homework' ? 'واجب جديد' : 'رسالة جديدة')
+            : title,
+        'body': body,
+        'type': type,
+        'read': false,
+        if (announcementId != null && announcementId.isNotEmpty)
+          'announcementId': announcementId,
+        'createdAt': firestore.FieldValue.serverTimestamp(),
+      });
       batchCount++;
       if (batchCount >= 400) {
         await batch.commit();
@@ -645,14 +641,7 @@ class MessagingService {
       ),
     });
 
-    await deliverPushToAudience(
-      audienceKeys: audienceKeys,
-      title: title.trim(),
-      body: body.trim(),
-      type: 'message',
-      itemDocId: 'msg_${docRef.id}',
-      announcementId: docRef.id,
-    );
+    // Push delivery is handled server-side (Cloud Function FCM + announcement watcher).
   }
 
   /// Permanently deletes an announcement sent by the current user.

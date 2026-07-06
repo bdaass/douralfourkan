@@ -53,9 +53,8 @@ class AppTheme {
         surface: Colors.white,
         onSurface: Colors.black87,
       ),
-      visualDensity: onWeb
-          ? VisualDensity.compact
-          : (r.isDesktop ? VisualDensity.standard : VisualDensity.compact),
+      visualDensity:
+          onWeb ? VisualDensity.standard : VisualDensity.compact,
     );
 
     final textTheme = GoogleFonts.notoNaskhArabicTextTheme(base.textTheme)
@@ -98,7 +97,7 @@ class AppTheme {
             borderRadius: BorderRadius.circular(buttonRadius),
           ),
           textStyle: TextStyle(
-            fontSize: onWeb ? 14 : r.sp(15, desktop: 16),
+            fontSize: onWeb ? 15 : r.sp(15, desktop: 16),
             fontWeight: FontWeight.w600,
           ),
         ),
@@ -111,7 +110,7 @@ class AppTheme {
             borderRadius: BorderRadius.circular(buttonRadius),
           ),
           textStyle: TextStyle(
-            fontSize: onWeb ? 14 : r.sp(15, desktop: 16),
+            fontSize: onWeb ? 15 : r.sp(15, desktop: 16),
             fontWeight: FontWeight.w600,
           ),
         ),
@@ -152,12 +151,12 @@ class AppTheme {
           horizontal: onWeb ? 12 : 16,
           vertical: onWeb ? 10 : r.sp(14, desktop: 16),
         ),
-        labelStyle: TextStyle(fontSize: onWeb ? 13 : r.sp(14, desktop: 16)),
-        hintStyle: TextStyle(fontSize: onWeb ? 13 : r.sp(14, desktop: 16)),
+        labelStyle: TextStyle(fontSize: onWeb ? 15 : r.sp(14, desktop: 16)),
+        hintStyle: TextStyle(fontSize: onWeb ? 15 : r.sp(14, desktop: 16)),
       ),
       dropdownMenuTheme: DropdownMenuThemeData(
         textStyle: TextStyle(
-          fontSize: onWeb ? 14 : r.sp(15, desktop: 17),
+          fontSize: onWeb ? 15 : r.sp(15, desktop: 17),
           color: Colors.black87,
         ),
         menuStyle: MenuStyle(
@@ -179,10 +178,10 @@ class AppTheme {
         dense: onWeb,
         minVerticalPadding: onWeb ? 4 : null,
         titleTextStyle: textTheme.titleMedium?.copyWith(
-          fontSize: onWeb ? 15 : r.sp(16, desktop: 18),
+          fontSize: onWeb ? 17 : r.sp(16, desktop: 18),
         ),
         subtitleTextStyle: textTheme.bodyMedium?.copyWith(
-          fontSize: onWeb ? 13 : r.sp(14, desktop: 16),
+          fontSize: onWeb ? 15 : r.sp(14, desktop: 16),
         ),
       ),
     );

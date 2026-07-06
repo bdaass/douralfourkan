@@ -113,6 +113,66 @@ class _GradesPageState extends State<GradesPage> {
     }
   }
 
+  Future<void> _reloadAfterGradeEdit(
+    BuildContext overlayContext, {
+    required String section,
+    required String teacherName,
+    bool closeFormDialog = true,
+  }) async {
+    try {
+      final studentData = await downloadStudentDatabase(
+        section: section,
+        studentName: widget.studentName,
+        studentId: student.studentInfo['studentID']?.toString(),
+        mode: StudentSyncMode.full,
+        clearLocal: false,
+      );
+      if (!mounted) return;
+
+      if (overlayContext.mounted) {
+        closeGradeEditOverlays(
+          overlayContext,
+          closeFormDialog: closeFormDialog,
+        );
+      }
+
+      final refreshed = Student(
+        studentInfo: Map<String, dynamic>.from(studentData['studentInfo'] ?? {}),
+        studentParts: Map<String, dynamic>.from(studentData['studentParts'] ?? {}),
+        studentAttendances:
+            Map<String, dynamic>.from(studentData['studentAttendances'] ?? {}),
+        studentHomeworks:
+            Map<String, dynamic>.from(studentData['studentHomeworks'] ?? {}),
+        studentRecap: Map<String, dynamic>.from(studentData['studentRecap'] ?? {}),
+      );
+
+      setState(() => student = refreshed);
+      await _refreshAndRestartTimer();
+
+      StudentSessionCache.patchFromStudent(
+        widget.branch,
+        widget.studentName,
+        refreshed,
+      );
+      if (globalcurrentusertype == 'teacher') {
+        TeacherSessionCache.patchStudentData(
+          widget.branch,
+          teacherName,
+          refreshed.studentInfo['studentID']?.toString() ?? '',
+          parts: refreshed.studentParts,
+        );
+      }
+    } catch (e) {
+      if (overlayContext.mounted) {
+        closeGradeEditOverlays(
+          overlayContext,
+          closeFormDialog: closeFormDialog,
+        );
+      }
+      if (mounted) showToast('خطأ: $e');
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -754,6 +814,15 @@ class _GradesPageState extends State<GradesPage> {
                                 widget.student.studentInfo['teacherName'],
                                 widget.student.studentInfo['studentName'],
                                 widget.userType,
+                                onGradesChanged: () => _reloadAfterGradeEdit(
+                                  context,
+                                  section: section,
+                                  teacherName:
+                                      widget.student.studentInfo['teacherName']
+                                          ?.toString() ??
+                                          '',
+                                  closeFormDialog: false,
+                                ),
                               ),
                             ),
                           ),
@@ -1088,7 +1157,7 @@ if (selectedType == "AddRevision") {
     String selectedPageID = selectedPage;
     if (!pages.containsKey(selectedPageID)) {
       showToast("الصفحة المختارة غير موجودة.");
-      if (context.mounted) Navigator.of(context).pop();
+      if (context.mounted) hideLoadingDialog(context);
       return;
     }
   } else {
@@ -1096,7 +1165,7 @@ if (selectedType == "AddRevision") {
       String selectedPageID = page.toString();
       if (!pages.containsKey(selectedPageID)) {
         showToast("الصفحة $selectedPageID غير موجودة.");
-        Navigator.of(context).pop(); // Dismiss loading dialog
+        hideLoadingDialog(context);
 
         return;
       }
@@ -1137,19 +1206,13 @@ if (selectedType == "AddRevision") {
         "1",
       );
     }
-    // Refresh database
-    await refreshAndNavigate(
+    await _reloadAfterGradeEdit(
       context,
-      section,
-      teacherName,
-      studentName,
-      branch,
-      globalcurrentusertype,
-      "right",
+      section: section,
+      teacherName: teacherName,
     );
-  
   } catch (e) {
-    Navigator.of(context).pop(); // Dismiss loading dialog
+    hideLoadingDialog(context);
     showToast("خطأ: $e");
   }
 }
@@ -1728,37 +1791,14 @@ final firestore.FirebaseFirestore firestore1 = firestore.FirebaseFirestore.insta
         ); 
     }
 
-      // refresh page
-     Map<String, dynamic> studentData = await downloadStudentDatabase(
-                        section: section, studentName: widget.studentName,
-                      );
-                      
-      Student student = Student.fromMap({
-                        'studentInfo': studentData['studentInfo'],
-                        'studentParts': studentData['studentParts'],
-                      });
-      Navigator.pop(context);
-      Navigator.pop(context);    
-      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (context) => GradesPage(
-                            studentName: widget.studentName,  // Pass student name from studentInfo
-                            branch: branch,
-                            student: student,  // Pass the entire Student object here
-                            userType: globalcurrentusertype,
-                            isammavisible: isAMMAVisible,
-                            ammascrollposition: ammaoffset,
-                            istabarakvisible: isTABARAKVisible,
-                            tabarakscrollposition: tabarakoffset,
-                            isotherpartsvisible: isOTHERPARTSVisible,
-                          ),
-                        ),
-                      );
-            
+    await _reloadAfterGradeEdit(
+      context,
+      section: section,
+      teacherName: widget.student.studentInfo['teacherName']?.toString() ?? '',
+    );
   }
 catch (e) {
-    Navigator.of(context).pop(); // Dismiss loading dialog
+    hideLoadingDialog(context);
     showToast("خطأ: $e");
   }
 }
@@ -2249,38 +2289,15 @@ else if (selectedType == "AddRevision") {
         date,
       );
       
-    
 
-    // Rafraîchir la page
-    Map<String, dynamic> studentData = await downloadStudentDatabase(
-      section: section,
-      studentName: widget.studentName,
-    );
-    
-
-    Student student = Student.fromMap({
-      'studentInfo': studentData['studentInfo'],
-      'studentParts': studentData['studentParts'],
-    });
-    Navigator.pop(context); // Fermer le dialogue de chargement
-    Navigator.pop(context);
-    Navigator.push(
+    await _reloadAfterGradeEdit(
       context,
-      MaterialPageRoute(
-        builder: (context) => GradesPage(
-          studentName: widget.studentName,
-          branch: branch,
-          student: student,
-          userType: globalcurrentusertype,
-          isammavisible: isAMMAVisible,
-          istabarakvisible: isTABARAKVisible,
-          isotherpartsvisible: isOTHERPARTSVisible,
-        ),
-      ),
+      section: section,
+      teacherName: widget.student.studentInfo['teacherName']?.toString() ?? '',
     );
   } catch (e) {
+    hideLoadingDialog(context);
     showToast("Error: $e");
-    Navigator.pop(context); // Fermer le dialogue de chargement
   }
 
 

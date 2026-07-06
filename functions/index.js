@@ -1,5 +1,4 @@
 const {onDocumentCreated} = require("firebase-functions/v2/firestore");
-const {onValueWritten} = require("firebase-functions/v2/database");
 const {onSchedule} = require("firebase-functions/v2/scheduler");
 const {initializeApp} = require("firebase-admin/app");
 const {getFirestore, FieldValue, Timestamp} = require("firebase-admin/firestore");
@@ -11,30 +10,18 @@ const db = getFirestore();
 const messaging = getMessaging();
 
 const MESSAGE_RETENTION_DAYS = 60;
+const NOTIFICATION_RETENTION_DAYS = 30;
 const PURGE_BATCH = 400;
-
-function fcmTopicForAudienceKey(key) {
-  return `m_${key}`;
-}
 
 function matchesDeviceAudience(deviceKeys, targetKeys) {
   if (!Array.isArray(deviceKeys) || !Array.isArray(targetKeys)) return false;
   return targetKeys.some((key) => deviceKeys.includes(key));
 }
 
-/**
- * Deliver message notifications via user_notifications (same proven path as homework).
- * Each item triggers onUserNotification → direct FCM token push.
- */
-async function deliverAnnouncementNotifications(
-    audienceKeys,
-    title,
-    body,
-    announcementId,
-) {
-  if (!audienceKeys.length) return 0;
-
+async function collectMatchedDeviceDocs(audienceKeys) {
   const matchedDocs = new Map();
+  if (!audienceKeys.length) return matchedDocs;
+
   for (let i = 0; i < audienceKeys.length; i += 10) {
     const chunk = audienceKeys.slice(i, i + 10);
     const snap = await db
@@ -45,10 +32,78 @@ async function deliverAnnouncementNotifications(
       matchedDocs.set(doc.id, doc);
     }
   }
+  return matchedDocs;
+}
+
+async function sendFcmToMatchedDevices(
+    matchedDocs,
+    audienceKeys,
+    title,
+    body,
+    data,
+) {
+  let sent = 0;
+  for (const doc of matchedDocs.values()) {
+    const device = doc.data();
+    if (!matchesDeviceAudience(device.audienceKeys || [], audienceKeys)) continue;
+
+    const token = device.token;
+    if (!token) continue;
+
+    try {
+      await messaging.send({
+        token,
+        notification: {
+          title: title || "رسالة جديدة",
+          body: body || "",
+        },
+        data: {
+          ...data,
+          title: title?.toString() || "",
+          body: body?.toString() || "",
+        },
+        android: {
+          priority: "high",
+          notification: {channelId: "flutterdour_default"},
+        },
+      });
+      sent++;
+    } catch (error) {
+      console.warn(`FCM send failed for ${doc.id}:`, error.message);
+      const code = error.code || "";
+      if (
+        code === "messaging/registration-token-not-registered" ||
+        code === "messaging/invalid-registration-token"
+      ) {
+        try {
+          await db.collection("device_tokens").doc(doc.id).delete();
+        } catch (deleteError) {
+          console.warn("Stale token cleanup failed:", deleteError.message);
+        }
+      }
+    }
+  }
+  return sent;
+}
+
+/**
+ * Deliver message notifications via user_notifications.
+ * Deterministic doc ids prevent duplicate pushes on function retry.
+ */
+async function deliverAnnouncementNotifications(
+    audienceKeys,
+    title,
+    body,
+    announcementId,
+) {
+  if (!audienceKeys.length) return 0;
+
+  const matchedDocs = await collectMatchedDeviceDocs(audienceKeys);
 
   let batch = db.batch();
   let batchCount = 0;
   let delivered = 0;
+  const itemDocId = `msg_${announcementId}`;
 
   for (const doc of matchedDocs.values()) {
     const data = doc.data();
@@ -59,7 +114,7 @@ async function deliverAnnouncementNotifications(
         .collection("user_notifications")
         .doc(userKey)
         .collection("items")
-        .doc();
+        .doc(itemDocId);
 
     batch.set(itemRef, {
       title: title || "رسالة جديدة",
@@ -83,7 +138,7 @@ async function deliverAnnouncementNotifications(
   return delivered;
 }
 
-/** Homework / single-user notifications (one doc → one push). */
+/** Homework / message notifications (one doc → one push). */
 exports.onUserNotification = onDocumentCreated(
     "user_notifications/{userKey}/items/{itemId}",
     async (event) => {
@@ -92,6 +147,10 @@ exports.onUserNotification = onDocumentCreated(
 
       const data = snap.data();
       const userKey = event.params.userKey;
+
+      // Message pushes are sent directly from onAnnouncementCreated.
+      if (data.announcementId) return;
+
       const tokenDoc = await db.collection("device_tokens").doc(userKey).get();
       if (!tokenDoc.exists) return;
 
@@ -119,53 +178,17 @@ exports.onUserNotification = onDocumentCreated(
         });
       } catch (error) {
         console.warn("FCM token send failed:", error.message);
-      }
-    },
-);
-
-/** Homework push when Realtime Database homework node changes. */
-exports.onStudentHomeworkUpdate = onValueWritten(
-    {
-      region: "europe-west1",
-      ref: "/homeworks/branches/{userBranch}/sections/{sectionName}/students/{studentID}/{studentName}",
-    },
-    async (event) => {
-      const before = event.data.before.val();
-      const after = event.data.after.val();
-      if (after === before || after == null) return;
-
-      const {studentID} = event.params;
-      let homeworkText = "لديك واجب جديد";
-
-      if (typeof after === "object") {
-        const latestDateKey = Object.keys(after).sort().pop();
-        if (latestDateKey && Array.isArray(after[latestDateKey])) {
-          const last = after[latestDateKey].slice(-1)[0];
-          if (last) homeworkText = String(last);
+        const code = error.code || "";
+        if (
+          code === "messaging/registration-token-not-registered" ||
+          code === "messaging/invalid-registration-token"
+        ) {
+          try {
+            await db.collection("device_tokens").doc(userKey).delete();
+          } catch (deleteError) {
+            console.warn("Stale token cleanup failed:", deleteError.message);
+          }
         }
-      } else if (typeof after === "string" && after.trim()) {
-        homeworkText = after.trim();
-      }
-
-      const body =
-        homeworkText.length > 120 ?
-          `${homeworkText.slice(0, 120)}...` :
-          homeworkText;
-
-      try {
-        await messaging.send({
-          topic: `homework_${studentID}`,
-          notification: {
-            title: "واجب جديد",
-            body,
-          },
-          android: {
-            priority: "high",
-            notification: {channelId: "flutterdour_default"},
-          },
-        });
-      } catch (error) {
-        console.warn("Homework FCM failed:", error.message);
       }
     },
 );
@@ -186,14 +209,21 @@ exports.onAnnouncementCreated = onDocumentCreated(
 
       const title = data.title || "رسالة جديدة";
       const body = data.body || "";
-      const sent = await deliverAnnouncementNotifications(
+      const announcementId = event.params.announcementId;
+
+      const matchedDocs = await collectMatchedDeviceDocs(audienceKeys);
+      const fcmSent = await sendFcmToMatchedDevices(
+          matchedDocs,
           audienceKeys,
           title,
           body,
-          event.params.announcementId,
+          {
+            type: "message",
+            announcementId: String(announcementId),
+          },
       );
       console.log(
-          `Announcement ${event.params.announcementId}: notified ${sent} user(s)`,
+          `Announcement ${announcementId}: FCM sent to ${fcmSent} device(s)`,
       );
     },
 );
@@ -209,20 +239,66 @@ exports.purgeOldAnnouncements = onSchedule(
           new Date(Date.now() - MESSAGE_RETENTION_DAYS * 24 * 60 * 60 * 1000),
       );
 
-      const snap = await db
-          .collection("announcements")
-          .where("createdAt", "<", cutoff)
-          .limit(PURGE_BATCH)
-          .get();
+      let totalPurged = 0;
+      for (;;) {
+        const snap = await db
+            .collection("announcements")
+            .where("createdAt", "<", cutoff)
+            .limit(PURGE_BATCH)
+            .get();
 
-      if (snap.empty) return;
+        if (snap.empty) break;
 
-      const batch = db.batch();
-      for (const doc of snap.docs) {
-        batch.delete(doc.ref);
+        const batch = db.batch();
+        for (const doc of snap.docs) {
+          batch.delete(doc.ref);
+        }
+        await batch.commit();
+        totalPurged += snap.size;
+        if (snap.size < PURGE_BATCH) break;
       }
-      await batch.commit();
-      console.log(`Purged ${snap.size} old announcements`);
+
+      if (totalPurged > 0) {
+        console.log(`Purged ${totalPurged} old announcements`);
+      }
+    },
+);
+
+/** Delete old per-user notification queue items (runs daily). */
+exports.purgeUserNotifications = onSchedule(
+    {
+      schedule: "every day 04:30",
+      timeZone: "Asia/Beirut",
+    },
+    async () => {
+      const cutoff = Timestamp.fromDate(
+          new Date(
+              Date.now() - NOTIFICATION_RETENTION_DAYS * 24 * 60 * 60 * 1000,
+          ),
+      );
+
+      let totalPurged = 0;
+      for (;;) {
+        const snap = await db
+            .collectionGroup("items")
+            .where("createdAt", "<", cutoff)
+            .limit(PURGE_BATCH)
+            .get();
+
+        if (snap.empty) break;
+
+        const batch = db.batch();
+        for (const doc of snap.docs) {
+          batch.delete(doc.ref);
+        }
+        await batch.commit();
+        totalPurged += snap.size;
+        if (snap.size < PURGE_BATCH) break;
+      }
+
+      if (totalPurged > 0) {
+        console.log(`Purged ${totalPurged} old user notification items`);
+      }
     },
 );
 
@@ -233,33 +309,48 @@ exports.trimMessageState = onSchedule(
       timeZone: "Asia/Beirut",
     },
     async () => {
-      const snap = await db.collection("message_state").limit(200).get();
-      if (snap.empty) return;
+      let totalTrimmed = 0;
+      let lastDoc = null;
 
-      const batch = db.batch();
-      let updates = 0;
-      for (const doc of snap.docs) {
-        const data = doc.data();
-        const readIds = Array.isArray(data.readIds) ? data.readIds : [];
-        const hiddenIds = Array.isArray(data.hiddenIds) ? data.hiddenIds : [];
-        const maxKeep = 120;
-        if (readIds.length <= maxKeep && hiddenIds.length <= maxKeep) continue;
+      for (;;) {
+        let query = db.collection("message_state").limit(PURGE_BATCH);
+        if (lastDoc) query = query.startAfter(lastDoc);
 
-        batch.set(
-            doc.ref,
-            {
-              readIds: readIds.slice(-maxKeep),
-              hiddenIds: hiddenIds.slice(-maxKeep),
-              updatedAt: FieldValue.serverTimestamp(),
-            },
-            {merge: true},
-        );
-        updates++;
-        if (updates >= 200) break;
+        const snap = await query.get();
+        if (snap.empty) break;
+
+        const batch = db.batch();
+        let updates = 0;
+        for (const doc of snap.docs) {
+          const data = doc.data();
+          const readIds = Array.isArray(data.readIds) ? data.readIds : [];
+          const hiddenIds = Array.isArray(data.hiddenIds) ? data.hiddenIds : [];
+          const maxKeep = 120;
+          if (readIds.length <= maxKeep && hiddenIds.length <= maxKeep) continue;
+
+          batch.set(
+              doc.ref,
+              {
+                readIds: readIds.slice(-maxKeep),
+                hiddenIds: hiddenIds.slice(-maxKeep),
+                updatedAt: FieldValue.serverTimestamp(),
+              },
+              {merge: true},
+          );
+          updates++;
+        }
+
+        if (updates > 0) {
+          await batch.commit();
+          totalTrimmed += updates;
+        }
+
+        lastDoc = snap.docs[snap.docs.length - 1];
+        if (snap.size < PURGE_BATCH) break;
       }
-      if (updates > 0) {
-        await batch.commit();
-        console.log(`Trimmed ${updates} message_state docs`);
+
+      if (totalTrimmed > 0) {
+        console.log(`Trimmed ${totalTrimmed} message_state docs`);
       }
     },
 );

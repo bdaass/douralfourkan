@@ -19,8 +19,8 @@ import 'supervisor_session_cache.dart';
 import 'student_session_cache.dart';
 import 'director_session_cache.dart';
 import 'notification_service.dart';
+import 'messaging_service.dart';
 import 'pages/dashboard.dart';
-import 'pages/student_grade.dart';
 
 
 
@@ -120,6 +120,10 @@ Future<List<String>> fetchBranchesData({bool forceRefresh = false}) async {
 /// Warm branch list cache early (e.g. from dashboard).
 void prefetchBranchesData() {
   unawaited(fetchBranchesData());
+}
+
+void invalidateBranchesCache() {
+  _branchesCacheAt = null;
 }
 String getTimeDifference(DateTime lastUpdate) {
   final now = DateTime.now();
@@ -677,6 +681,7 @@ Future<bool?> showLogoutConfirmation(String studentID) async {
                 globalcurrentusertype = '';
 
                 await NotificationService.unbindUser();
+                MessagingService.clearInboxCache();
 
                 if (!context.mounted) return;
                 Navigator.of(context).pop(false);
@@ -748,82 +753,62 @@ Widget buildCardButton(BuildContext context, {required Widget icon, required Str
 
 //ٍ grade level
 Widget buildProgressBar(int itemNumber, Map<String, dynamic> studentParts) {
-AllPartsBorders borders = AllPartsBorders();
-List<String> pageslevels = List.generate(1, (i) {
-  Map<String, double> border = borders.getBorders(i + 1);
-  double difference = border['end']! - border['start']! + 1;
-  
-  return List.generate(difference.toInt(), (j) => "0");})
-  .first;  
-// Process only the part corresponding to itemNumber
-studentParts.forEach((partKey, partValue) {
-  // showToast("${partValue['pages']}" );
-  // Extract part index
-  int partIndex = int.tryParse(partKey.replaceAll(RegExp(r'\D'), '')) ?? 0;
-  
-  if (partIndex == itemNumber && partValue is Map<String, dynamic>) {
-    // Extract 'pages' map for the selected part
-    final Map<String, dynamic> pages = partValue['pages'] ?? {};
-    
-    // Iterate through each page in the 'pages' map
-    pages.forEach((pageKey, pageDoc) {
-      if (pageDoc is Map<String, dynamic>) {
-        // Extract 'lastDate' field
-        final String lastDate = pageDoc['lastData'] ?? 'Unknown';
-        
-        // Parse pageKey to get the page index
-        int pageIndex = int.tryParse(pageKey.replaceAll(RegExp(r'\D'), '')) ?? 0;
-        
-        // Get the border for this part
-        Map<String, double> border = borders.getBorders(partIndex);
-        
-        // Ensure indices are within bounds
-        if (pageIndex >= border['start']! && pageIndex <= border['end']!) {
-          int adjustedIndex = pageIndex - border['start']!.toInt();
-          if (adjustedIndex >= 0 && adjustedIndex < pageslevels.length) {
-            pageslevels[adjustedIndex] = lastDate; // Update Pageslevels with lastDate
+  final borders = AllPartsBorders();
+  final border = borders.getBorders(itemNumber);
+  final segmentCount = (border['end']! - border['start']! + 1).toInt();
+  final pageslevels = List<String>.filled(segmentCount, '0');
 
+  studentParts.forEach((partKey, partValue) {
+    final partIndex = int.tryParse(partKey.replaceAll(RegExp(r'\D'), '')) ?? 0;
+
+    if (partIndex == itemNumber && partValue is Map<String, dynamic>) {
+      final Map<String, dynamic> pages = partValue['pages'] ?? {};
+
+      pages.forEach((pageKey, pageDoc) {
+        if (pageDoc is Map<String, dynamic>) {
+          final String lastDate = pageDoc['lastData']?.toString() ?? '0';
+          final int pageIndex =
+              int.tryParse(pageKey.replaceAll(RegExp(r'\D'), '')) ?? 0;
+
+          if (pageIndex >= border['start']! && pageIndex <= border['end']!) {
+            final adjustedIndex = pageIndex - border['start']!.toInt();
+            if (adjustedIndex >= 0 && adjustedIndex < pageslevels.length) {
+              pageslevels[adjustedIndex] = lastDate;
+            }
           }
         }
-      }
-    });
-  }
-});
+      });
+    }
+  });
 
+  final processedLevels = pageslevels.map((pageLevel) {
+    return pageLevel == '0' ? 0 : getLevelFromDate(pageLevel);
+  }).toList();
 
-// Show the updated Pageslevels
+  final sumOfNonZeroSegments =
+      processedLevels.where((level) => level > 0).length;
 
-// Replace each level based on the date
-List<int> processedLevels = pageslevels.map((pageslevels) {
-  return pageslevels == "0" ? 0 : getLevelFromDate(pageslevels); // Map "0" to 0, else get level from date
-}).toList();
-
-// Calculate the sum of non-zero levels
-int sumOfNonZeroSegments = processedLevels.where((level) => level > 0).length;
-
-// Return a widget showing the processed levels and sum
-return SizedBox(
-  width: 70,  // Size of the SizedBox
-  height: 70, // Size of the SizedBox
-  child: Stack(
-    alignment: Alignment.center, // Align text in the center
-    children: [
-      CustomPaint(
-        size: const Size(70, 70),
-        painter: CustomPainterWithMethod(processedLevels), // Custom painter for processed levels
-      ),
-      Text(
-        '$sumOfNonZeroSegments', // Display sum of non-zero levels
-        style: const TextStyle(
-          fontSize: 16, // Font size for text inside the circle
-          fontWeight: FontWeight.bold,
-          color: Colors.black, // Text color
+  return SizedBox(
+    width: 70,
+    height: 70,
+    child: Stack(
+      alignment: Alignment.center,
+      children: [
+        CustomPaint(
+          size: const Size(70, 70),
+          painter: CustomPainterWithMethod(processedLevels),
         ),
-      ),
-    ],
-  ),
-);
-
+        Text(
+          '$sumOfNonZeroSegments',
+          style: const TextStyle(
+            fontSize: 16,
+            fontWeight: FontWeight.bold,
+            color: Colors.black,
+          ),
+        ),
+      ],
+    ),
+  );
 }
 Color getColorForLevel(
   Map<String, dynamic> studentParts,
@@ -936,18 +921,17 @@ void _paintSegmentedCircularProgressBar(Canvas canvas, Size size, List<int> leve
     ..strokeWidth = strokeWidth
     ..strokeCap = StrokeCap.butt;
 
-  // Divide the circle into 20 equal segments
-  const int totalSegments = 20;
+  final int totalSegments = levels.isEmpty ? 1 : levels.length;
   final double sweepAngle = (2 * 3.14159265359) / totalSegments;
-  final double startAngleOffset = -3.14159265359 / 2; // Start at the top
+  final double startAngleOffset = -3.14159265359 / 2;
 
   for (int i = 0; i < totalSegments; i++) {
     paint.color = _getothersColorForLevel(levels[i]);
 
     canvas.drawArc(
       Rect.fromCircle(center: Offset(centerX, centerY), radius: radius - strokeWidth / 2),
-      startAngleOffset + i * sweepAngle, // Start angle for the current segment
-      sweepAngle - 0.01, // Add a small gap between segments
+      startAngleOffset + i * sweepAngle,
+      sweepAngle - 0.01,
       false,
       paint,
     );
@@ -1303,8 +1287,17 @@ Map<String, Map<String, Map<String, double>>> getGroupedCounts(Map<String, dynam
 
 
 //ٍ grade timeline
-  Widget buildStudytimelineDisplay(Map<String, dynamic> studentParts, String branch, String section, String studentID,
-            context,  teacherName, studentName, String userType) {
+  Widget buildStudytimelineDisplay(
+    Map<String, dynamic> studentParts,
+    String branch,
+    String section,
+    String studentID,
+    context,
+    teacherName,
+    studentName,
+    String userType, {
+    Future<void> Function()? onGradesChanged,
+  }) {
   if (studentParts.isEmpty) {
     return Column(
       children: [
@@ -1412,7 +1405,8 @@ Map<String, Map<String, Map<String, double>>> getGroupedCounts(Map<String, dynam
         context,
         teacherName,
         studentName,
-        "teacher",
+        userType,
+        onGradesChanged: onGradesChanged,
       );
   
     }
@@ -1531,9 +1525,22 @@ Map<String, Map<String, Map<String, double>>> getGroupedCounts(Map<String, dynam
   );
 }
 
-  Future<void> detetePage(String branch, String section,  String studentID, String partID, String pageID, String status, String date, String pageCount, BuildContext context, String teacherName, String studentName, String userType) async{
-
-  showDialog(
+  Future<void> detetePage(
+    String branch,
+    String section,
+    String studentID,
+    String partID,
+    String pageID,
+    String status,
+    String date,
+    String pageCount,
+    BuildContext context,
+    String teacherName,
+    String studentName,
+    String userType, {
+    Future<void> Function()? onGradesChanged,
+  }) async {
+    showDialog(
       context: context,
       barrierDismissible: false,
       builder: (BuildContext dialogContext) {
@@ -1550,46 +1557,49 @@ Map<String, Map<String, Map<String, double>>> getGroupedCounts(Map<String, dynam
       },
     );
 
-  final firestore.FirebaseFirestore firestore1 = firestore.FirebaseFirestore.instance;
+    try {
+      final firestore.FirebaseFirestore firestore1 =
+          firestore.FirebaseFirestore.instance;
 
-    // Reference the part document
-    final partDocRef = firestore1
-        .collection("branches")
-        .doc(branch)
-        .collection("sections")
-        .doc(section)
-        .collection("students")
-        .doc(studentID)
-        .collection("parts")
-        .doc(partID);
+      final partDocRef = firestore1
+          .collection("branches")
+          .doc(branch)
+          .collection("sections")
+          .doc(section)
+          .collection("students")
+          .doc(studentID)
+          .collection("parts")
+          .doc(partID);
 
-    final pagesRef = partDocRef.collection("pages");
-    // Format recap date
-    final dateWithPrefix =  status == "New" ? "N-$date" : "R-$date";
-    final recapDocRef = firestore1.collection("branches")
-        .doc(branch).collection("sections").doc(section).collection("students").doc(studentID).collection("recap")
-        .doc(date.split('-')[0]);
+      final dateWithPrefix = status == "New" ? "N-$date" : "R-$date";
+      final recapDocRef = firestore1
+          .collection("branches")
+          .doc(branch)
+          .collection("sections")
+          .doc(section)
+          .collection("students")
+          .doc(studentID)
+          .collection("recap")
+          .doc(date.split('-')[0]);
 
-    final pageDocRef = pagesRef.doc(pageID);
+      final pageDocRef = partDocRef.collection("pages").doc(pageID);
       await updatepartsAndRecapafterdelete(
         pageDocRef: pageDocRef,
         recapDocRef: recapDocRef,
         selectedDate: date,
         dateWithPrefix: dateWithPrefix,
-        pageCount : pageCount,
+        pageCount: pageCount,
       );
-      await refreshAndNavigate(
-        context,
-        section,
-        teacherName,
-        studentName,
-        branch,
-        userType,
-        "middle",
-    );
 
-
-}
+      hideLoadingDialog(context);
+      if (onGradesChanged != null) {
+        await onGradesChanged();
+      }
+    } catch (e) {
+      hideLoadingDialog(context);
+      showToast('خطأ أثناء الحذف: $e');
+    }
+  }
   
   Future<void> updatepartsAndRecapafterdelete({
   required firestore.DocumentReference pageDocRef,
@@ -1749,81 +1759,6 @@ Map<String, Map<String, Map<String, double>>> getGroupedCounts(Map<String, dynam
   return updatedRecap.join(",");
 }
   
-  Future<void> refreshAndNavigate(
-  BuildContext context,
-  String section,
-  String teacherName,
-  String studentName,
-  String branch,
-  String userType,
-  String ismodeButtonSelected,
-) async {
-  try {
-    Student student ;
-    if(userType == "student") {
-    Map<String, dynamic> studentData = await downloadStudentDatabase(
-      section: section,
-      studentName: studentName,
-    );
-    
-    student = Student.fromMap({
-      'studentInfo': studentData['studentInfo'],
-      'studentParts': studentData['studentParts'],
-    });
-      }
-    
-     else {
-  Map<String, dynamic> teacherData = await downloadTeacherDatabase(
-    section: section,
-    teacherName: teacherName,
-  );
-
-
-  student = teacherData['studentsList'].firstWhere(
-  (s) {
-    return s.studentInfo['studentName'] == studentName;
-  },
-  orElse: () => Student(
-    studentInfo: {
-      'studentID': '',
-      'studentName': '', 
-      'birthday': '',
-      'studentGender': '',
-      'sectionName': section,
-      'teacherName': teacherName,
-      'studentPhone': '',
-
-    },
-    studentParts: {}, // You can add more default values here if needed
-    studentAttendances: {},
-    studentHomeworks: {},
-    studentRecap: {},
-  ), // Return a default student object if not found
-);
-}
-
-
-    // Naviguer vers la page des notes
-    Navigator.of(context).pop(); // Fermer le dialogue de chargement
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (context) => GradesPage(
-          studentName: studentName, // Depuis studentInfo
-          branch: branch,
-          student: student, // Objet entier de l'étudiant
-          userType: userType,
-          ismodeButtonSelected :  ismodeButtonSelected,
-        ),
-      ),
-    );
-  } catch (e) {
-    Navigator.of(context).pop(); // Fermer le dialogue de chargement
-    showToast("خطأ: $e");
-  }
-}
-
-
 //ٍ end grade timeline
 
 // Attendance recap — derived from per-day attendance (one entry per day).
@@ -2086,6 +2021,19 @@ void showLoadingDialog(BuildContext context, {String message = 'جاري الت�
   }
 
 void hideLoadingDialog(BuildContext context) {
+  final navigator = Navigator.of(context, rootNavigator: true);
+  if (navigator.canPop()) {
+    navigator.pop();
+  }
+}
+
+/// Closes a loading overlay and an optional form dialog above the current page.
+void closeGradeEditOverlays(
+  BuildContext context, {
+  bool closeFormDialog = true,
+}) {
+  hideLoadingDialog(context);
+  if (!closeFormDialog) return;
   final navigator = Navigator.of(context, rootNavigator: true);
   if (navigator.canPop()) {
     navigator.pop();

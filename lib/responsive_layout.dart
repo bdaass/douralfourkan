@@ -111,7 +111,18 @@ class AppResponsive {
 
   /// Global text scale applied via [MaterialApp.builder] on larger screens.
   double get textScale {
-    if (isWebsite) return 1.0;
+    if (isWebsite) {
+      switch (screenSize) {
+        case AppScreenSize.wide:
+          return 1.12;
+        case AppScreenSize.desktop:
+          return 1.10;
+        case AppScreenSize.tablet:
+          return 1.06;
+        case AppScreenSize.phone:
+          return 1.0;
+      }
+    }
     switch (screenSize) {
       case AppScreenSize.wide:
         return 1.14;

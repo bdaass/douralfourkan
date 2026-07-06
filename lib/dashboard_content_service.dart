@@ -102,8 +102,7 @@ class BranchProfile {
   final String? imageUrl;
   final String? storageKey;
   final String? description;
-  final double? latitude;
-  final double? longitude;
+  final String? mapsUrl;
   final int? cachedStudentCount;
   final int? cachedTeacherCount;
 
@@ -116,8 +115,7 @@ class BranchProfile {
     this.imageUrl,
     this.storageKey,
     this.description,
-    this.latitude,
-    this.longitude,
+    this.mapsUrl,
     this.cachedStudentCount,
     this.cachedTeacherCount,
   });
@@ -132,8 +130,7 @@ class BranchProfile {
       imageUrl: data['imageUrl']?.toString(),
       storageKey: data['storageKey']?.toString(),
       description: data['description']?.toString(),
-      latitude: _asDouble(data['latitude']),
-      longitude: _asDouble(data['longitude']),
+      mapsUrl: _mapsUrlFromData(data),
       cachedStudentCount: _asInt(data['cachedStudentCount']),
       cachedTeacherCount: _asInt(data['cachedTeacherCount']),
     );
@@ -150,14 +147,29 @@ class BranchProfile {
   }
 
   Uri get mapsUri {
-    if (latitude != null && longitude != null) {
+    final link = mapsUrl?.trim();
+    if (link != null && link.isNotEmpty) {
+      final uri = Uri.tryParse(link);
+      if (uri != null && uri.hasScheme) return uri;
       return Uri.parse(
-        'https://www.google.com/maps/search/?api=1&query=$latitude,$longitude',
+        'https://www.google.com/maps/search/?api=1&query=${Uri.encodeComponent(link)}',
       );
     }
     return Uri.parse(
       'https://www.google.com/maps/search/?api=1&query=${Uri.encodeComponent(location)}',
     );
+  }
+
+  static String? _mapsUrlFromData(Map<String, dynamic> data) {
+    final stored = data['mapsUrl']?.toString().trim();
+    if (stored != null && stored.isNotEmpty) return stored;
+
+    final lat = _asDouble(data['latitude']);
+    final lng = _asDouble(data['longitude']);
+    if (lat != null && lng != null) {
+      return 'https://www.google.com/maps/search/?api=1&query=$lat,$lng';
+    }
+    return null;
   }
 
   static double? _asDouble(dynamic v) {
@@ -632,9 +644,9 @@ class DashboardContentService {
     String? description,
     String? storageKey,
     String? imageUrl,
-    double? latitude,
-    double? longitude,
+    String? mapsUrl,
   }) async {
+    final normalizedMapsUrl = mapsUrl?.trim() ?? '';
     await firestore.FirebaseFirestore.instance
         .collection('dashboard_branches')
         .doc(_branchDocId(branchName))
@@ -646,8 +658,9 @@ class DashboardContentService {
       if (description != null) 'description': description,
       if (storageKey != null) 'storageKey': storageKey,
       if (imageUrl != null) 'imageUrl': imageUrl,
-      if (latitude != null) 'latitude': latitude,
-      if (longitude != null) 'longitude': longitude,
+      'mapsUrl': normalizedMapsUrl.isEmpty
+          ? firestore.FieldValue.delete()
+          : normalizedMapsUrl,
       'updatedAt': firestore.FieldValue.serverTimestamp(),
     }, firestore.SetOptions(merge: true));
     _upsertBranchProfileInCache(
@@ -658,8 +671,7 @@ class DashboardContentService {
       description: description,
       storageKey: storageKey,
       imageUrl: imageUrl,
-      latitude: latitude,
-      longitude: longitude,
+      mapsUrl: normalizedMapsUrl.isEmpty ? null : normalizedMapsUrl,
     );
   }
 
@@ -671,8 +683,7 @@ class DashboardContentService {
     String? description,
     String? storageKey,
     String? imageUrl,
-    double? latitude,
-    double? longitude,
+    String? mapsUrl,
   }) {
     if (_memoryCache == null) return;
     final existing = _memoryCache!.branchProfiles[branchName];
@@ -685,8 +696,7 @@ class DashboardContentService {
       imageUrl: imageUrl ?? existing?.imageUrl,
       storageKey: storageKey ?? existing?.storageKey,
       description: description ?? existing?.description,
-      latitude: latitude ?? existing?.latitude,
-      longitude: longitude ?? existing?.longitude,
+      mapsUrl: mapsUrl ?? existing?.mapsUrl,
       cachedStudentCount: existing?.cachedStudentCount,
       cachedTeacherCount: existing?.cachedTeacherCount,
     );

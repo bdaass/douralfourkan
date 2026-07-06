@@ -13,6 +13,7 @@ import 'web_layout.dart';
 class DashboardWebSections extends StatelessWidget {
   final AboutInfo about;
   final bool isAdmin;
+  final bool showWhoWeAre;
   final Key? whoWeAreSectionKey;
   final Key? contactSectionKey;
   final VoidCallback? onEditWhoWeAre;
@@ -22,6 +23,7 @@ class DashboardWebSections extends StatelessWidget {
     super.key,
     required this.about,
     this.isAdmin = false,
+    this.showWhoWeAre = true,
     this.whoWeAreSectionKey,
     this.contactSectionKey,
     this.onEditWhoWeAre,
@@ -36,30 +38,15 @@ class DashboardWebSections extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        KeyedSubtree(
-          key: whoWeAreSectionKey,
-          child: DashboardFoldableSection(
-            title: 'من نحن',
-            icon: Icons.info_outline,
-            initiallyExpanded: true,
-            trailing: isAdmin && onEditWhoWeAre != null
-                ? IconButton(
-                    tooltip: 'تعديل من نحن',
-                    onPressed: onEditWhoWeAre,
-                    icon: const Icon(Icons.edit_outlined, color: AppColors.primary),
-                  )
-                : null,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _InstituteBody(about: about),
-                SizedBox(height: gap),
-                _MissionBody(about: about),
-              ],
-            ),
+        if (showWhoWeAre) ...[
+          DashboardWhoWeAreSection(
+            key: whoWeAreSectionKey,
+            about: about,
+            isAdmin: isAdmin,
+            onEditWhoWeAre: onEditWhoWeAre,
           ),
-        ),
-        SizedBox(height: gap),
+          SizedBox(height: gap),
+        ],
         DashboardFoldableSection(
           title: 'ساهم معنا',
           icon: Icons.volunteer_activism_outlined,
@@ -78,6 +65,46 @@ class DashboardWebSections extends StatelessWidget {
         SizedBox(height: gap),
         DashboardFooterSection(about: about),
       ],
+    );
+  }
+}
+
+class DashboardWhoWeAreSection extends StatelessWidget {
+  final AboutInfo about;
+  final bool isAdmin;
+  final VoidCallback? onEditWhoWeAre;
+
+  const DashboardWhoWeAreSection({
+    super.key,
+    required this.about,
+    this.isAdmin = false,
+    this.onEditWhoWeAre,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final r = context.responsive;
+    final gap = r.sp(16, desktop: 20);
+
+    return DashboardFoldableSection(
+      title: 'من نحن',
+      icon: Icons.info_outline,
+      initiallyExpanded: true,
+      trailing: isAdmin && onEditWhoWeAre != null
+          ? IconButton(
+              tooltip: 'تعديل من نحن',
+              onPressed: onEditWhoWeAre,
+              icon: const Icon(Icons.edit_outlined, color: AppColors.primary),
+            )
+          : null,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _InstituteBody(about: about),
+          SizedBox(height: gap),
+          _MissionBody(about: about),
+        ],
+      ),
     );
   }
 }

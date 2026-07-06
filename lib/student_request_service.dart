@@ -563,30 +563,23 @@ class StudentRequestService {
       throw Exception('نوع الطلب غير معروف');
     }
 
-    await _markRequestApproved(docRef, supervisorName);
+    await _deleteRequestAfterApproval(docRef);
   }
 
-  static Future<void> _markRequestApproved(
+  static Future<void> _deleteRequestAfterApproval(
     firestore.DocumentReference docRef,
-    String supervisorName,
   ) async {
-    final update = {
-      'status': 'approved',
-      'reviewedAt': firestore.FieldValue.serverTimestamp(),
-      'reviewedBy': supervisorName,
-    };
-
     Object? lastError;
     for (var attempt = 0; attempt < 3; attempt++) {
       try {
-        await docRef.update(update);
+        await docRef.delete();
         return;
       } catch (e) {
         lastError = e;
         await Future<void>.delayed(Duration(milliseconds: 300 * (attempt + 1)));
       }
     }
-    throw Exception('تم تنفيذ الطلب لكن تعذر تحديث حالته: $lastError');
+    throw Exception('تم تنفيذ الطلب لكن تعذر حذفه من قائمة الطلبات: $lastError');
   }
 
   static Future<void> rejectRequest({

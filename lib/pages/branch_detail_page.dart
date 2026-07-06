@@ -143,8 +143,7 @@ class _BranchDetailPageState extends State<BranchDetailPage> {
         description: _profile.description,
         storageKey: storageKey,
         imageUrl: url,
-        latitude: _profile.latitude,
-        longitude: _profile.longitude,
+        mapsUrl: _profile.mapsUrl,
       );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -414,7 +413,11 @@ class _BranchDetailPageState extends State<BranchDetailPage> {
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      _profile.location,
+                      _profile.mapsUrl?.trim().isNotEmpty == true
+                          ? _profile.mapsUrl!.trim()
+                          : _profile.location,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         color: Colors.grey.shade700,
                         height: 1.5,

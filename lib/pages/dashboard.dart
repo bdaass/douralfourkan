@@ -96,6 +96,12 @@ class _DashboardPageState extends State<DashboardPage> {
     await future;
   }
 
+  Future<void> _onPullToRefresh() async {
+    invalidateBranchesCache();
+    await fetchBranchesData(forceRefresh: true);
+    await _reloadContent(forceRefresh: true);
+  }
+
   void _applyCachedContent() {
     final cached = DashboardContentService.peekCache();
     if (cached == null || !mounted) return;
@@ -231,12 +237,22 @@ class _DashboardPageState extends State<DashboardPage> {
                 }
 
                 if (snapshot.hasError && _cachedContent == null) {
-                  return Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(24),
-                      child: Text(
-                        'تعذر تحميل الصفحة.\n${snapshot.error}',
-                        textAlign: TextAlign.center,
+                  return RefreshIndicator(
+                    color: AppColors.primary,
+                    onRefresh: _onPullToRefresh,
+                    child: SingleChildScrollView(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      child: SizedBox(
+                        height: MediaQuery.sizeOf(context).height * 0.75,
+                        child: Center(
+                          child: Padding(
+                            padding: const EdgeInsets.all(24),
+                            child: Text(
+                              'تعذر تحميل الصفحة.\nاسحب للأسفل للتحديث.\n${snapshot.error}',
+                              textAlign: TextAlign.center,
+                            ),
+                          ),
+                        ),
                       ),
                     ),
                   );
@@ -253,9 +269,15 @@ class _DashboardPageState extends State<DashboardPage> {
                       stats: DashboardStats(),
                     );
 
-                return CustomScrollView(
-                  controller: _scrollController,
-                  slivers: [
+                return RefreshIndicator(
+                  color: AppColors.primary,
+                  onRefresh: _onPullToRefresh,
+                  child: CustomScrollView(
+                    controller: _scrollController,
+                    physics: const AlwaysScrollableScrollPhysics(
+                      parent: BouncingScrollPhysics(),
+                    ),
+                    slivers: [
                     DashboardSiteHeader(
                       isContentAdmin: _isContentAdmin,
                       adminName: globalcurrentusername,
@@ -297,6 +319,7 @@ class _DashboardPageState extends State<DashboardPage> {
                       ),
                     ),
                   ],
+                  ),
                 );
               },
             ),
@@ -334,7 +357,12 @@ class _DashboardPageState extends State<DashboardPage> {
                     children: [
                       DashboardStatsStrip(stats: content.stats),
                       SizedBox(height: gap),
-                      _buildHuffazSection(context, content.huffaz, content.branches),
+                      DashboardWhoWeAreSection(
+                        key: _whoWeAreSectionKey,
+                        about: content.about,
+                        isAdmin: _isContentAdmin,
+                        onEditWhoWeAre: () => _editWhoWeAre(content.about),
+                      ),
                     ],
                   ),
                 ),
@@ -344,20 +372,29 @@ class _DashboardPageState extends State<DashboardPage> {
             _buildNewsSection(context, content.news),
             SizedBox(height: gap),
             DashboardStatsStrip(stats: content.stats),
+            SizedBox(height: gap),
+            DashboardWhoWeAreSection(
+              key: _whoWeAreSectionKey,
+              about: content.about,
+              isAdmin: _isContentAdmin,
+              onEditWhoWeAre: () => _editWhoWeAre(content.about),
+            ),
           ],
           SizedBox(height: gap),
           _buildBranchesSection(context, content.branches, content.branchProfiles),
-          if (!r.isDesktop) ...[
-            SizedBox(height: gap),
-            _buildHuffazSection(context, content.huffaz, content.branches),
-          ],
+          SizedBox(height: gap),
+          _buildHuffazSection(
+            context,
+            content.huffaz,
+            content.branches,
+            initiallyExpanded: false,
+          ),
           SizedBox(height: gap),
           DashboardWebSections(
             about: content.about,
             isAdmin: _isContentAdmin,
-            whoWeAreSectionKey: _whoWeAreSectionKey,
+            showWhoWeAre: false,
             contactSectionKey: _contactSectionKey,
-            onEditWhoWeAre: () => _editWhoWeAre(content.about),
             onEditContact: () => _editContact(content.about),
           ),
           SizedBox(height: bottomGap),
@@ -440,12 +477,14 @@ class _DashboardPageState extends State<DashboardPage> {
   Widget _buildHuffazSection(
     BuildContext context,
     List<HuffazEntry> huffaz,
-    List<String> branches,
-  ) {
+    List<String> branches, {
+    bool initiallyExpanded = true,
+  }) {
     return DashboardHuffazSection(
       huffaz: huffaz,
       branches: branches,
       isAdmin: _isContentAdmin,
+      initiallyExpanded: initiallyExpanded,
       onAdd: () => _addHuffaz(branches),
       onEdit: (entry) => _editHuffaz(entry, branches),
       onDelete: _deleteHuffaz,

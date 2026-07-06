@@ -553,8 +553,7 @@ class _BranchEditorDialogState extends State<_BranchEditorDialog> {
   late final TextEditingController _locationCtrl;
   late final TextEditingController _phoneCtrl;
   late final TextEditingController _emailCtrl;
-  late final TextEditingController _latCtrl;
-  late final TextEditingController _lngCtrl;
+  late final TextEditingController _mapsUrlCtrl;
   late final TextEditingController _descCtrl;
   final _formKey = GlobalKey<FormState>();
   bool _saving = false;
@@ -566,12 +565,7 @@ class _BranchEditorDialogState extends State<_BranchEditorDialog> {
     _locationCtrl = TextEditingController(text: _profile.location);
     _phoneCtrl = TextEditingController(text: _profile.phone);
     _emailCtrl = TextEditingController(text: _profile.email);
-    _latCtrl = TextEditingController(
-      text: _profile.latitude?.toString() ?? '',
-    );
-    _lngCtrl = TextEditingController(
-      text: _profile.longitude?.toString() ?? '',
-    );
+    _mapsUrlCtrl = TextEditingController(text: _profile.mapsUrl ?? '');
     _descCtrl = TextEditingController(text: _profile.description ?? '');
   }
 
@@ -580,8 +574,7 @@ class _BranchEditorDialogState extends State<_BranchEditorDialog> {
     _locationCtrl.dispose();
     _phoneCtrl.dispose();
     _emailCtrl.dispose();
-    _latCtrl.dispose();
-    _lngCtrl.dispose();
+    _mapsUrlCtrl.dispose();
     _descCtrl.dispose();
     super.dispose();
   }
@@ -599,8 +592,7 @@ class _BranchEditorDialogState extends State<_BranchEditorDialog> {
         description: _descCtrl.text.trim(),
         storageKey: _profile.storageKey,
         imageUrl: _profile.imageUrl,
-        latitude: double.tryParse(_latCtrl.text.trim()),
-        longitude: double.tryParse(_lngCtrl.text.trim()),
+        mapsUrl: _mapsUrlCtrl.text.trim(),
       );
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
@@ -636,23 +628,21 @@ class _BranchEditorDialogState extends State<_BranchEditorDialog> {
                 ),
                 const SizedBox(height: 12),
                 TextFormField(
-                  controller: _latCtrl,
+                  controller: _mapsUrlCtrl,
                   decoration: const InputDecoration(
-                    labelText: 'خط العرض (اختياري للخرائط)',
+                    labelText: 'رابط خرائط جوجل (اختياري)',
+                    hintText: 'https://maps.google.com/...',
                   ),
-                  keyboardType: const TextInputType.numberWithOptions(
-                    decimal: true,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                TextFormField(
-                  controller: _lngCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'خط الطول (اختياري للخرائط)',
-                  ),
-                  keyboardType: const TextInputType.numberWithOptions(
-                    decimal: true,
-                  ),
+                  keyboardType: TextInputType.url,
+                  validator: (v) {
+                    final value = v?.trim() ?? '';
+                    if (value.isEmpty) return null;
+                    final uri = Uri.tryParse(value);
+                    if (uri == null || !uri.hasScheme) {
+                      return 'أدخل رابطًا صالحًا يبدأ بـ http';
+                    }
+                    return null;
+                  },
                 ),
                 const SizedBox(height: 12),
                 TextFormField(

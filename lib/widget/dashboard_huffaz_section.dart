@@ -11,6 +11,7 @@ class DashboardHuffazSection extends StatelessWidget {
   final List<HuffazEntry> huffaz;
   final List<String> branches;
   final bool isAdmin;
+  final bool initiallyExpanded;
   final VoidCallback onAdd;
   final void Function(HuffazEntry entry) onEdit;
   final Future<void> Function(HuffazEntry entry) onDelete;
@@ -20,6 +21,7 @@ class DashboardHuffazSection extends StatelessWidget {
     required this.huffaz,
     required this.branches,
     required this.isAdmin,
+    this.initiallyExpanded = true,
     required this.onAdd,
     required this.onEdit,
     required this.onDelete,
@@ -45,7 +47,7 @@ class DashboardHuffazSection extends StatelessWidget {
     return DashboardFoldableSection(
       title: 'من أتمّوا الحفظ',
       icon: Icons.auto_awesome,
-      initiallyExpanded: true,
+      initiallyExpanded: initiallyExpanded,
       trailing: isAdmin
           ? IconButton(
               tooltip: 'إضافة حافظ',
@@ -194,7 +196,10 @@ class _YearGroup extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final r = context.responsive;
-    final columns = compact ? 1 : (r.isDesktop ? 3 : 2);
+    final onWeb = WebLayout.isWebsite(context);
+    final columns = compact
+        ? 1
+        : (r.isDesktop ? (onWeb ? 4 : 3) : (onWeb ? 3 : 2));
 
     return Padding(
       padding: EdgeInsets.only(bottom: r.sp(16, desktop: 20)),

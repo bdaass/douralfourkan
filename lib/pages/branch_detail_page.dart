@@ -104,7 +104,14 @@ class _BranchDetailPageState extends State<BranchDetailPage> {
       branchName: widget.branchName,
       existing: _profile,
     );
-    if (saved) _reload();
+    if (!saved || !mounted) return;
+    final cached = DashboardContentService.peekCache()
+        ?.branchProfiles[widget.branchName];
+    if (cached != null) {
+      setState(() => _profile = cached);
+    } else {
+      await _reload();
+    }
   }
 
   Future<void> _changeImage() async {

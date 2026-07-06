@@ -132,12 +132,20 @@ class _DashboardPageState extends State<DashboardPage> {
     await logout('');
   }
 
+  void _refreshHuffazList() {
+    if (DashboardContentService.peekCache() != null) {
+      _applyCachedContent();
+    } else {
+      _reloadContent(forceRefresh: true);
+    }
+  }
+
   Future<void> _addHuffaz(List<String> branches) async {
     final saved = await DashboardContentEditor.showHuffazDialog(
       context,
       branches: branches,
     );
-    if (saved) _reloadContent();
+    if (saved) _refreshHuffazList();
   }
 
   Future<void> _editHuffaz(HuffazEntry entry, List<String> branches) async {
@@ -147,7 +155,7 @@ class _DashboardPageState extends State<DashboardPage> {
       existing: entry,
       branches: branches,
     );
-    if (saved) _reloadContent();
+    if (saved) _refreshHuffazList();
   }
 
   Future<void> _deleteHuffaz(HuffazEntry entry) async {
@@ -158,7 +166,7 @@ class _DashboardPageState extends State<DashboardPage> {
     );
     if (!confirmed) return;
     await DashboardContentService.deleteHuffaz(entry.id!);
-    _reloadContent();
+    _refreshHuffazList();
   }
 
   Future<void> _editWhoWeAre(AboutInfo about) async {
@@ -177,15 +185,24 @@ class _DashboardPageState extends State<DashboardPage> {
     if (saved) _applyCachedContent();
   }
 
+  void _refreshBranches() {
+    if (DashboardContentService.peekCache() != null) {
+      _applyCachedContent();
+    } else {
+      _reloadContent(forceRefresh: true);
+    }
+  }
+
   Future<void> _editBranch(String branch) async {
-    final profile = await DashboardContentService.fetchBranchProfile(branch);
+    final profile = _cachedContent?.branchProfiles[branch] ??
+        await DashboardContentService.fetchBranchProfile(branch);
     if (!mounted) return;
     final saved = await DashboardContentEditor.showBranchDialog(
       context,
       branchName: branch,
       existing: profile,
     );
-    if (saved) _reloadContent();
+    if (saved) _refreshBranches();
   }
 
   @override

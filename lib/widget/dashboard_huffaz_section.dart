@@ -45,7 +45,7 @@ class DashboardHuffazSection extends StatelessWidget {
     return DashboardFoldableSection(
       title: 'من أتمّوا الحفظ',
       icon: Icons.auto_awesome,
-      initiallyExpanded: false,
+      initiallyExpanded: true,
       trailing: isAdmin
           ? IconButton(
               tooltip: 'إضافة حافظ',
@@ -373,8 +373,13 @@ class _HuffazHonorCard extends StatelessWidget {
                     padding: EdgeInsets.zero,
                     icon: Icon(Icons.more_vert, color: Colors.grey.shade500, size: 20),
                     onSelected: (value) {
-                      if (value == 'edit') onEdit();
-                      if (value == 'delete') onDelete();
+                      if (value == 'edit') {
+                        WidgetsBinding.instance.addPostFrameCallback(
+                          (_) => onEdit(),
+                        );
+                      } else if (value == 'delete') {
+                        onDelete();
+                      }
                     },
                     itemBuilder: (context) => const [
                       PopupMenuItem(value: 'edit', child: Text('تعديل')),

@@ -30,126 +30,14 @@ class DashboardContentEditor {
     BuildContext context, {
     HuffazEntry? existing,
     List<String> branches = const [],
-  }) async {
-    final nameController = TextEditingController(text: existing?.name ?? '');
-    final yearController = TextEditingController(text: existing?.year ?? '');
-    final branchController = TextEditingController(text: existing?.branch ?? '');
-    final formKey = GlobalKey<FormState>();
-
-    String resolveBranch(String? candidate) {
-      if (branches.isEmpty) return candidate ?? '';
-      if (candidate != null && branches.contains(candidate)) return candidate;
-      return branches.first;
-    }
-
-    var selectedBranch = branches.isNotEmpty
-        ? resolveBranch(
-            existing?.branch.isNotEmpty == true ? existing!.branch : null,
-          )
-        : null;
-
-    final saved = await showDialog<bool>(
+  }) {
+    return showDialog<bool>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          title: Text(existing == null ? 'إضافة حافظ/حافظة' : 'تعديل بيانات الحافظ'),
-          content: SizedBox(
-            width: 360,
-            child: Form(
-              key: formKey,
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    TextFormField(
-                      controller: nameController,
-                      decoration: const InputDecoration(labelText: 'الاسم'),
-                      validator: (v) =>
-                          v == null || v.trim().isEmpty ? 'أدخل الاسم' : null,
-                    ),
-                    const SizedBox(height: 12),
-                    TextFormField(
-                      controller: yearController,
-                      decoration: const InputDecoration(labelText: 'السنة'),
-                      keyboardType: TextInputType.number,
-                      validator: (v) =>
-                          v == null || v.trim().isEmpty ? 'أدخل السنة' : null,
-                    ),
-                    const SizedBox(height: 12),
-                    if (branches.isNotEmpty)
-                      DropdownButtonFormField<String>(
-                        value: selectedBranch,
-                        decoration: const InputDecoration(labelText: 'الفرع'),
-                        items: branches
-                            .map(
-                              (b) => DropdownMenuItem(value: b, child: Text(b)),
-                            )
-                            .toList(),
-                        onChanged: (v) =>
-                            setDialogState(() => selectedBranch = v),
-                        validator: (v) =>
-                            v == null || v.isEmpty ? 'اختر الفرع' : null,
-                      )
-                    else
-                      TextFormField(
-                        controller: branchController,
-                        decoration: const InputDecoration(labelText: 'الفرع'),
-                        validator: (v) => v == null || v.trim().isEmpty
-                            ? 'أدخل الفرع'
-                            : null,
-                      ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('إلغاء'),
-            ),
-            FilledButton(
-              onPressed: () async {
-                if (!formKey.currentState!.validate()) return;
-                final branch = branches.isNotEmpty
-                    ? selectedBranch!
-                    : branchController.text.trim();
-                try {
-                  if (existing?.id != null) {
-                    await DashboardContentService.updateHuffaz(
-                      existing!.id!,
-                      name: nameController.text.trim(),
-                      year: yearController.text.trim(),
-                      branch: branch,
-                    );
-                  } else {
-                    await DashboardContentService.addHuffaz(
-                      name: nameController.text.trim(),
-                      year: yearController.text.trim(),
-                      branch: branch,
-                    );
-                  }
-                  if (ctx.mounted) Navigator.pop(ctx, true);
-                } catch (e) {
-                  if (ctx.mounted) {
-                    ScaffoldMessenger.of(ctx).showSnackBar(
-                      SnackBar(content: Text('خطأ: $e')),
-                    );
-                  }
-                }
-              },
-              style: FilledButton.styleFrom(backgroundColor: AppColors.primary),
-              child: const Text('حفظ'),
-            ),
-          ],
-        ),
+      builder: (ctx) => _HuffazEditorDialog(
+        existing: existing,
+        branches: branches,
       ),
-    );
-
-    nameController.dispose();
-    yearController.dispose();
-    branchController.dispose();
-    return saved ?? false;
+    ).then((value) => value ?? false);
   }
 
   static Future<bool> showWhoWeAreDialog(
@@ -183,124 +71,14 @@ class DashboardContentEditor {
     BuildContext context, {
     required String branchName,
     BranchProfile? existing,
-  }) async {
-    final profile = existing ?? BranchProfile.fallback(branchName);
-    final locationCtrl = TextEditingController(text: profile.location);
-    final phoneCtrl = TextEditingController(text: profile.phone);
-    final emailCtrl = TextEditingController(text: profile.email);
-    final latCtrl = TextEditingController(
-      text: profile.latitude?.toString() ?? '',
-    );
-    final lngCtrl = TextEditingController(
-      text: profile.longitude?.toString() ?? '',
-    );
-    final descCtrl = TextEditingController(text: profile.description ?? '');
-    final formKey = GlobalKey<FormState>();
-
-    final saved = await showDialog<bool>(
+  }) {
+    return showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('تعديل بيانات $branchName'),
-        content: SizedBox(
-          width: 400,
-          child: Form(
-            key: formKey,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  TextFormField(
-                    controller: locationCtrl,
-                    decoration: const InputDecoration(labelText: 'العنوان / الموقع'),
-                    validator: (v) =>
-                        v == null || v.trim().isEmpty ? 'مطلوب' : null,
-                  ),
-                  const SizedBox(height: 12),
-                  TextFormField(
-                    controller: latCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'خط العرض (اختياري للخرائط)',
-                    ),
-                    keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  TextFormField(
-                    controller: lngCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'خط الطول (اختياري للخرائط)',
-                    ),
-                    keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  TextFormField(
-                    controller: phoneCtrl,
-                    decoration: const InputDecoration(labelText: 'الهاتف'),
-                    keyboardType: TextInputType.phone,
-                  ),
-                  const SizedBox(height: 12),
-                  TextFormField(
-                    controller: emailCtrl,
-                    decoration: const InputDecoration(labelText: 'البريد'),
-                    keyboardType: TextInputType.emailAddress,
-                  ),
-                  const SizedBox(height: 12),
-                  TextFormField(
-                    controller: descCtrl,
-                    decoration: const InputDecoration(labelText: 'وصف الفرع'),
-                    maxLines: 3,
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('إلغاء'),
-          ),
-          FilledButton(
-            onPressed: () async {
-              if (!formKey.currentState!.validate()) return;
-              try {
-                await DashboardContentService.saveBranchProfile(
-                  branchName,
-                  location: locationCtrl.text.trim(),
-                  phone: phoneCtrl.text.trim(),
-                  email: emailCtrl.text.trim(),
-                  description: descCtrl.text.trim(),
-                  storageKey: profile.storageKey,
-                  imageUrl: profile.imageUrl,
-                  latitude: double.tryParse(latCtrl.text.trim()),
-                  longitude: double.tryParse(lngCtrl.text.trim()),
-                );
-                if (ctx.mounted) Navigator.pop(ctx, true);
-              } catch (e) {
-                if (ctx.mounted) {
-                  ScaffoldMessenger.of(ctx).showSnackBar(
-                    SnackBar(content: Text('خطأ: $e')),
-                  );
-                }
-              }
-            },
-            style: FilledButton.styleFrom(backgroundColor: AppColors.primary),
-            child: const Text('حفظ'),
-          ),
-        ],
+      builder: (ctx) => _BranchEditorDialog(
+        branchName: branchName,
+        existing: existing,
       ),
-    );
-
-    locationCtrl.dispose();
-    phoneCtrl.dispose();
-    emailCtrl.dispose();
-    latCtrl.dispose();
-    lngCtrl.dispose();
-    descCtrl.dispose();
-    return saved ?? false;
+    ).then((value) => value ?? false);
   }
 }
 
@@ -560,6 +338,339 @@ class _ContactEditorDialogState extends State<_ContactEditorDialog> {
                   keyboardType: TextInputType.phone,
                   validator: (v) =>
                       v == null || v.trim().isEmpty ? 'مطلوب' : null,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _saving ? null : () => Navigator.pop(context, false),
+          child: const Text('إلغاء'),
+        ),
+        FilledButton(
+          onPressed: _saving ? null : _save,
+          style: FilledButton.styleFrom(backgroundColor: AppColors.primary),
+          child: _saving
+              ? const SizedBox(
+                  width: 20,
+                  height: 20,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: Colors.white,
+                  ),
+                )
+              : const Text('حفظ'),
+        ),
+      ],
+    );
+  }
+}
+
+class _HuffazEditorDialog extends StatefulWidget {
+  final HuffazEntry? existing;
+  final List<String> branches;
+
+  const _HuffazEditorDialog({
+    this.existing,
+    required this.branches,
+  });
+
+  @override
+  State<_HuffazEditorDialog> createState() => _HuffazEditorDialogState();
+}
+
+class _HuffazEditorDialogState extends State<_HuffazEditorDialog> {
+  late final TextEditingController _nameController;
+  late final TextEditingController _yearController;
+  late final TextEditingController _branchController;
+  final _formKey = GlobalKey<FormState>();
+  String? _selectedBranch;
+  bool _saving = false;
+
+  String _resolveBranch(String? candidate) {
+    if (widget.branches.isEmpty) return candidate ?? '';
+    if (candidate != null && widget.branches.contains(candidate)) {
+      return candidate;
+    }
+    return widget.branches.first;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    final existing = widget.existing;
+    _nameController = TextEditingController(text: existing?.name ?? '');
+    _yearController = TextEditingController(text: existing?.year ?? '');
+    _branchController = TextEditingController(text: existing?.branch ?? '');
+    _selectedBranch = widget.branches.isNotEmpty
+        ? _resolveBranch(
+            existing?.branch.isNotEmpty == true ? existing!.branch : null,
+          )
+        : null;
+  }
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _yearController.dispose();
+    _branchController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    if (!_formKey.currentState!.validate() || _saving) return;
+
+    final branch = widget.branches.isNotEmpty
+        ? _selectedBranch!
+        : _branchController.text.trim();
+
+    setState(() => _saving = true);
+    try {
+      if (widget.existing?.id != null) {
+        await DashboardContentService.updateHuffaz(
+          widget.existing!.id!,
+          name: _nameController.text.trim(),
+          year: _yearController.text.trim(),
+          branch: branch,
+        );
+      } else {
+        await DashboardContentService.addHuffaz(
+          name: _nameController.text.trim(),
+          year: _yearController.text.trim(),
+          branch: branch,
+        );
+      }
+      if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('خطأ: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(
+        widget.existing == null ? 'إضافة حافظ/حافظة' : 'تعديل بيانات الحافظ',
+      ),
+      content: SizedBox(
+        width: 360,
+        child: Form(
+          key: _formKey,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextFormField(
+                  controller: _nameController,
+                  decoration: const InputDecoration(labelText: 'الاسم'),
+                  validator: (v) =>
+                      v == null || v.trim().isEmpty ? 'أدخل الاسم' : null,
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _yearController,
+                  decoration: const InputDecoration(labelText: 'السنة'),
+                  keyboardType: TextInputType.number,
+                  validator: (v) =>
+                      v == null || v.trim().isEmpty ? 'أدخل السنة' : null,
+                ),
+                const SizedBox(height: 12),
+                if (widget.branches.isNotEmpty)
+                  DropdownButtonFormField<String>(
+                    value: _selectedBranch,
+                    decoration: const InputDecoration(labelText: 'الفرع'),
+                    items: widget.branches
+                        .map(
+                          (b) => DropdownMenuItem(value: b, child: Text(b)),
+                        )
+                        .toList(),
+                    onChanged: _saving
+                        ? null
+                        : (v) => setState(() => _selectedBranch = v),
+                    validator: (v) =>
+                        v == null || v.isEmpty ? 'اختر الفرع' : null,
+                  )
+                else
+                  TextFormField(
+                    controller: _branchController,
+                    decoration: const InputDecoration(labelText: 'الفرع'),
+                    validator: (v) => v == null || v.trim().isEmpty
+                        ? 'أدخل الفرع'
+                        : null,
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _saving ? null : () => Navigator.pop(context, false),
+          child: const Text('إلغاء'),
+        ),
+        FilledButton(
+          onPressed: _saving ? null : _save,
+          style: FilledButton.styleFrom(backgroundColor: AppColors.primary),
+          child: _saving
+              ? const SizedBox(
+                  width: 20,
+                  height: 20,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: Colors.white,
+                  ),
+                )
+              : const Text('حفظ'),
+        ),
+      ],
+    );
+  }
+}
+
+class _BranchEditorDialog extends StatefulWidget {
+  final String branchName;
+  final BranchProfile? existing;
+
+  const _BranchEditorDialog({
+    required this.branchName,
+    this.existing,
+  });
+
+  @override
+  State<_BranchEditorDialog> createState() => _BranchEditorDialogState();
+}
+
+class _BranchEditorDialogState extends State<_BranchEditorDialog> {
+  late final BranchProfile _profile;
+  late final TextEditingController _locationCtrl;
+  late final TextEditingController _phoneCtrl;
+  late final TextEditingController _emailCtrl;
+  late final TextEditingController _latCtrl;
+  late final TextEditingController _lngCtrl;
+  late final TextEditingController _descCtrl;
+  final _formKey = GlobalKey<FormState>();
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _profile = widget.existing ?? BranchProfile.fallback(widget.branchName);
+    _locationCtrl = TextEditingController(text: _profile.location);
+    _phoneCtrl = TextEditingController(text: _profile.phone);
+    _emailCtrl = TextEditingController(text: _profile.email);
+    _latCtrl = TextEditingController(
+      text: _profile.latitude?.toString() ?? '',
+    );
+    _lngCtrl = TextEditingController(
+      text: _profile.longitude?.toString() ?? '',
+    );
+    _descCtrl = TextEditingController(text: _profile.description ?? '');
+  }
+
+  @override
+  void dispose() {
+    _locationCtrl.dispose();
+    _phoneCtrl.dispose();
+    _emailCtrl.dispose();
+    _latCtrl.dispose();
+    _lngCtrl.dispose();
+    _descCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    if (!_formKey.currentState!.validate() || _saving) return;
+
+    setState(() => _saving = true);
+    try {
+      await DashboardContentService.saveBranchProfile(
+        widget.branchName,
+        location: _locationCtrl.text.trim(),
+        phone: _phoneCtrl.text.trim(),
+        email: _emailCtrl.text.trim(),
+        description: _descCtrl.text.trim(),
+        storageKey: _profile.storageKey,
+        imageUrl: _profile.imageUrl,
+        latitude: double.tryParse(_latCtrl.text.trim()),
+        longitude: double.tryParse(_lngCtrl.text.trim()),
+      );
+      if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('خطأ: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text('تعديل بيانات ${widget.branchName}'),
+      content: SizedBox(
+        width: 400,
+        child: Form(
+          key: _formKey,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextFormField(
+                  controller: _locationCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'العنوان / الموقع',
+                  ),
+                  validator: (v) =>
+                      v == null || v.trim().isEmpty ? 'مطلوب' : null,
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _latCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'خط العرض (اختياري للخرائط)',
+                  ),
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _lngCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'خط الطول (اختياري للخرائط)',
+                  ),
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _phoneCtrl,
+                  decoration: const InputDecoration(labelText: 'الهاتف'),
+                  keyboardType: TextInputType.phone,
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _emailCtrl,
+                  decoration: const InputDecoration(labelText: 'البريد'),
+                  keyboardType: TextInputType.emailAddress,
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _descCtrl,
+                  decoration: const InputDecoration(labelText: 'وصف الفرع'),
+                  maxLines: 3,
                 ),
               ],
             ),

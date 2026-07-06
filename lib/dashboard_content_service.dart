@@ -650,6 +650,53 @@ class DashboardContentService {
       if (longitude != null) 'longitude': longitude,
       'updatedAt': firestore.FieldValue.serverTimestamp(),
     }, firestore.SetOptions(merge: true));
+    _upsertBranchProfileInCache(
+      branchName,
+      location: location,
+      phone: phone,
+      email: email,
+      description: description,
+      storageKey: storageKey,
+      imageUrl: imageUrl,
+      latitude: latitude,
+      longitude: longitude,
+    );
+  }
+
+  static void _upsertBranchProfileInCache(
+    String branchName, {
+    required String location,
+    required String phone,
+    required String email,
+    String? description,
+    String? storageKey,
+    String? imageUrl,
+    double? latitude,
+    double? longitude,
+  }) {
+    if (_memoryCache == null) return;
+    final existing = _memoryCache!.branchProfiles[branchName];
+    final updated = BranchProfile(
+      name: branchName,
+      location: location,
+      phone: phone,
+      email: email,
+      imageAsset: existing?.imageAsset ?? 'assets/branches_list.jpg',
+      imageUrl: imageUrl ?? existing?.imageUrl,
+      storageKey: storageKey ?? existing?.storageKey,
+      description: description ?? existing?.description,
+      latitude: latitude ?? existing?.latitude,
+      longitude: longitude ?? existing?.longitude,
+      cachedStudentCount: existing?.cachedStudentCount,
+      cachedTeacherCount: existing?.cachedTeacherCount,
+    );
+    final profiles = Map<String, BranchProfile>.from(
+      _memoryCache!.branchProfiles,
+    );
+    profiles[branchName] = updated;
+    _memoryCache = _memoryCache!.copyWith(branchProfiles: profiles);
+    _memoryCacheAt = DateTime.now();
+    _publishCache();
   }
 
   static Future<void> updateAbout(AboutInfo about) async {
@@ -725,6 +772,9 @@ class DashboardContentService {
     final doc = await firestore.FirebaseFirestore.instance
         .collection('dashboard_huffaz')
         .add({'name': name, 'year': year, 'branch': branch});
+    _upsertHuffazInCache(
+      HuffazEntry(id: doc.id, name: name, year: year, branch: branch),
+    );
     return doc.id;
   }
 
@@ -738,6 +788,9 @@ class DashboardContentService {
         .collection('dashboard_huffaz')
         .doc(id)
         .update({'name': name, 'year': year, 'branch': branch});
+    _upsertHuffazInCache(
+      HuffazEntry(id: id, name: name, year: year, branch: branch),
+    );
   }
 
   static Future<void> deleteHuffaz(String id) async {
@@ -745,6 +798,27 @@ class DashboardContentService {
         .collection('dashboard_huffaz')
         .doc(id)
         .delete();
+    _removeHuffazFromCache(id);
+  }
+
+  static void _upsertHuffazInCache(HuffazEntry entry) {
+    if (_memoryCache == null) return;
+    final list = [
+      ..._memoryCache!.huffaz.where((e) => e.id != entry.id),
+      entry,
+    ];
+    list.sort((a, b) => b.year.compareTo(a.year));
+    _memoryCache = _memoryCache!.copyWith(huffaz: list);
+    _memoryCacheAt = DateTime.now();
+    _publishCache();
+  }
+
+  static void _removeHuffazFromCache(String id) {
+    if (_memoryCache == null) return;
+    final list = _memoryCache!.huffaz.where((e) => e.id != id).toList();
+    _memoryCache = _memoryCache!.copyWith(huffaz: list);
+    _memoryCacheAt = DateTime.now();
+    _publishCache();
   }
 
   static Future<String> addNews({

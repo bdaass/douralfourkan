@@ -14,8 +14,8 @@ class TeacherSectionPanel extends StatefulWidget {
 }
 
 class _TeacherSectionPanelState extends State<TeacherSectionPanel> {
-  String selectedMonth = 'كل الأشهر';
-  String selectedYear = 'كل السنوات';
+  late String selectedMonth;
+  late String selectedYear;
   late final List<String> months;
   late final List<String> years;
   List<TableRow> tableRows = [
@@ -25,23 +25,12 @@ class _TeacherSectionPanelState extends State<TeacherSectionPanel> {
   @override
   void initState() {
     super.initState();
-    final currentYear = DateTime.now().year;
-    years = ['كل السنوات', (currentYear - 1).toString(), currentYear.toString()];
-    months = [
-      'كل الأشهر',
-      'كانون الثاني',
-      'شباط',
-      'آذار',
-      'نيسان',
-      'أيار',
-      'حزيران',
-      'تموز',
-      'آب',
-      'أيلول',
-      'تشرين الأول',
-      'تشرين الثاني',
-      'كانون الأول',
-    ];
+    final now = DateTime.now();
+    final arabicMonths = getArabicMonths();
+    selectedMonth = arabicMonths[now.month - 1];
+    selectedYear = now.year.toString();
+    years = ['كل السنوات', (now.year - 1).toString(), now.year.toString()];
+    months = ['كل الأشهر', ...arabicMonths];
     WidgetsBinding.instance.addPostFrameCallback((_) => _updateTableData());
   }
 
@@ -156,7 +145,7 @@ class _TeacherSectionPanelState extends State<TeacherSectionPanel> {
                 decoration: const BoxDecoration(color: AppColors.primaryDark),
                 children: [
                   _headerCell('الاسم'),
-                  _headerCell('الحضور'),
+                  _headerCell('الغياب'),
                   _headerCell('الحفظ'),
                   _headerCell('المراجعة'),
                   _headerCell('العمر'),
@@ -265,13 +254,11 @@ class _TeacherSectionPanelState extends State<TeacherSectionPanel> {
   }
 
   List<int> _studentAttendance(Student student) {
-    final stats = absenceStatsForStudent(
+    return absenceStatsForStudent(
       student,
       selectedYear: selectedYear,
       selectedMonth: selectedMonth,
     );
-    final present = stats[1] - stats[0];
-    return [present, stats[1]];
   }
 
   List<int> _studentGrades(Student student) {

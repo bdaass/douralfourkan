@@ -15,7 +15,7 @@ import 'student_homeworks.dart';
 import 'student_attendance.dart';
 import 'modify_password.dart';
 import '../widget/teacher_topmenu.dart';
-import '../widget/teacher_section_panel.dart';
+import 'teacher_section_detail.dart';
 import '../widget/teacher_student_manage_panel.dart';
 import '../widget/teacher_dashboard_widgets.dart';
 import 'messages_page.dart';
@@ -502,6 +502,50 @@ class _TeacherPageState extends State<TeacherPage> {
     );
   }
 
+  Widget _buildSectionTableCard() {
+    final disabled = section.isEmpty;
+
+    return TeacherNavCard(
+      title: 'جدول الحلقة',
+      subtitle: disabled
+          ? 'تعذر تحديد الحلقة'
+          : '${studentsNames.length} طالب — الغياب والحفظ والمراجعة',
+      icon: Icons.table_chart_rounded,
+      accentColor: const Color(0xFF1565C0),
+      onTap: disabled
+          ? null
+          : () async {
+              await Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (context) => TeacherSectionDetailPage(
+                    teacherName: widget.teacherName,
+                    branch: widget.branch,
+                    section: section,
+                    teacher: _teacher,
+                  ),
+                ),
+              );
+              if (mounted) {
+                _reloadFromCache();
+                await _refreshAndRestartTimer();
+              }
+            },
+    );
+  }
+
+  Widget _buildAttendanceCard() {
+    return TeacherNavCard(
+      title: 'تسجيل الحضور',
+      subtitle: studentsNames.isEmpty
+          ? 'لا يوجد طلاب في الحلقة'
+          : 'تسجيل حضور ${studentsNames.length} طالب',
+      icon: Icons.fact_check_rounded,
+      accentColor: AppColors.primary,
+      onTap: studentsNames.isEmpty ? null : _showAttendanceDialog,
+    );
+  }
+
   Widget _buildMessagesCard() {
     final userKey = MessagingService.userKey(
       role: 'teacher',
@@ -518,104 +562,38 @@ class _TeacherPageState extends State<TeacherPage> {
       ),
       builder: (context, unreadSnap) {
         final unread = unreadSnap.data ?? 0;
-        return Material(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(16),
-              child: InkWell(
-                onTap: () => openMessagesPage(
-                  context,
-                  userRole: 'teacher',
-                  userName: widget.teacherName,
-                  branch: widget.branch,
-                  section: section,
-                ),
-                borderRadius: BorderRadius.circular(16),
-                child: Container(
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: Colors.grey.shade200),
-                    gradient: LinearGradient(
-                      colors: [
-                        AppColors.primary.withValues(alpha: 0.08),
-                        Colors.white,
-                      ],
+        return TeacherNavCard(
+          title: 'الرسائل',
+          subtitle: unread > 0
+              ? '$unread رسالة غير مقروءة'
+              : 'إرسال واستقبال رسائل الحلقة',
+          icon: Icons.mail_rounded,
+          accentColor: const Color(0xFF6A1B9A),
+          onTap: () => openMessagesPage(
+            context,
+            userRole: 'teacher',
+            userName: widget.teacherName,
+            branch: widget.branch,
+            section: section,
+          ),
+          trailing: unread > 0
+              ? Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: const BoxDecoration(
+                    color: Color(0xFFE53935),
+                    borderRadius: BorderRadius.all(Radius.circular(20)),
+                  ),
+                  child: Text(
+                    unread > 9 ? '9+' : '$unread',
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
                     ),
                   ),
-                  child: Row(
-                    children: [
-                      Stack(
-                        clipBehavior: Clip.none,
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.all(12),
-                            decoration: BoxDecoration(
-                              color: AppColors.primary.withValues(alpha: 0.15),
-                              borderRadius: BorderRadius.circular(14),
-                            ),
-                            child: const Icon(
-                              Icons.mail_rounded,
-                              color: AppColors.primary,
-                              size: 28,
-                            ),
-                          ),
-                          if (unread > 0)
-                            Positioned(
-                              top: -4,
-                              right: -4,
-                              child: Container(
-                                padding: const EdgeInsets.all(5),
-                                decoration: const BoxDecoration(
-                                  color: Color(0xFFE53935),
-                                  shape: BoxShape.circle,
-                                ),
-                                child: Text(
-                                  unread > 9 ? '9+' : '$unread',
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text(
-                              'الرسائل',
-                              style: TextStyle(
-                                fontWeight: FontWeight.bold,
-                                fontSize: 17,
-                                color: AppColors.primaryDark,
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              unread > 0
-                                  ? '$unread رسالة غير مقروءة'
-                                  : 'إرسال واستقبال رسائل الحلقة',
-                              style: TextStyle(
-                                color: Colors.grey.shade600,
-                                fontSize: 13,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      Icon(
-                        Icons.chevron_left_rounded,
-                        color: Colors.grey.shade400,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            );
+                )
+              : null,
+        );
       },
     );
   }
@@ -626,32 +604,30 @@ class _TeacherPageState extends State<TeacherPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _buildMessagesCard(),
-        const SizedBox(height: 16),
-        SizedBox(
-          width: double.infinity,
-          child: FilledButton.icon(
-            onPressed: _showAttendanceDialog,
-            icon: const Icon(Icons.fact_check_rounded),
-            label: const Text('تسجيل الحضور'),
-            style: FilledButton.styleFrom(
-              backgroundColor: AppColors.primary,
-              foregroundColor: Colors.white,
-              padding: const EdgeInsets.symmetric(vertical: 14),
-            ),
-          ),
+        const TeacherPageSectionHeader(
+          title: 'إجراءات الحلقة',
+          icon: Icons.bolt_rounded,
+          color: AppColors.primary,
         ),
-        const SizedBox(height: 16),
-        TeacherCollapsibleCard(
-          title: 'جدول الحلقة',
-          icon: Icons.table_chart_rounded,
-          subtitle: '${studentsNames.length} طالب — اضغط للعرض',
-          initiallyExpanded: false,
-          child: TeacherSectionPanel(teacher: _teacher),
+        _buildAttendanceCard(),
+        const SizedBox(height: 12),
+        _buildSectionTableCard(),
+        const SizedBox(height: 22),
+        const TeacherPageSectionHeader(
+          title: 'التواصل',
+          icon: Icons.forum_rounded,
+          color: Color(0xFF6A1B9A),
+        ),
+        _buildMessagesCard(),
+        const SizedBox(height: 22),
+        const TeacherPageSectionHeader(
+          title: 'متابعة طالب',
+          icon: Icons.person_search_rounded,
+          color: Color(0xFF1565C0),
         ),
         TeacherSectionCard(
-          title: 'متابعة الطالب',
-          icon: Icons.person_search_rounded,
+          title: 'اختر طالبًا للمتابعة',
+          icon: Icons.school_rounded,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -681,6 +657,12 @@ class _TeacherPageState extends State<TeacherPage> {
               _buildStudentActionsGrid(),
             ],
           ),
+        ),
+        const SizedBox(height: 6),
+        const TeacherPageSectionHeader(
+          title: 'إدارة الحلقة',
+          icon: Icons.manage_accounts_rounded,
+          color: Color(0xFFEF6C00),
         ),
         TeacherCollapsibleCard(
           title: 'إدارة الطلاب',
@@ -720,7 +702,7 @@ class _TeacherPageState extends State<TeacherPage> {
         body: Directionality(
           textDirection: TextDirection.rtl,
           child: Scaffold(
-            backgroundColor: WebLayout.pageBackground(context),
+            backgroundColor: AppColors.background,
             body: Stack(
               children: [
                 Column(

@@ -24,6 +24,7 @@ class TeacherSessionCache {
     String studentId, {
     Map<String, dynamic>? parts,
     Map<String, dynamic>? homeworks,
+    Map<String, dynamic>? recap,
   }) {
     final data = _store[_key(branch, teacherName)];
     if (data == null) return;
@@ -41,7 +42,7 @@ class TeacherSessionCache {
         studentParts: parts ?? current.studentParts,
         studentAttendances: current.studentAttendances,
         studentHomeworks: homeworks ?? current.studentHomeworks,
-        studentRecap: current.studentRecap,
+        studentRecap: recap ?? current.studentRecap,
       );
       break;
     }

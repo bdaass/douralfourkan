@@ -31,6 +31,35 @@ DateTime? _branchesCacheAt;
 const Duration _branchesCacheTtl = Duration(hours: 6);
 bool _offlinePersistenceEnabled = false;
 bool _branchesServerRefreshInFlight = false;
+final _branchesUpdates = StreamController<List<String>>.broadcast();
+
+List<String> _sortedBranchNames(Iterable<String> names) {
+  final list = names.map((name) => name.trim()).where((name) => name.isNotEmpty).toList();
+  list.sort((a, b) => a.compareTo(b));
+  return list;
+}
+
+void _storeBranchesCache(List<String> branches) {
+  final sorted = _sortedBranchNames(branches);
+  if (_branchesCache != null &&
+      _branchesCache!.length == sorted.length &&
+      _listsEqual(_branchesCache!, sorted)) {
+    return;
+  }
+  _branchesCache = sorted;
+  _branchesCacheAt = DateTime.now();
+  if (!_branchesUpdates.isClosed) {
+    _branchesUpdates.add(List<String>.from(sorted));
+  }
+}
+
+bool _listsEqual(List<String> a, List<String> b) {
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
+}
 
 List<String> _parseBranchNames(firestore.QuerySnapshot snapshot) {
   final names = <String>[];
@@ -51,8 +80,7 @@ Future<void> _refreshBranchesFromServer() async {
         .get(const firestore.GetOptions(source: firestore.Source.server));
     final names = _parseBranchNames(snapshot);
     if (names.isNotEmpty) {
-      _branchesCache = names;
-      _branchesCacheAt = DateTime.now();
+      _storeBranchesCache(names);
     }
   } catch (e) {
     debugPrint('Background branch refresh failed: $e');
@@ -92,10 +120,9 @@ Future<List<String>> fetchBranchesData({bool forceRefresh = false}) async {
           .get(const firestore.GetOptions(source: firestore.Source.cache));
       final cachedNames = _parseBranchNames(cachedSnapshot);
       if (cachedNames.isNotEmpty) {
-        _branchesCache = cachedNames;
-        _branchesCacheAt = DateTime.now();
+        _storeBranchesCache(cachedNames);
         unawaited(_refreshBranchesFromServer());
-        return List<String>.from(cachedNames);
+        return List<String>.from(_branchesCache!);
       }
     } catch (_) {}
   }
@@ -107,14 +134,33 @@ Future<List<String>> fetchBranchesData({bool forceRefresh = false}) async {
         .get(const firestore.GetOptions(source: firestore.Source.server));
 
     fetchedBranches = _parseBranchNames(querySnapshot);
-    _branchesCache = fetchedBranches;
-    _branchesCacheAt = DateTime.now();
+    _storeBranchesCache(fetchedBranches);
   } catch (e) {
     debugPrint('Error fetching branches: $e');
     if (_branchesCache != null) return List<String>.from(_branchesCache!);
   }
 
-  return fetchedBranches;
+  return List<String>.from(_branchesCache ?? fetchedBranches);
+}
+
+/// Live branch list updates from Firestore.
+Stream<List<String>> watchBranches() {
+  return firestore.FirebaseFirestore.instance
+      .collection('brancheslist')
+      .snapshots()
+      .map((snapshot) {
+        final names = _sortedBranchNames(_parseBranchNames(snapshot));
+        if (names.isNotEmpty) {
+          _storeBranchesCache(names);
+        }
+        return names;
+      });
+}
+
+/// Force-refresh the branch list from the server and notify listeners.
+Future<List<String>> refreshBranchesData() async {
+  invalidateBranchesCache();
+  return fetchBranchesData(forceRefresh: true);
 }
 
 /// Warm branch list cache early (e.g. from dashboard).
@@ -123,6 +169,7 @@ void prefetchBranchesData() {
 }
 
 void invalidateBranchesCache() {
+  _branchesCache = null;
   _branchesCacheAt = null;
 }
 String getTimeDifference(DateTime lastUpdate) {
@@ -1998,27 +2045,158 @@ String getDayNameInArabic(String daymonth, String year) {
   // Return the day name and the day number (e.g., "الاثنين 8")
   return "$dayName ${int.parse(formattedDay)}";
 }
-void showLoadingDialog(BuildContext context, {String message = 'جاري التحديث...'}) {
-    showDialog(
-        context: context,
-        barrierDismissible: false,
-        builder: (BuildContext context) {
-          return Dialog(
-            child: Padding(
-              padding: const EdgeInsets.all(20.0),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const CircularProgressIndicator(),
-                  const SizedBox(width: 20),
-                  Flexible(child: Text(message)),
-                ],
-              ),
-            ),
-          );
-        },
-      );
+/// Lightweight refresh after a grade edit — parts + recap only (no attendance/homework).
+Future<Map<String, dynamic>> refreshStudentGradeData({
+  required String branch,
+  required String section,
+  required String studentId,
+  required String studentName,
+  String? partId,
+  String? recapYear,
+}) async {
+  if (partId != null) {
+    final pagesFuture = fetchPagesForPart(
+      branch: branch,
+      section: section,
+      studentDocId: studentId,
+      partDocId: partId,
+      sqlDatabaseHelper: sqlDatabaseHelper,
+    );
+    final recapFuture = recapYear != null
+        ? fetchStudentRecapYear(
+            branch: branch,
+            section: section,
+            studentId: studentId,
+            year: recapYear,
+          )
+        : Future<Map<String, dynamic>>.value({});
+
+    final results = await Future.wait([pagesFuture, recapFuture]);
+    final pages = results[0] as Map<String, dynamic>;
+    final yearRecap = results[1] as Map<String, dynamic>;
+
+    return {
+      'partId': partId,
+      'pages': pages,
+      if (recapYear != null && yearRecap.isNotEmpty) 'recapYear': recapYear,
+      if (recapYear != null) 'recap': {recapYear: yearRecap},
+    };
   }
+
+  final results = await Future.wait([
+    fetchAndSaveParts(
+      branch: branch,
+      section: section,
+      studentID: studentId,
+      sqlDatabaseHelper: sqlDatabaseHelper,
+    ),
+    fetchAndSaveRecap(
+      studentname: studentName,
+      studentid: studentId,
+      sectionName: section,
+      branch: branch,
+      preferCache: false,
+    ),
+  ]);
+
+  return {
+    'studentParts': results[0] as Map<String, dynamic>,
+    'studentRecap': results[1] as Map<String, dynamic>,
+  };
+}
+
+/// Fetches recap for a single school year only.
+Future<Map<String, dynamic>> fetchStudentRecapYear({
+  required String branch,
+  required String section,
+  required String studentId,
+  required String year,
+}) async {
+  final doc = await firestore.FirebaseFirestore.instance
+      .collection('branches')
+      .doc(branch)
+      .collection('sections')
+      .doc(section)
+      .collection('students')
+      .doc(studentId)
+      .collection('recap')
+      .doc(year)
+      .get();
+
+  if (!doc.exists) return {};
+  return Map<String, dynamic>.from(doc.data() ?? {});
+}
+
+void showLoadingDialog(
+  BuildContext context, {
+  String message = 'جاري التحميل...',
+  String? subtitle,
+}) {
+  showDialog(
+    context: context,
+    barrierDismissible: false,
+    barrierColor: Colors.black.withValues(alpha: 0.45),
+    builder: (BuildContext dialogContext) {
+      return PopScope(
+        canPop: false,
+        child: Dialog(
+          backgroundColor: Colors.transparent,
+          elevation: 0,
+          insetPadding: const EdgeInsets.symmetric(horizontal: 40),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 32),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(20),
+              boxShadow: [
+                BoxShadow(
+                  color: AppColors.primary.withValues(alpha: 0.18),
+                  blurRadius: 24,
+                  offset: const Offset(0, 8),
+                ),
+              ],
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SizedBox(
+                  width: 52,
+                  height: 52,
+                  child: CircularProgressIndicator(
+                    color: AppColors.primary,
+                    strokeWidth: 3.5,
+                    backgroundColor: AppColors.infoBanner,
+                  ),
+                ),
+                const SizedBox(height: 22),
+                Text(
+                  message,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.bold,
+                    color: AppColors.primaryDarker,
+                  ),
+                ),
+                if (subtitle != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    subtitle,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: Colors.grey.shade600,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      );
+    },
+  );
+}
 
 void hideLoadingDialog(BuildContext context) {
   final navigator = Navigator.of(context, rootNavigator: true);

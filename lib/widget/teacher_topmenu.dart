@@ -64,7 +64,6 @@ class TopMenuTeacher extends StatelessWidget {
                    // Left side - Menu button (appears on right in RTL)
                 if (showMenu) _buildMenuButton(context, theme),
                 // Right side - Back button or spacer (appears on left in RTL)
-                /*
                 if (showBackArrow)
                   IconButton(
                     icon: Icon(
@@ -74,8 +73,8 @@ class TopMenuTeacher extends StatelessWidget {
                     ),
                     onPressed: () => Navigator.pop(context),
                   )
-                //else
-*/
+                else if (!showMenu)
+                  const SizedBox(width: 48),
 
                 // Center - User type
                 Text(

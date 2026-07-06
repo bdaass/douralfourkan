@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart' as firestore;
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'dart:async';
+import '../grade_local_patch.dart';
 import '../app_theme.dart';
 import '../common_functions.dart';
 import '../static_classes.dart';
@@ -118,14 +119,55 @@ class _GradesPageState extends State<GradesPage> {
     required String section,
     required String teacherName,
     bool closeFormDialog = true,
+    GradeEditLocalPatch? localPatch,
   }) async {
     try {
-      final studentData = await downloadStudentDatabase(
+      final studentId = student.studentInfo['studentID']?.toString() ?? '';
+
+      if (localPatch != null) {
+        if (overlayContext.mounted) {
+          closeGradeEditOverlays(
+            overlayContext,
+            closeFormDialog: closeFormDialog,
+          );
+        }
+        if (!mounted) return;
+
+        final refreshed = applyGradeEditPatch(student, localPatch);
+        setState(() => student = refreshed);
+        unawaited(_refreshAndRestartTimer());
+
+        StudentSessionCache.patchFromStudent(
+          widget.branch,
+          widget.studentName,
+          refreshed,
+        );
+        if (globalcurrentusertype == 'teacher') {
+          TeacherSessionCache.patchStudentData(
+            widget.branch,
+            teacherName,
+            studentId,
+            parts: refreshed.studentParts,
+            recap: refreshed.studentRecap,
+          );
+        }
+
+        unawaited(
+          _backgroundSyncGradeEdit(
+            section: section,
+            studentId: studentId,
+            teacherName: teacherName,
+            patch: localPatch,
+          ),
+        );
+        return;
+      }
+
+      final gradeData = await refreshStudentGradeData(
+        branch: widget.branch,
         section: section,
+        studentId: studentId,
         studentName: widget.studentName,
-        studentId: student.studentInfo['studentID']?.toString(),
-        mode: StudentSyncMode.full,
-        clearLocal: false,
       );
       if (!mounted) return;
 
@@ -137,13 +179,15 @@ class _GradesPageState extends State<GradesPage> {
       }
 
       final refreshed = Student(
-        studentInfo: Map<String, dynamic>.from(studentData['studentInfo'] ?? {}),
-        studentParts: Map<String, dynamic>.from(studentData['studentParts'] ?? {}),
-        studentAttendances:
-            Map<String, dynamic>.from(studentData['studentAttendances'] ?? {}),
-        studentHomeworks:
-            Map<String, dynamic>.from(studentData['studentHomeworks'] ?? {}),
-        studentRecap: Map<String, dynamic>.from(studentData['studentRecap'] ?? {}),
+        studentInfo: Map<String, dynamic>.from(student.studentInfo),
+        studentParts: Map<String, dynamic>.from(
+          gradeData['studentParts'] as Map<String, dynamic>? ?? {},
+        ),
+        studentAttendances: Map<String, dynamic>.from(student.studentAttendances),
+        studentHomeworks: Map<String, dynamic>.from(student.studentHomeworks),
+        studentRecap: Map<String, dynamic>.from(
+          gradeData['studentRecap'] as Map<String, dynamic>? ?? {},
+        ),
       );
 
       setState(() => student = refreshed);
@@ -158,8 +202,9 @@ class _GradesPageState extends State<GradesPage> {
         TeacherSessionCache.patchStudentData(
           widget.branch,
           teacherName,
-          refreshed.studentInfo['studentID']?.toString() ?? '',
+          studentId,
           parts: refreshed.studentParts,
+          recap: refreshed.studentRecap,
         );
       }
     } catch (e) {
@@ -171,6 +216,74 @@ class _GradesPageState extends State<GradesPage> {
       }
       if (mounted) showToast('خطأ: $e');
     }
+  }
+
+  Future<void> _backgroundSyncGradeEdit({
+    required String section,
+    required String studentId,
+    required String teacherName,
+    required GradeEditLocalPatch patch,
+  }) async {
+    try {
+      if (!await hasNetworkConnection()) return;
+
+      final recapYear = patch.recap?.year;
+      final sync = await refreshStudentGradeData(
+        branch: widget.branch,
+        section: section,
+        studentId: studentId,
+        studentName: widget.studentName,
+        partId: patch.partId,
+        recapYear: recapYear,
+      );
+
+      if (!mounted) return;
+
+      late Student merged;
+      setState(() {
+        final parts = Map<String, dynamic>.from(student.studentParts);
+        final partEntry = Map<String, dynamic>.from(
+          parts[patch.partId] as Map<String, dynamic>? ?? {
+            'partID': patch.partId,
+            'pages': <String, dynamic>{},
+          },
+        );
+        partEntry['pages'] = Map<String, dynamic>.from(
+          sync['pages'] as Map<String, dynamic>? ?? {},
+        );
+        parts[patch.partId] = partEntry;
+
+        var recap = Map<String, dynamic>.from(student.studentRecap);
+        if (recapYear != null && sync['recap'] != null) {
+          recap.addAll(sync['recap'] as Map<String, dynamic>);
+        }
+
+        merged = Student(
+          studentInfo: Map<String, dynamic>.from(student.studentInfo),
+          studentParts: parts,
+          studentAttendances:
+              Map<String, dynamic>.from(student.studentAttendances),
+          studentHomeworks: Map<String, dynamic>.from(student.studentHomeworks),
+          studentRecap: recap,
+        );
+        student = merged;
+      });
+
+      StudentSessionCache.patchFromStudent(
+        widget.branch,
+        widget.studentName,
+        merged,
+      );
+      if (globalcurrentusertype == 'teacher') {
+        TeacherSessionCache.patchStudentData(
+          widget.branch,
+          teacherName,
+          studentId,
+          parts: merged.studentParts,
+          recap: merged.studentRecap,
+        );
+      }
+    } catch (_) {}
   }
 
   @override
@@ -1147,38 +1260,35 @@ Widget _buildSurahProgressTile({
     return;
   }
 
-  // Show loading dialog
-  showLoadingDialog(context);
-
-  // test for revision, if already exists .
-if (selectedType == "AddRevision") {
-  Map<String, dynamic> pages = (student.studentParts[part] as Map<String, dynamic>)['pages'];
-  if (isOnePageSelected) {
-    String selectedPageID = selectedPage;
-    if (!pages.containsKey(selectedPageID)) {
-      showToast("الصفحة المختارة غير موجودة.");
-      if (context.mounted) hideLoadingDialog(context);
-      return;
-    }
-  } else {
-    for (int page = selectedStart; page <= selectedEnd; page++) {
-      String selectedPageID = page.toString();
-      if (!pages.containsKey(selectedPageID)) {
-        showToast("الصفحة $selectedPageID غير موجودة.");
-        hideLoadingDialog(context);
-
+  if (selectedType == "AddRevision") {
+    Map<String, dynamic> pages =
+        (student.studentParts[part] as Map<String, dynamic>)['pages'];
+    if (isOnePageSelected) {
+      if (!pages.containsKey(selectedPage)) {
+        showToast("الصفحة المختارة غير موجودة.");
         return;
+      }
+    } else {
+      for (int page = selectedStart; page <= selectedEnd; page++) {
+        if (!pages.containsKey(page.toString())) {
+          showToast("الصفحة $page غير موجودة.");
+          return;
+        }
       }
     }
   }
-}
 
-
+  showLoadingDialog(
+    context,
+    message: 'جاري حفظ الدرجة',
+    subtitle: 'يرجى الانتظار قليلاً',
+  );
 
   try {
+    GradeEditLocalPatch? patch;
     if (selectedType == "AddNew" || selectedType == "AddRevision") {
-      await _writePartsOTHERS(
-        studentName,
+      patch = await _writePartsOTHERS(
+        studentid,
         branch,
         section,
         part,
@@ -1189,7 +1299,7 @@ if (selectedType == "AddRevision") {
         selectedType,
         selectedDate,
       );
-    } else if (selectedType == "DeleteNew"  || selectedType == "DeleteRevision" ) {
+    } else if (selectedType == "DeleteNew" || selectedType == "DeleteRevision") {
       await _deleteParts(
         studentid,
         selectedType,
@@ -1210,6 +1320,7 @@ if (selectedType == "AddRevision") {
       context,
       section: section,
       teacherName: teacherName,
+      localPatch: patch,
     );
   } catch (e) {
     hideLoadingDialog(context);
@@ -1217,8 +1328,8 @@ if (selectedType == "AddRevision") {
   }
 }
   
-Future<void> _writePartsOTHERS( 
-  String studentName,
+Future<GradeEditLocalPatch?> _writePartsOTHERS( 
+  String studentId,
   String branch,
   String section,
   String part,
@@ -1226,43 +1337,27 @@ Future<void> _writePartsOTHERS(
   String selectedPage,
   int selectedStart,
   int selectedEnd,
-  String selectedType, // "AddNew" or "AddRevision"
+  String selectedType,
   String selectedDate,
 ) async {
   try {
-    // Fetch the student document ID
-    final firestore.FirebaseFirestore firestore1 = firestore.FirebaseFirestore.instance;
+    final firestore.FirebaseFirestore firestore1 =
+        firestore.FirebaseFirestore.instance;
 
-    final studentSnapshot = await firestore1
-        .collection("branches")
-        .doc(branch)
-        .collection("sections")
-        .doc(section)
-        .collection("students")
-        .where("name", isEqualTo: studentName)
-        .get();
-
-    final studentDocId = studentSnapshot.docs.first.id;
-
-    // Reference to the part document
     final partDocRef = firestore1
         .collection("branches")
         .doc(branch)
         .collection("sections")
         .doc(section)
         .collection("students")
-        .doc(studentDocId)
+        .doc(studentId)
         .collection("parts")
         .doc(part);
 
-    // Create part document if it does not exist
-    if (!(await partDocRef.get()).exists) {
-      await partDocRef.set({});}
+    await partDocRef.set({'partID': part}, firestore.SetOptions(merge: true));
 
-    // Format the date with the selectedType prefix
-    final dateWithPrefix = selectedType == "AddNew" ? "N-$selectedDate" : "R-$selectedDate";  // we are in addd : so no delete here
-
-    // Reference recap document
+    final dateWithPrefix =
+        selectedType == "AddNew" ? "N-$selectedDate" : "R-$selectedDate";
 
     final recapDocRef = firestore1
         .collection("branches")
@@ -1270,88 +1365,143 @@ Future<void> _writePartsOTHERS(
         .collection("sections")
         .doc(section)
         .collection("students")
-        .doc(studentDocId)
+        .doc(studentId)
         .collection("recap")
         .doc(selectedDate.split('-')[0]);
 
     final pagesRef = partDocRef.collection("pages");
+    final pagePatches = <PageGradeLocalPatch>[];
+    var savedCount = 0.0;
 
-    // Handle single or multiple page updates
     if (isOnePageSelected) {
-        final pageDocRef = pagesRef.doc(selectedPage);
-        await _addonepagedocandrecap(pageDocRef, recapDocRef, dateWithPrefix, selectedDate, selectedType, 1.0);
+      final saved = await _addonepagedocandrecap(
+        pagesRef.doc(selectedPage),
+        recapDocRef,
+        dateWithPrefix,
+        selectedDate,
+        selectedType,
+        1.0,
+        updateRecap: false,
+      );
+      if (saved) {
+        savedCount += 1.0;
+        pagePatches.add(PageGradeLocalPatch(
+          pageId: selectedPage,
+          selectedDate: selectedDate,
+          dateWithPrefix: dateWithPrefix,
+        ));
+      }
     } else {
-      for (int page = selectedStart; page <= selectedEnd; page++) {
-        final pageDocRef = pagesRef.doc(page.toString());
-        await _addonepagedocandrecap( pageDocRef, recapDocRef, dateWithPrefix, selectedDate, selectedType, 1.0);
+      final results = await Future.wait(
+        List.generate(selectedEnd - selectedStart + 1, (index) {
+          final page = (selectedStart + index).toString();
+          return _addonepagedocandrecap(
+            pagesRef.doc(page),
+            recapDocRef,
+            dateWithPrefix,
+            selectedDate,
+            selectedType,
+            1.0,
+            updateRecap: false,
+          ).then((saved) => saved ? page : null);
+        }),
+      );
+      for (final page in results) {
+        if (page == null) continue;
+        savedCount += 1.0;
+        pagePatches.add(PageGradeLocalPatch(
+          pageId: page,
+          selectedDate: selectedDate,
+          dateWithPrefix: dateWithPrefix,
+        ));
       }
     }
+
+    if (savedCount <= 0 || pagePatches.isEmpty) return null;
+
+    await _updaterecapADD(
+      selectedDate: selectedDate,
+      dateWithPrefix: dateWithPrefix,
+      pageCount: savedCount,
+      recapDocRef: recapDocRef,
+    );
+
+    final dateParts = selectedDate.split('-');
+    return GradeEditLocalPatch(
+      partId: part,
+      pages: pagePatches,
+      recap: RecapMonthLocalPatch(
+        year: dateParts[0],
+        month: dateParts[1],
+        norr: dateWithPrefix.split('-')[0],
+        pageCount: savedCount,
+      ),
+    );
   } catch (e) {
     showToast("Failed to write data to Firestore: $e");
+    rethrow;
   }
 }
   
-  Future<void> _addonepagedocandrecap(
+  Future<bool> _addonepagedocandrecap(
     firestore.DocumentReference pageDocRef,
     firestore.DocumentReference recapDocRef,
     String dateWithPrefix,
     String selectedDate,
-    String selectedType, // "AddNew" or "AddRevision"
-    double pageCount,
-  ) async {
+    String selectedType,
+    double pageCount, {
+    bool updateRecap = true,
+  }) async {
     try {
-     // Update or create the page document
-    final pageDocSnapshot = await pageDocRef.get();
+      final pageDocSnapshot = await pageDocRef.get();
 
-    if (!pageDocSnapshot.exists) {
-      // If the document does not exist, create it
-      await pageDocRef.set({
-        "lastData": selectedDate,
-        "studyHistory": firestore.FieldValue.arrayUnion([dateWithPrefix]),
-      });
+      if (!pageDocSnapshot.exists) {
+        await pageDocRef.set({
+          "lastData": selectedDate,
+          "studyHistory": firestore.FieldValue.arrayUnion([dateWithPrefix]),
+        });
 
-      // Update the recap for one page
-      await _updaterecapADD(
-        selectedDate: selectedDate,
-        dateWithPrefix: dateWithPrefix,
-        pageCount: pageCount,
-        recapDocRef: recapDocRef,
-      );
-
-      } else {
-        // Check if the same page and date already exist
-        final pageData = pageDocSnapshot.data() as Map<String, dynamic>;
-        final studyHistory = pageData["studyHistory"] as List<dynamic>? ?? [];
-
-        if ((!studyHistory.contains(dateWithPrefix) &&
-          !studyHistory.any((entry) => entry.startsWith('N'))) ||
-          ((selectedType=="AddRevision" ) && (!studyHistory.contains(dateWithPrefix)))) {
-
-              // Update the document and the recap only if the page is not already added for the same date
-              await pageDocRef.update({
-                "lastData": selectedDate,
-                "studyHistory": firestore.FieldValue.arrayUnion([dateWithPrefix]),
-              });
-
-              // Update the recap for one page
-              await _updaterecapADD(
-                selectedDate: selectedDate,
-                dateWithPrefix: dateWithPrefix,
-                pageCount: pageCount,
-                recapDocRef: recapDocRef,
-              );
-      }
-      else {
-            showToast("الصفحة موجودة بالفعل");
+        if (updateRecap) {
+          await _updaterecapADD(
+            selectedDate: selectedDate,
+            dateWithPrefix: dateWithPrefix,
+            pageCount: pageCount,
+            recapDocRef: recapDocRef,
+          );
         }
+        return true;
       }
 
+      final pageData = pageDocSnapshot.data() as Map<String, dynamic>;
+      final studyHistory = pageData["studyHistory"] as List<dynamic>? ?? [];
 
+      if ((!studyHistory.contains(dateWithPrefix) &&
+              !studyHistory.any((entry) => entry.startsWith('N'))) ||
+          (selectedType == "AddRevision" &&
+              !studyHistory.contains(dateWithPrefix))) {
+        await pageDocRef.update({
+          "lastData": selectedDate,
+          "studyHistory": firestore.FieldValue.arrayUnion([dateWithPrefix]),
+        });
 
-  } catch (e) {
-    showToast("Error updating page or recap: $e");
+        if (updateRecap) {
+          await _updaterecapADD(
+            selectedDate: selectedDate,
+            dateWithPrefix: dateWithPrefix,
+            pageCount: pageCount,
+            recapDocRef: recapDocRef,
+          );
+        }
+        return true;
+      }
+
+      showToast("الصفحة موجودة بالفعل");
+      return false;
+    } catch (e) {
+      showToast("Error updating page or recap: $e");
+      return false;
+    }
   }
-}
 
   Future<void> _updaterecapADD({
   required String selectedDate,
@@ -1773,28 +1923,34 @@ final firestore.FirebaseFirestore firestore1 = firestore.FirebaseFirestore.insta
       }
 
 
-    showLoadingDialog(context);
+    showLoadingDialog(
+      context,
+      message: 'جاري حفظ الدرجة',
+      subtitle: 'يرجى الانتظار قليلاً',
+    );
   try {
+    GradeEditLocalPatch? patch;
     if (selectedType == "AddNew" || selectedType == "AddRevision") {
-    await _writePartsAMMATABARAK(
-          selectedType: selectedType,
-          branch: globalcurrentuserbranch,
-          section: section,
-          studentId: studentid,
-          partId: partid,
-          suratName: suratName,
-          toAya: toAya,
-          selectedDate: selectedDate,
-          pageNumber: pagenumber,
-          isComplete: isComplete,
-          surahAyat: surahAYAT,
-        ); 
+      patch = await _writePartsAMMATABARAK(
+        selectedType: selectedType,
+        branch: globalcurrentuserbranch,
+        section: section,
+        studentId: studentid,
+        partId: partid,
+        suratName: suratName,
+        toAya: toAya,
+        selectedDate: selectedDate,
+        pageNumber: pagenumber,
+        isComplete: isComplete,
+        surahAyat: surahAYAT,
+      );
     }
 
     await _reloadAfterGradeEdit(
       context,
       section: section,
       teacherName: widget.student.studentInfo['teacherName']?.toString() ?? '',
+      localPatch: patch,
     );
   }
 catch (e) {
@@ -1803,7 +1959,7 @@ catch (e) {
   }
 }
   
-  Future<void> _writePartsAMMATABARAK({
+  Future<GradeEditLocalPatch?> _writePartsAMMATABARAK({
   required String selectedType, // "AddNew" or "AddRevision"
   required String branch,
   required String section,
@@ -1816,100 +1972,116 @@ catch (e) {
   required bool isComplete,
   required int surahAyat,
 }) async {
-  final firestore.FirebaseFirestore firestore1 = firestore.FirebaseFirestore.instance;
-    final partsPath = 'branches/$branch/sections/$section/students/$studentId/parts/$partId';
-    final pagesPath = '$partsPath/pages/$suratName';
-    final partsRef = firestore1.doc(partsPath);
-    final pagesRef = firestore1.doc(pagesPath);
-    final partsDocSnapshot = await partsRef.get();
-    final pagesDocSnapshot = await pagesRef.get();
-    final recapDocRef = firestore1
-        .collection("branches").doc(branch).collection("sections").doc(section)
-        .collection("students").doc(studentId).collection("recap")
-        .doc(selectedDate.split('-')[0]);
-         //showToast("${pagesDocSnapshot.get('toAya').runtimeType}");
+  final firestore.FirebaseFirestore firestore1 =
+      firestore.FirebaseFirestore.instance;
+  final partsPath =
+      'branches/$branch/sections/$section/students/$studentId/parts/$partId';
+  final pagesPath = '$partsPath/pages/$suratName';
+  final partsRef = firestore1.doc(partsPath);
+  final pagesRef = firestore1.doc(pagesPath);
+  final recapDocRef = firestore1
+      .collection("branches")
+      .doc(branch)
+      .collection("sections")
+      .doc(section)
+      .collection("students")
+      .doc(studentId)
+      .collection("recap")
+      .doc(selectedDate.split('-')[0]);
 
-   int previousToAya = 0;
-    if (pagesDocSnapshot.exists) {
-      var toAyaValue = pagesDocSnapshot.get('toAya');
-      previousToAya = (toAyaValue is String) ? int.parse(toAyaValue) : toAyaValue;
+  final snapshots = await Future.wait([partsRef.get(), pagesRef.get()]);
+  final partsDocSnapshot = snapshots[0];
+  final pagesDocSnapshot = snapshots[1];
+
+  int previousToAya = 0;
+  if (pagesDocSnapshot.exists) {
+    final toAyaValue = pagesDocSnapshot.get('toAya');
+    previousToAya =
+        (toAyaValue is String) ? int.parse(toAyaValue) : (toAyaValue as int?) ?? 0;
+  }
+
+  if (!partsDocSnapshot.exists) {
+    await partsRef.set({'createdAt': DateTime.now().toString()});
+  }
+
+  final dateWithPrefix =
+      selectedType == "AddNew" ? "N-$selectedDate" : "R-$selectedDate";
+  var saved = false;
+  var recapPages = 0.0;
+
+  if (!pagesDocSnapshot.exists) {
+    await pagesRef.set({
+      "lastData": selectedDate.toString(),
+      "studyHistory": firestore.FieldValue.arrayUnion([dateWithPrefix]),
+      'toAya': toAya.toString(),
+      'pagenumber': pageNumber.toString(),
+    });
+    saved = true;
+    if (isComplete || (toAya == surahAyat)) {
+      recapPages = double.parse(pageNumber);
     }
-     await firestore1.runTransaction((transaction) async {
-      // Create "parts" document if it doesn't exist
-      if (!partsDocSnapshot.exists) {
-
-        transaction.set(partsRef, {'createdAt': DateTime.now().toString()});
+  } else {
+    final pageData = pagesDocSnapshot.data() as Map<String, dynamic>;
+    final studyHistory = pageData["studyHistory"] as List<dynamic>? ?? [];
+    if ((!studyHistory.contains(dateWithPrefix) &&
+            !studyHistory.any((entry) => entry.startsWith('N'))) ||
+        (selectedType == "AddRevision" &&
+            !studyHistory.contains(dateWithPrefix)) ||
+        (previousToAya < surahAyat)) {
+      if (previousToAya < surahAyat) {
+        final updatedStudyHistory = studyHistory
+            .where((entry) => !entry.toString().startsWith('N'))
+            .toList();
+        await pagesRef.update({"studyHistory": updatedStudyHistory});
       }
-      });
 
-          // If the document does not exist, create it
-      String dateWithPrefix = selectedType == "AddNew"
-          ? "N-$selectedDate"
-          : "R-$selectedDate";    
-
-    if (!pagesDocSnapshot.exists) {
-      await pagesRef.set({
-        "lastData": selectedDate.toString(),
+      await pagesRef.update({
+        "lastData": selectedDate,
         "studyHistory": firestore.FieldValue.arrayUnion([dateWithPrefix]),
-        'toAya': toAya.toString(),
-        'pagenumber': pageNumber.toString(),
+        'toAya': toAya,
       });
-
-
-      // Update the recap for one page
-      if(isComplete || (toAya == surahAyat)){
-        await _updaterecapADD(
-          selectedDate: selectedDate,
-          dateWithPrefix: dateWithPrefix,
-          pageCount: double.parse(pageNumber),
-          recapDocRef: recapDocRef,
-        );
+      saved = true;
+      if (toAya == surahAyat) {
+        recapPages = double.parse(pageNumber);
       }
-
+    } else {
+      showToast("الصفحة موجودة بالفعل");
+      return null;
     }
-    else {
-        // Check if the same page and date already exist
-        final pageData = pagesDocSnapshot.data() as Map<String, dynamic>;
-        final studyHistory = pageData["studyHistory"] as List<dynamic>? ?? [];
-        if ((!studyHistory.contains(dateWithPrefix) &&
-              !studyHistory.any((entry) => entry.startsWith('N'))) ||
-            (selectedType == "AddRevision" && !studyHistory.contains(dateWithPrefix)) || 
-            (previousToAya < surahAyat)) {
+  }
 
-          // Vérifier si `previousToAya < surahAyat` pour supprimer les éléments commençant par 'N'
-          if (previousToAya < surahAyat) {
-            // Filtrer les éléments qui commencent par 'N'
-            final updatedStudyHistory = studyHistory.where((entry) => !entry.startsWith('N')).toList();
-            
-            // Mettre à jour `studyHistory` sans les éléments supprimés
-            await pagesRef.update({
-              "studyHistory": updatedStudyHistory,
-            });
-          }
+  if (recapPages > 0) {
+    await _updaterecapADD(
+      selectedDate: selectedDate,
+      dateWithPrefix: dateWithPrefix,
+      pageCount: recapPages,
+      recapDocRef: recapDocRef,
+    );
+  }
 
-          // Mettre à jour le document et le récapitulatif si nécessaire
-          await pagesRef.update({
-            "lastData": selectedDate,
-            "studyHistory": firestore.FieldValue.arrayUnion([dateWithPrefix]),
-            'toAya': toAya,
-          });
+  if (!saved) return null;
 
-          // Mettre à jour le récapitulatif pour une page
-          if (toAya == surahAyat) {
-            await _updaterecapADD(
-                selectedDate: selectedDate,
-                dateWithPrefix: dateWithPrefix,
-                pageCount: double.parse(pageNumber),
-                recapDocRef: recapDocRef,
-              );
-          }
- 
-        }
-
-          else {
-                showToast("الصفحة موجودة بالفعل");
-            }
-      }
+  final dateParts = selectedDate.split('-');
+  return GradeEditLocalPatch(
+    partId: partId,
+    pages: [
+      PageGradeLocalPatch(
+        pageId: suratName,
+        selectedDate: selectedDate,
+        dateWithPrefix: dateWithPrefix,
+        toAya: toAya.toString(),
+        pageNumber: pageNumber,
+      ),
+    ],
+    recap: recapPages > 0
+        ? RecapMonthLocalPatch(
+            year: dateParts[0],
+            month: dateParts[1],
+            norr: dateWithPrefix.split('-')[0],
+            pageCount: recapPages,
+          )
+        : null,
+  );
 }
 
   Future<void> addAmmaTabarakRecap( firestore.DocumentReference recapDocRef, String path, String part, String suratName, 
@@ -2274,12 +2446,14 @@ else if (selectedType == "AddRevision") {
     return;
   }
 
-  showLoadingDialog(context);
+  showLoadingDialog(
+    context,
+    message: 'جاري حفظ الدرجة',
+    subtitle: 'يرجى الانتظار قليلاً',
+  );
 
   try {
-    //showToast("proceed : Full = $isPartFull // Empty = $isPartEmpty");
-    
-      await _writePartsAMMATABARAKALL(
+      final patch = await _writePartsAMMATABARAKALL(
         context,
         partid,
         branch,
@@ -2288,12 +2462,12 @@ else if (selectedType == "AddRevision") {
         selectedType,
         date,
       );
-      
 
     await _reloadAfterGradeEdit(
       context,
       section: section,
       teacherName: widget.student.studentInfo['teacherName']?.toString() ?? '',
+      localPatch: patch,
     );
   } catch (e) {
     hideLoadingDialog(context);
@@ -2303,7 +2477,7 @@ else if (selectedType == "AddRevision") {
 
 }
     
-  Future<void> _writePartsAMMATABARAKALL(
+  Future<GradeEditLocalPatch?> _writePartsAMMATABARAKALL(
   BuildContext context, String partid, String branch, String section,
   String studentid, String selectedType, String date,
 ) async {
@@ -2311,7 +2485,11 @@ else if (selectedType == "AddRevision") {
     final firestoreInstance = firestore.FirebaseFirestore.instance;
     List<String> selectedItems = partid == "AMMA" ? AMMAItem().items : TABARAKItem().items;
 
-    for (String item in selectedItems) {
+    final dateWithPrefix = selectedType == "AddNew" ? "N-$date" : "R-$date";
+    final pagePatches = <PageGradeLocalPatch>[];
+    var totalRecapPages = 0.0;
+
+    await Future.wait(selectedItems.map((item) async {
       List<String> parts = item.split('-');
       String suratName = parts[0];
       String pagecount = parts[2];
@@ -2323,8 +2501,8 @@ else if (selectedType == "AddRevision") {
       final pagesRef = firestoreInstance.doc(pagesPath);
 
       await firestoreInstance.runTransaction((transaction) async {
-        final partsDocSnapshot = await partsRef.get();
-        final pagesDocSnapshot = await pagesRef.get();
+        final partsDocSnapshot = await transaction.get(partsRef);
+        final pagesDocSnapshot = await transaction.get(pagesRef);
 
         // Create "parts" document if it doesn't exist
         if (!partsDocSnapshot.exists) {
@@ -2333,36 +2511,63 @@ else if (selectedType == "AddRevision") {
 
         // Create or update "pages" document
         if (!pagesDocSnapshot.exists) {
-          transaction.set(pagesRef, {'lastData': null, 'toAya': 0, 'pagenumber': null});
+          transaction.set(pagesRef, {
+            'lastData': date,
+            'pagenumber': pagecount,
+            'toAya': toAya,
+            'studyHistory': [dateWithPrefix],
+          });
+        } else {
+          transaction.update(pagesRef, {
+            'lastData': date,
+            'pagenumber': pagecount,
+            'toAya': toAya,
+            "studyHistory": firestore.FieldValue.arrayUnion([dateWithPrefix]),
+          });
         }
-
-        String dateWithPrefix = selectedType == "AddNew" ? "N-$date" : "R-$date";
-        transaction.update(pagesRef, {
-          'lastData': date,
-          'pagenumber': pagecount,
-          'toAya': toAya,
-          "studyHistory": firestore.FieldValue.arrayUnion([dateWithPrefix]),
-        });
       });
 
-      // Add recap
-      String path = 'branches/$branch/sections/$section/students/$studentid/recap';
-      double equivalentPages = double.parse(pagecount);
-      final firestore.FirebaseFirestore firestore1 = firestore.FirebaseFirestore.instance;
+      pagePatches.add(PageGradeLocalPatch(
+        pageId: suratName,
+        selectedDate: date,
+        dateWithPrefix: dateWithPrefix,
+        toAya: toAya.toString(),
+        pageNumber: pagecount,
+      ));
+      totalRecapPages += double.parse(pagecount);
+    }));
 
-      firestore.DocumentReference recapDocRef = firestore1
-          .collection("branches")
-          .doc(branch)
-          .collection("sections")
-          .doc(section)
-          .collection("students")
-          .doc(studentid)
-          .collection("recap")
-          .doc(date.split('-')[0]);
-      await addAmmaTabarakRecap(recapDocRef, path, partid, suratName, true, 0, 0, 0, equivalentPages, date, selectedType);
-    }
+    final recapDocRef = firestoreInstance
+        .collection("branches")
+        .doc(branch)
+        .collection("sections")
+        .doc(section)
+        .collection("students")
+        .doc(studentid)
+        .collection("recap")
+        .doc(date.split('-')[0]);
+
+    await _updaterecapADD(
+      selectedDate: date,
+      dateWithPrefix: dateWithPrefix,
+      pageCount: totalRecapPages,
+      recapDocRef: recapDocRef,
+    );
+
+    final dateParts = date.split('-');
+    return GradeEditLocalPatch(
+      partId: partid,
+      pages: pagePatches,
+      recap: RecapMonthLocalPatch(
+        year: dateParts[0],
+        month: dateParts[1],
+        norr: dateWithPrefix.split('-')[0],
+        pageCount: totalRecapPages,
+      ),
+    );
   } catch (e) {
     showToast("Failed to write data to Firestore: $e");
+    rethrow;
   }
 }
 

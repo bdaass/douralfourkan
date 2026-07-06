@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../static_classes.dart';
+import 'app_network_image.dart';
 
 class NetworkImageGallery {
   static Future<void> open(
@@ -95,16 +96,10 @@ class _NetworkImageGalleryPageState extends State<_NetworkImageGalleryPage> {
                 minScale: 0.8,
                 maxScale: 4,
                 child: Center(
-                  child: Image.network(
-                    widget.imageUrls[index],
+                  child: AppNetworkImage(
+                    url: widget.imageUrls[index],
                     fit: BoxFit.contain,
-                    loadingBuilder: (context, child, progress) {
-                      if (progress == null) return child;
-                      return const Center(
-                        child: CircularProgressIndicator(color: Colors.white),
-                      );
-                    },
-                    errorBuilder: (_, __, ___) => const Icon(
+                    errorWidget: const Icon(
                       Icons.broken_image_outlined,
                       color: Colors.white54,
                       size: 64,

@@ -5,8 +5,12 @@ import '../dashboard_content_service.dart';
 import '../pages/news_detail_page.dart';
 import '../pages/news_editor_page.dart';
 import '../responsive_layout.dart';
+import '../static_classes.dart';
+import 'app_network_image.dart';
 import 'dashboard_content_editor.dart';
 import 'dashboard_page_layout.dart';
+import 'network_image_gallery.dart';
+import 'web_layout.dart';
 
 /// Fixed-size image slider — tap opens detail page with title and description.
 class DashboardNewsSection extends StatefulWidget {
@@ -78,20 +82,34 @@ class _DashboardNewsSectionState extends State<DashboardNewsSection> {
   }
 
   void _openDetail(NewsItem item) {
-    Navigator.of(context, rootNavigator: true).push(
+    final navigator = navigatorKey.currentState ??
+        Navigator.of(context, rootNavigator: true);
+    navigator.push(
       MaterialPageRoute(builder: (_) => NewsDetailPage(item: item)),
     );
   }
 
+  void _openImage(NewsItem item) {
+    final url = item.imageUrl?.trim();
+    if (url == null || url.isEmpty) {
+      _openDetail(item);
+      return;
+    }
+    NetworkImageGallery.open(context, imageUrls: [url]);
+  }
+
   void _goToPage(int delta) {
-    if (!_pageController.hasClients || widget.news.isEmpty) return;
+    if (widget.news.isEmpty) return;
     final next = (_page + delta).clamp(0, widget.news.length - 1);
     if (next == _page) return;
-    _pageController.animateToPage(
-      next,
-      duration: const Duration(milliseconds: 320),
-      curve: Curves.easeOutCubic,
-    );
+    setState(() => _page = next);
+    if (_pageController.hasClients) {
+      _pageController.animateToPage(
+        next,
+        duration: const Duration(milliseconds: 320),
+        curve: Curves.easeOutCubic,
+      );
+    }
   }
 
   @override
@@ -128,24 +146,39 @@ class _DashboardNewsSectionState extends State<DashboardNewsSection> {
             child: Stack(
               alignment: Alignment.center,
               children: [
-                PageView.builder(
-                  controller: _pageController,
-                  itemCount: items.length,
-                  physics: r.isWebsite
-                      ? const NeverScrollableScrollPhysics()
-                      : null,
-                  onPageChanged: (i) => setState(() => _page = i),
-                  itemBuilder: (context, index) {
-                    final item = items[index];
-                    return _NewsImageSlide(
-                      item: item,
-                      isAdmin: widget.isAdmin,
-                      onTap: () => _openDetail(item),
-                      onEdit: () => _openEditor(item),
-                      onDelete: () => _delete(item),
-                    );
-                  },
-                ),
+                if (r.isWebsite)
+                  IndexedStack(
+                    index: _page,
+                    children: [
+                      for (final item in items)
+                        _NewsImageSlide(
+                          item: item,
+                          isAdmin: widget.isAdmin,
+                          openImageOnTap: true,
+                          onImageTap: () => _openImage(item),
+                          onDetailTap: () => _openDetail(item),
+                          onEdit: () => _openEditor(item),
+                          onDelete: () => _delete(item),
+                        ),
+                    ],
+                  )
+                else
+                  PageView.builder(
+                    controller: _pageController,
+                    itemCount: items.length,
+                    onPageChanged: (i) => setState(() => _page = i),
+                    itemBuilder: (context, index) {
+                      final item = items[index];
+                      return _NewsImageSlide(
+                        item: item,
+                        isAdmin: widget.isAdmin,
+                        onImageTap: () => _openDetail(item),
+                        onDetailTap: () => _openDetail(item),
+                        onEdit: () => _openEditor(item),
+                        onDelete: () => _delete(item),
+                      );
+                    },
+                  ),
                 if (r.isWebsite && items.length > 1) ...[
                   Positioned(
                     right: 12,
@@ -236,14 +269,18 @@ class _EmptyNewsCard extends StatelessWidget {
 class _NewsImageSlide extends StatelessWidget {
   final NewsItem item;
   final bool isAdmin;
-  final VoidCallback onTap;
+  final bool openImageOnTap;
+  final VoidCallback onImageTap;
+  final VoidCallback onDetailTap;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
 
   const _NewsImageSlide({
     required this.item,
     required this.isAdmin,
-    required this.onTap,
+    this.openImageOnTap = false,
+    required this.onImageTap,
+    required this.onDetailTap,
     required this.onEdit,
     required this.onDelete,
   });
@@ -251,77 +288,102 @@ class _NewsImageSlide extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final imageUrl = item.imageUrl;
+    final onWeb = WebLayout.isWebsite(context);
 
     return Material(
       elevation: 4,
       shadowColor: Colors.black26,
       borderRadius: BorderRadius.circular(16),
       clipBehavior: Clip.antiAlias,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            if (imageUrl != null)
-              Hero(
-                tag: 'news_image_${item.id ?? item.title}',
-                child: Image.network(
-                  imageUrl,
-                  fit: BoxFit.cover,
-                  width: double.infinity,
-                  height: double.infinity,
-                  errorBuilder: (_, __, ___) => _noImage(),
-                ),
-              )
-            else
-              _noImage(),
-            Positioned(
-              left: 12,
-              bottom: 12,
-              right: 12,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: Colors.black.withValues(alpha: 0.45),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 8,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          Positioned.fill(
+            child: MouseRegion(
+              cursor: imageUrl != null
+                  ? SystemMouseCursors.zoomIn
+                  : SystemMouseCursors.click,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: openImageOnTap ? onImageTap : onDetailTap,
+                child: imageUrl != null
+                    ? AppNetworkImage(
+                        url: imageUrl,
+                        fit: BoxFit.cover,
+                        width: double.infinity,
+                        height: double.infinity,
+                        errorWidget: _noImage(),
+                      )
+                    : _noImage(),
+              ),
+            ),
+          ),
+          Positioned(
+            left: 12,
+            bottom: 12,
+            right: 12,
+            child: Material(
+              color: Colors.transparent,
+              child: InkWell(
+                onTap: onDetailTap,
+                borderRadius: BorderRadius.circular(10),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.45),
+                    borderRadius: BorderRadius.circular(10),
                   ),
-                  child: Text(
-                    item.title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.w600,
-                      fontSize: 15,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            item.title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w600,
+                              fontSize: 15,
+                            ),
+                          ),
+                        ),
+                        if (onWeb && imageUrl != null) ...[
+                          const SizedBox(width: 8),
+                          const Icon(
+                            Icons.open_in_full_rounded,
+                            color: Colors.white70,
+                            size: 18,
+                          ),
+                        ],
+                      ],
                     ),
                   ),
                 ),
               ),
             ),
-            if (isAdmin && item.id != null)
-              Positioned(
-                top: 8,
-                left: 8,
-                child: Material(
-                  color: Colors.black45,
+          ),
+          if (isAdmin && item.id != null)
+            Positioned(
+              top: 8,
+              left: 8,
+              child: Material(
+                color: Colors.black45,
+                borderRadius: BorderRadius.circular(10),
+                child: InkWell(
                   borderRadius: BorderRadius.circular(10),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(10),
-                    onTap: () => _showAdminMenu(context),
-                    child: const Padding(
-                      padding: EdgeInsets.all(6),
-                      child: Icon(Icons.more_vert, color: Colors.white, size: 20),
-                    ),
+                  onTap: () => _showAdminMenu(context),
+                  child: const Padding(
+                    padding: EdgeInsets.all(6),
+                    child: Icon(Icons.more_vert, color: Colors.white, size: 20),
                   ),
                 ),
               ),
-          ],
-        ),
+            ),
+        ],
       ),
     );
   }

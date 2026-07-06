@@ -329,7 +329,7 @@ class _ParticipateBody extends StatelessWidget {
               crossAxisCount: columns,
               mainAxisSpacing: 16,
               crossAxisSpacing: 16,
-              childAspectRatio: r.isDesktop ? 1.55 : 1.35,
+              mainAxisExtent: r.isDesktop ? 108 : 100,
             ),
             itemCount: _items.length,
             itemBuilder: (context, index) =>
@@ -383,27 +383,39 @@ class _ParticipateCard extends StatelessWidget {
 
     if (onWeb) {
       return WebContentCard(
-        padding: EdgeInsets.all(r.sp(16, desktop: 18)),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+        padding: EdgeInsets.all(r.sp(12, desktop: 14)),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _iconBadge(r, size: iconSize),
-            SizedBox(height: r.sp(12, desktop: 14)),
-            Text(
-              item.title,
-              style: TextStyle(
-                fontWeight: FontWeight.bold,
-                fontSize: r.sp(15, desktop: 16),
-                color: AppColors.primaryDark,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              item.description,
-              style: TextStyle(
-                color: Colors.grey.shade700,
-                fontSize: r.sp(13, desktop: 14),
-                height: 1.55,
+            _iconBadge(r, size: 40),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    item.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: r.sp(14, desktop: 15),
+                      color: AppColors.primaryDark,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    item.description,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: Colors.grey.shade700,
+                      fontSize: r.sp(12, desktop: 13),
+                      height: 1.45,
+                    ),
+                  ),
+                ],
               ),
             ),
           ],

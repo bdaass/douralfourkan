@@ -1,6 +1,5 @@
 
 import 'package:flutter/material.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:async';
 import 'dart:developer';
 import 'package:flutter/foundation.dart';
@@ -42,24 +41,22 @@ class _DirectorPageState extends State<DirectorPage> {
   List <Student> studentsList = [];
   List <Teacher> teachersList = [];
   List <Supervisor> supervisorsList = [];
-    DateTime? lastUpdateTime;
-    Timer? updateTimer;
-    String lastUpdateString = "...";
-    
 
   late Director _director = Director(directorInfo: {}, supervisorsList: []);
 
   bool _isLoading = false;
   bool _isRecapSyncing = false;
   Future<void>? _activeRecapSync;
+  Future<void>? _activeServerSync;
 
+  final _lastUpdate = LastUpdateController();
 
   @override
   void initState() {
     super.initState();
     globalcurrentusertype = "director";
     globalcurrentusername = widget.directorName;
-        _initializeLastUpdate();
+    unawaited(_lastUpdate.loadFromPrefs());
     _initializeDirectorData();
     unawaited(NotificationService.bindUser(
       role: 'director',
@@ -71,8 +68,7 @@ class _DirectorPageState extends State<DirectorPage> {
 
   @override
   void dispose() {
-        updateTimer?.cancel(); // Stop the timer when the screen is destroyed
-
+    _lastUpdate.dispose();
     super.dispose();
   }
 
@@ -101,7 +97,7 @@ class _DirectorPageState extends State<DirectorPage> {
       setState(() => _isLoading = true);
 
       director = await downloadDirectorDatabase(
-        mode: DirectorSyncMode.light,
+        mode: DirectorSyncMode.full,
         clearLocal: !kIsWeb,
         showCompletionToast: false,
       );
@@ -114,7 +110,7 @@ class _DirectorPageState extends State<DirectorPage> {
 
       DirectorSessionCache.write(widget.directorName, director);
       setState(() => _director = director);
-      await _refreshAndRestartTimer();
+      await _lastUpdate.markSynced();
     } catch (e) {
       showToast("خطأ في تحديث البيانات: $e");
     } finally {
@@ -122,9 +118,9 @@ class _DirectorPageState extends State<DirectorPage> {
     }
   }
 
-  Future<void> _backgroundLightSync() async {
+  Future<void> _backgroundLightSync({bool force = false}) async {
     if (_isLoading) return;
-    if (!isSyncStale(lastUpdateTime)) return;
+    if (!force && !isSyncStale(_lastUpdate.lastUpdateTime)) return;
     try {
       if (!await hasNetworkConnection()) return;
       final director = await downloadDirectorDatabase(
@@ -133,11 +129,12 @@ class _DirectorPageState extends State<DirectorPage> {
         existingDirectorInfo: _director.directorInfo,
         clearLocal: false,
         showCompletionToast: false,
+        refreshRecap: force || isSyncStale(_lastUpdate.lastUpdateTime),
       );
       DirectorSessionCache.write(widget.directorName, director);
       if (!mounted) return;
       setState(() => _director = director);
-      await _refreshAndRestartTimer();
+      await _lastUpdate.markSynced();
     } catch (_) {}
   }
 
@@ -148,7 +145,6 @@ class _DirectorPageState extends State<DirectorPage> {
     setState(() => _director = cached);
   }
 
-  /// Pull: always fetch fresh roster from the server.
   Future<void> _pullToRefresh() async {
     if (!await hasNetworkConnection()) {
       showToast('لا يوجد اتصال بالإنترنت');
@@ -156,9 +152,11 @@ class _DirectorPageState extends State<DirectorPage> {
     }
     await _syncFromServer(
       showSuccessToast: false,
-      clearLocal: !kIsWeb,
+      clearLocal: false,
       force: true,
+      refreshRecap: true,
     );
+    if (mounted) showToast('تم تحديث البيانات');
   }
 
   Future<void> _syncFromServer({
@@ -166,8 +164,33 @@ class _DirectorPageState extends State<DirectorPage> {
     bool showSuccessToast = true,
     bool clearLocal = false,
     bool force = false,
+    bool refreshRecap = false,
   }) async {
+    if (_activeServerSync != null && !force) return _activeServerSync!;
     if (_isLoading && !force) return;
+
+    final syncFuture = _syncFromServerImpl(
+      mode: mode,
+      showSuccessToast: showSuccessToast,
+      clearLocal: clearLocal,
+      refreshRecap: refreshRecap,
+    );
+    _activeServerSync = syncFuture;
+    try {
+      await syncFuture;
+    } finally {
+      if (identical(_activeServerSync, syncFuture)) {
+        _activeServerSync = null;
+      }
+    }
+  }
+
+  Future<void> _syncFromServerImpl({
+    DirectorSyncMode mode = DirectorSyncMode.light,
+    bool showSuccessToast = true,
+    bool clearLocal = false,
+    bool refreshRecap = false,
+  }) async {
     setState(() => _isLoading = true);
     try {
       final director = await downloadDirectorDatabase(
@@ -178,13 +201,14 @@ class _DirectorPageState extends State<DirectorPage> {
             clearLocal ? null : _director.directorInfo,
         clearLocal: clearLocal,
         showCompletionToast: showSuccessToast,
+        refreshRecap: refreshRecap,
       );
 
       DirectorSessionCache.write(widget.directorName, director);
 
       if (!mounted) return;
       setState(() => _director = director);
-      await _refreshAndRestartTimer();
+      await _lastUpdate.markSynced();
       if (showSuccessToast) showToast("تم تحديث البيانات");
     } catch (e) {
       showToast("هناك خطأ: $e");
@@ -257,93 +281,27 @@ class _DirectorPageState extends State<DirectorPage> {
     bool refreshRosterOnReturn = false,
   }) async {
     if (!mounted) return;
-    showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (ctx) => const Directionality(
-        textDirection: TextDirection.rtl,
-        child: Center(
-          child: Card(
-            child: Padding(
-              padding: EdgeInsets.all(24),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  CircularProgressIndicator(color: AppColors.primary),
-                  SizedBox(height: 16),
-                  Text('جاري تحميل بيانات الختم...'),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
+    unawaited(AppDialogs.showLoading(context, message: 'جاري تحميل بيانات الختم...'));
     try {
       await _ensureRecapSynced();
       if (!mounted) return;
       final director = _directorFromCacheOrState();
-      Navigator.of(context).pop();
+      AppDialogs.hideLoading(context);
       if (!mounted) return;
       await Navigator.push(
         context,
         MaterialPageRoute(builder: (context) => pageBuilder(director)),
       );
       if (refreshRosterOnReturn && mounted) {
-        await _pullToRefresh();
+        unawaited(_backgroundLightSync(force: true));
       }
     } catch (_) {
-      if (mounted) Navigator.of(context, rootNavigator: true).maybePop();
+      if (mounted) AppDialogs.hideLoading(context);
     }
   }
 
-// LAST update
-  Future<void> _initializeLastUpdate() async {
-    SharedPreferences prefs = await SharedPreferences.getInstance();
-    await prefs.reload(); // Ensure we get the latest value
-
-    String? lastUpdateStr = prefs.getString("lastUpdate");
-    lastUpdateTime = lastUpdateStr != null ? DateTime.tryParse(lastUpdateStr) : DateTime.now();
-
-    setState(() {
-      lastUpdateString = getTimeDifference(lastUpdateTime!);
-    });
-
-    _startTimer();
-  }
-  Future<void> _refreshAndRestartTimer() async {
-
-    SharedPreferences prefs = await SharedPreferences.getInstance();
-    lastUpdateTime = DateTime.now(); // Reset last update to NOW
-    String newTimestamp = lastUpdateTime!.toIso8601String();
-
-    // Save the new timestamp in SharedPreferences
-    await prefs.setString("lastUpdate", newTimestamp);
-    await prefs.reload(); // Ensure it's stored correctly
-
-    setState(() {
-      lastUpdateString = "Now"; // Reset UI immediately
-    });
-
-    _startTimer(); // Restart the timer from 0
-  }
-  void _startTimer() {
-    updateTimer?.cancel(); // Stop any existing timer
-
-    updateTimer = Timer.periodic(Duration(seconds: 1), (timer) {
-      if (!mounted || lastUpdateTime == null) {
-        timer.cancel();
-        return;
-      }
-
-      setState(() {
-        lastUpdateString = getTimeDifference(lastUpdateTime!);
-      });
-    });
-  }
-
-Future<Director> _getDirectorDataFromLocalDatabase() async {
-  Director directornull = Director(directorInfo: {}, supervisorsList: []);
+  Future<Director> _getDirectorDataFromLocalDatabase() async {
+    Director directornull = Director(directorInfo: {}, supervisorsList: []);
 
   try {
     // Fetch director info from SQLite
@@ -512,21 +470,16 @@ Future<Director> _getDirectorDataFromLocalDatabase() async {
                           RoleSyncBar(
                             isLoading: _isLoading,
                             isRecapSyncing: _isRecapSyncing,
-                            lastUpdateText: lastUpdateString,
+                            lastUpdateText: _lastUpdate.lastUpdateText,
+                            lastUpdateController: _lastUpdate,
+                          ),
+                          const RoleSectionTitle(
+                            title: 'الخدمات',
+                            subtitle: 'إحصائيات ومتابعة الفروع',
+                            icon: Icons.grid_view_rounded,
                           ),
                           Padding(
-                            padding: const EdgeInsets.fromLTRB(16, 20, 16, 0),
-                            child: Text(
-                              'الخدمات',
-                              style: TextStyle(
-                                fontSize: 18,
-                                fontWeight: FontWeight.bold,
-                                color: Colors.grey.shade800,
-                              ),
-                            ),
-                          ),
-                          Padding(
-                            padding: const EdgeInsets.all(16),
+                            padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
                             child: LayoutBuilder(
                               builder: (context, constraints) {
                                 final crossAxisCount =
@@ -535,8 +488,8 @@ Future<Director> _getDirectorDataFromLocalDatabase() async {
                                   shrinkWrap: true,
                                   physics: const NeverScrollableScrollPhysics(),
                                   crossAxisCount: crossAxisCount,
-                                  mainAxisSpacing: 12,
-                                  crossAxisSpacing: 12,
+                                  mainAxisSpacing: 14,
+                                  crossAxisSpacing: 14,
                                       childAspectRatio:
                                           context.responsive.isWebsite ? 1.15 : 0.92,
                                   children: [

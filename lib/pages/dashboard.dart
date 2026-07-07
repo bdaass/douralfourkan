@@ -43,6 +43,7 @@ class _DashboardPageState extends State<DashboardPage> {
   void initState() {
     super.initState();
     prefetchBranchesData();
+    _cachedContent = DashboardContentService.peekCache();
     _contentFuture = DashboardContentService.load().then((content) {
       _cachedContent = content;
       return content;
@@ -235,8 +236,43 @@ class _DashboardPageState extends State<DashboardPage> {
               builder: (context, snapshot) {
                 if (snapshot.connectionState == ConnectionState.waiting &&
                     _cachedContent == null) {
-                  return const Center(
-                    child: CircularProgressIndicator(color: AppColors.primary),
+                  return RefreshIndicator(
+                    color: AppColors.primary,
+                    onRefresh: _onPullToRefresh,
+                    child: CustomScrollView(
+                      physics: const AlwaysScrollableScrollPhysics(
+                        parent: BouncingScrollPhysics(),
+                      ),
+                      slivers: [
+                        DashboardSiteHeader(
+                          isContentAdmin: _isContentAdmin,
+                          adminName: globalcurrentusername,
+                          onLogin: _openLogin,
+                          onLogout: _adminLogout,
+                          onNavTap: r.isWebsite ? _scrollToNavSection : null,
+                        ),
+                        SliverFillRemaining(
+                          hasScrollBody: false,
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              const CircularProgressIndicator(
+                                color: AppColors.primary,
+                              ),
+                              const SizedBox(height: 16),
+                              Padding(
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: r.horizontalPadding,
+                                ),
+                                child: DashboardStatsStrip(
+                                  stats: const DashboardStats(),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
                   );
                 }
 

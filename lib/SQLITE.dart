@@ -11,7 +11,7 @@ final sqlDatabaseHelper = SQLDatabaseHelper();
 
 class SQLDatabaseHelper {
   static const _dbName = 'sql_database.db';
-  static const _dbVersion = 2;
+  static const _dbVersion = 3;
   static Database? _sqldatabase;
 
   // Table names
@@ -46,6 +46,14 @@ class SQLDatabaseHelper {
         if (oldVersion < 2) {
           await _createPendingGradeOpsTable(db);
         }
+        if (oldVersion < 3) {
+          await db.execute(
+            'ALTER TABLE $tablePendingGradeOps ADD COLUMN toAya TEXT',
+          );
+          await db.execute(
+            'ALTER TABLE $tablePendingGradeOps ADD COLUMN pagenumber TEXT',
+          );
+        }
       },
     );
   }
@@ -63,6 +71,8 @@ class SQLDatabaseHelper {
         norr TEXT NOT NULL,
         selectedDate TEXT NOT NULL,
         pageCount REAL NOT NULL DEFAULT 1,
+        toAya TEXT,
+        pagenumber TEXT,
         createdAt TEXT NOT NULL
       )
     ''');

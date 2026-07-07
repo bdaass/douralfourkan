@@ -14,7 +14,7 @@ class WebLayout {
   }
 
   static Color pageBackground(BuildContext context) {
-    return isWebsite(context) ? const Color(0xFFFAFBFC) : AppColors.background;
+    return isWebsite(context) ? const Color(0xFFF0F4F8) : AppColors.background;
   }
 
   /// Constrains a form block so fields do not stretch edge-to-edge on web.

@@ -56,6 +56,21 @@ class GradeOfflineSync {
     return normalized.split('-').first;
   }
 
+  static bool isAmmaTabarakPart(String partId) =>
+      partId == 'AMMA' || partId == 'TABARAK';
+
+  static int surahAyatCount(String partId, String suratName) {
+    final items =
+        partId == 'AMMA' ? AMMAItem().items : TABARAKItem().items;
+    for (final item in items) {
+      final parts = item.split('-');
+      if (parts.isNotEmpty && parts[0] == suratName) {
+        return int.tryParse(parts.length > 1 ? parts[1] : '') ?? 0;
+      }
+    }
+    return 0;
+  }
+
   static Student normalizeStudent(Student student) {
     return Student(
       studentInfo: Map<String, dynamic>.from(student.studentInfo),
@@ -139,30 +154,43 @@ class GradeOfflineSync {
     required String selectedType,
     required List<String> pageIds,
     double pageCountPerPage = 1.0,
+    Map<String, PageGradeLocalPatch>? pageDetails,
+    double? forcedRecapTotal,
   }) async {
     if (pageIds.isEmpty) return null;
 
     final norr = selectedType == 'AddNew' ? 'N' : 'R';
     final dateWithPrefix = toPendingEntry('$norr-$selectedDate');
     final dateParts = selectedDate.split('-');
+    var recapTotal = 0.0;
+    final pagePatches = <PageGradeLocalPatch>[];
 
-    return GradeEditLocalPatch(
-      partId: partId,
-      pages: pageIds
-          .map(
-            (pageId) => PageGradeLocalPatch(
+    for (final pageId in pageIds) {
+      final detail = pageDetails?[pageId];
+      pagePatches.add(
+        detail ??
+            PageGradeLocalPatch(
               pageId: pageId,
               selectedDate: selectedDate,
               dateWithPrefix: dateWithPrefix,
             ),
-          )
-          .toList(),
-      recap: dateParts.length >= 2
+      );
+      recapTotal += detail != null
+          ? (double.tryParse(detail.pageNumber ?? '') ?? pageCountPerPage)
+          : pageCountPerPage;
+    }
+
+    final recapValue = forcedRecapTotal ?? recapTotal;
+
+    return GradeEditLocalPatch(
+      partId: partId,
+      pages: pagePatches,
+      recap: dateParts.length >= 2 && recapValue > 0
           ? RecapMonthLocalPatch(
               year: dateParts[0],
               month: dateParts[1],
               norr: norr,
-              pageCount: pageCountPerPage * pageIds.length,
+              pageCount: recapValue,
             )
           : null,
     );
@@ -177,10 +205,23 @@ class GradeOfflineSync {
     required String selectedType,
     required List<String> pageIds,
     double pageCountPerPage = 1.0,
+    String? toAya,
+    String? pageNumber,
+    double recapPageCount = 0,
   }) async {
     if (kIsWeb || pageIds.isEmpty) return null;
 
+    final norr = selectedType == 'AddNew' ? 'N' : 'R';
+    final dateWithPrefix = toPendingEntry('$norr-$selectedDate');
+    final pageDetails = <String, PageGradeLocalPatch>{};
+
     for (final pageId in pageIds) {
+      final recapContribution = isAmmaTabarakPart(partId)
+          ? (recapPageCount > 0
+              ? recapPageCount
+              : double.tryParse(pageNumber ?? '') ?? 0)
+          : pageCountPerPage;
+
       await sqlDatabaseHelper.insertPendingGradeOp({
         'studentID': studentId,
         'branch': branch,
@@ -188,10 +229,20 @@ class GradeOfflineSync {
         'partID': partId,
         'pageID': pageId,
         'opType': 'add',
-        'norr': selectedType == 'AddNew' ? 'N' : 'R',
+        'norr': norr,
         'selectedDate': selectedDate,
-        'pageCount': pageCountPerPage,
+        'pageCount': recapContribution > 0 ? recapContribution : pageCountPerPage,
+        if (toAya != null) 'toAya': toAya,
+        if (pageNumber != null) 'pagenumber': pageNumber,
       });
+
+      pageDetails[pageId] = PageGradeLocalPatch(
+        pageId: pageId,
+        selectedDate: selectedDate,
+        dateWithPrefix: dateWithPrefix,
+        toAya: toAya,
+        pageNumber: pageNumber,
+      );
     }
     await refreshPendingCount();
     return buildOfflineAddPatch(
@@ -200,6 +251,76 @@ class GradeOfflineSync {
       selectedType: selectedType,
       pageIds: pageIds,
       pageCountPerPage: pageCountPerPage,
+      pageDetails: pageDetails.isEmpty ? null : pageDetails,
+      forcedRecapTotal: isAmmaTabarakPart(partId) ? recapPageCount : null,
+    );
+  }
+
+  static Future<GradeEditLocalPatch?> enqueueAmmaTabarakBulk({
+    required String branch,
+    required String section,
+    required String studentId,
+    required String partId,
+    required String selectedDate,
+    required String selectedType,
+    required List<String> itemSpecs,
+  }) async {
+    if (kIsWeb || itemSpecs.isEmpty) return null;
+
+    final norr = selectedType == 'AddNew' ? 'N' : 'R';
+    final dateWithPrefix = toPendingEntry('$norr-$selectedDate');
+    final dateParts = selectedDate.split('-');
+    final pagePatches = <PageGradeLocalPatch>[];
+    var totalRecap = 0.0;
+
+    for (final item in itemSpecs) {
+      final parts = item.split('-');
+      if (parts.length < 3) continue;
+      final suratName = parts[0];
+      final toAya = parts[1];
+      final pageNumber = parts[2];
+      final pageCount = double.tryParse(pageNumber) ?? 1.0;
+
+      await sqlDatabaseHelper.insertPendingGradeOp({
+        'studentID': studentId,
+        'branch': branch,
+        'section': section,
+        'partID': partId,
+        'pageID': suratName,
+        'opType': 'add',
+        'norr': norr,
+        'selectedDate': selectedDate,
+        'pageCount': pageCount,
+        'toAya': toAya,
+        'pagenumber': pageNumber,
+      });
+
+      pagePatches.add(
+        PageGradeLocalPatch(
+          pageId: suratName,
+          selectedDate: selectedDate,
+          dateWithPrefix: dateWithPrefix,
+          toAya: toAya,
+          pageNumber: pageNumber,
+        ),
+      );
+      totalRecap += pageCount;
+    }
+
+    if (pagePatches.isEmpty) return null;
+    await refreshPendingCount();
+
+    return GradeEditLocalPatch(
+      partId: partId,
+      pages: pagePatches,
+      recap: dateParts.length >= 2
+          ? RecapMonthLocalPatch(
+              year: dateParts[0],
+              month: dateParts[1],
+              norr: norr,
+              pageCount: totalRecap,
+            )
+          : null,
     );
   }
 
@@ -403,6 +524,21 @@ class GradeOfflineSync {
 
     try {
       if (opType == 'add') {
+        if (isAmmaTabarakPart(partId)) {
+          return await _pushAmmaTabarakAdd(
+            partDocRef: partDocRef,
+            pageDocRef: pageDocRef,
+            recapDocRef: recapDocRef,
+            partId: partId,
+            pageId: pageId,
+            selectedDate: selectedDate,
+            dateWithPrefix: dateWithPrefix,
+            norr: norr,
+            pageCount: pageCount,
+            toAya: op['toAya']?.toString() ?? '',
+            pageNumber: op['pagenumber']?.toString() ?? '',
+          );
+        }
         return await _pushAdd(
           partDocRef: partDocRef,
           pageDocRef: pageDocRef,
@@ -473,6 +609,92 @@ class GradeOfflineSync {
       pageCount: pageCount,
     );
     return true;
+  }
+
+  static Future<bool> _pushAmmaTabarakAdd({
+    required firestore.DocumentReference partDocRef,
+    required firestore.DocumentReference pageDocRef,
+    required firestore.DocumentReference recapDocRef,
+    required String partId,
+    required String pageId,
+    required String selectedDate,
+    required String dateWithPrefix,
+    required String norr,
+    required double pageCount,
+    required String toAya,
+    required String pageNumber,
+  }) async {
+    final parsedToAya = int.tryParse(toAya) ?? 0;
+    final surahAyat = surahAyatCount(partId, pageId);
+
+    final partDoc = await partDocRef.get();
+    if (!partDoc.exists) {
+      await partDocRef.set({'createdAt': DateTime.now().toString()});
+    } else {
+      await partDocRef.set({'partID': partId}, firestore.SetOptions(merge: true));
+    }
+
+    final pageDoc = await pageDocRef.get();
+    var saved = false;
+    var recapPages = 0.0;
+
+    if (!pageDoc.exists) {
+      await pageDocRef.set({
+        'lastData': selectedDate,
+        'studyHistory': [dateWithPrefix],
+        'toAya': toAya,
+        'pagenumber': pageNumber,
+      });
+      saved = true;
+      if (parsedToAya > 0 && (parsedToAya == surahAyat)) {
+        recapPages = double.tryParse(pageNumber) ?? pageCount;
+      }
+    } else {
+      final data = pageDoc.data() as Map<String, dynamic>? ?? {};
+      final studyHistory = List<String>.from(data['studyHistory'] ?? [])
+          .map((e) => e.toString())
+          .toList();
+      final previousToAya = int.tryParse(data['toAya']?.toString() ?? '') ?? 0;
+      final isRevision = norr == 'R';
+
+      if ((!studyHistory.contains(dateWithPrefix) &&
+              !studyHistory.any((entry) => entry.startsWith('N'))) ||
+          (isRevision && !studyHistory.contains(dateWithPrefix)) ||
+          (previousToAya < surahAyat)) {
+        if (previousToAya < surahAyat && !isRevision) {
+          final updatedStudyHistory = studyHistory
+              .where((entry) => !entry.toString().startsWith('N'))
+              .toList();
+          await pageDocRef.update({'studyHistory': updatedStudyHistory});
+        }
+
+        await pageDocRef.update({
+          'lastData': selectedDate,
+          'studyHistory': firestore.FieldValue.arrayUnion([dateWithPrefix]),
+          'toAya': toAya,
+          if (pageNumber.isNotEmpty) 'pagenumber': pageNumber,
+        });
+        saved = true;
+        if (parsedToAya == surahAyat) {
+          recapPages = double.tryParse(pageNumber) ?? pageCount;
+        }
+      } else if (studyHistory.contains(dateWithPrefix)) {
+        return true;
+      } else {
+        return false;
+      }
+    }
+
+    if (recapPages > 0) {
+      await _updateRecapAdd(
+        recapDocRef: recapDocRef,
+        selectedDate: selectedDate,
+        norr: norr,
+        pageCount: recapPages,
+      );
+    }
+
+    return saved;
   }
 
   static Future<void> _updateRecapAdd({

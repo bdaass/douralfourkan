@@ -565,6 +565,57 @@ List<int> absenceStatsForStudent(
   return [recap[0], recap[1]];
 }
 
+/// Pre-fill attendance checkboxes from existing records for a date.
+List<bool> attendanceFlagsForDate(List<Student> students, DateTime date) {
+  final year = date.year.toString();
+  final monthDay = '${date.day}-${date.month}';
+  return students.map((student) {
+    final yearMap = student.studentAttendances[year];
+    if (yearMap is Map && yearMap.containsKey(monthDay)) {
+      final value = yearMap[monthDay];
+      return value == true || value.toString().toLowerCase() == 'true';
+    }
+    return false;
+  }).toList();
+}
+
+bool attendanceHasRecordsForDate(List<Student> students, DateTime date) {
+  final year = date.year.toString();
+  final monthDay = '${date.day}-${date.month}';
+  return students.any((student) {
+    final yearMap = student.studentAttendances[year];
+    return yearMap is Map && yearMap.containsKey(monthDay);
+  });
+}
+
+/// Keep in-memory recap aligned with daily attendance after a teacher save.
+void patchStudentRecapFromAttendance(
+  Student student,
+  int year,
+  int month,
+  Map<String, dynamic> yearAttendanceMap,
+) {
+  var present = 0;
+  var absent = 0;
+  _countAttendanceForMonth(yearAttendanceMap, month, onCounted: (p, a) {
+    present = p;
+    absent = a;
+  });
+
+  final yearStr = year.toString();
+  final monthStr = month.toString().padLeft(2, '0');
+  final recap = student.studentRecap.putIfAbsent(
+    yearStr,
+    () => <String, dynamic>{},
+  ) as Map<String, dynamic>;
+  final value = _attendanceRecapMonthValue(present, absent);
+  if (value.isEmpty) {
+    recap.remove(monthStr);
+  } else {
+    recap[monthStr] = value;
+  }
+}
+
 const Map<String, String> _arabicMonthNameToNumber = {
   'كانون الثاني': '01',
   'شباط': '02',
@@ -800,7 +851,11 @@ Widget buildCardButton(BuildContext context, {required Widget icon, required Str
   }
 
 //ٍ grade level
-Widget buildProgressBar(int itemNumber, Map<String, dynamic> studentParts) {
+Widget buildProgressBar(
+  int itemNumber,
+  Map<String, dynamic> studentParts, {
+  bool showPendingLocal = true,
+}) {
   final borders = AllPartsBorders();
   final border = borders.getBorders(itemNumber);
   final segmentCount = (border['end']! - border['start']! + 1).toInt();
@@ -833,7 +888,7 @@ Widget buildProgressBar(int itemNumber, Map<String, dynamic> studentParts) {
           if (pageIndex >= border['start']! && pageIndex <= border['end']!) {
             final adjustedIndex = pageIndex - border['start']!.toInt();
             if (adjustedIndex >= 0 && adjustedIndex < pageslevels.length) {
-              if (hasPending) {
+              if (hasPending && showPendingLocal) {
                 pageslevels[adjustedIndex] = 'pending';
               } else {
                 pageslevels[adjustedIndex] = lastDate;
@@ -878,17 +933,36 @@ Widget buildProgressBar(int itemNumber, Map<String, dynamic> studentParts) {
 Color getColorForLevel(
   Map<String, dynamic> studentParts,
   String sourat,
-  String juz,
-) {
+  String juz, {
+  bool showPendingLocal = true,
+}) {
   String? lastData;
   int level = 0;
+  bool hasPendingNew = false;
+  bool hasPendingRevision = false;
 
   // Parcourir les données des parties de l'étudiant
   studentParts.forEach((partID, pageDoc) {
     if (juz == partID) {
       if (pageDoc is Map<String, dynamic>) {
         pageDoc["pages"].forEach((suratname, suratData) {
-          if (suratname == sourat) {
+          if (suratname == sourat && suratData is Map<String, dynamic>) {
+            final history = suratData['studyHistory'];
+            final entries = history is List
+                ? history.map((e) => e.toString()).toList()
+                : history is String
+                    ? history.split(',').where((e) => e.isNotEmpty).toList()
+                    : <String>[];
+            for (final entry in entries) {
+              if (!GradeOfflineSync.isPendingEntry(entry)) continue;
+              final normalized = GradeOfflineSync.fromPendingEntry(entry);
+              if (normalized.startsWith('N-')) {
+                hasPendingNew = true;
+              } else if (normalized.startsWith('R-')) {
+                hasPendingRevision = true;
+              }
+            }
+
             lastData = suratData["lastData"];
             if (lastData != null) {
               // Diviser la chaîne de date en année, mois, jour
@@ -917,6 +991,15 @@ Color getColorForLevel(
       }
     }
   });
+
+  if (showPendingLocal) {
+    if (hasPendingNew) {
+      return const Color(0xFFFF9800);
+    }
+    if (hasPendingRevision) {
+      return const Color(0xFFFF7043);
+    }
+  }
 
   // Retourner la couleur correspondante au niveau
   switch (level) {
@@ -3283,6 +3366,7 @@ Future<Map<String, dynamic>> downloadSupervisorDatabase({
   bool clearLocal = false,
   bool showCompletionToast = false,
   bool forceRecapRefresh = false,
+  bool refreshRecap = false,
 }) async {
   try {
     if (!await hasNetworkConnection()) {
@@ -3450,6 +3534,16 @@ Future<Map<String, dynamic>> downloadSupervisorDatabase({
         Map<String, dynamic> recapData;
         if (lightSync) {
           recapData = Map<String, dynamic>.from(existing?.studentRecap ?? {});
+          if (refreshRecap || forceRecapRefresh) {
+            recapData = await fetchAndSaveRecap(
+              studentname: student['studentName']?.toString() ?? '',
+              studentid: student['studentID']?.toString() ?? '',
+              sectionName: sectionName,
+              branch: globalcurrentuserbranch,
+              sqlBatchOut: recapSqlBatch,
+              writeSql: false,
+            );
+          }
         } else if (!studentRecapIsEmpty(existing?.studentRecap)) {
           recapData = Map<String, dynamic>.from(existing!.studentRecap);
         } else {
@@ -3561,6 +3655,7 @@ Future<Director> downloadDirectorDatabase({
   bool clearLocal = false,
   bool showCompletionToast = false,
   bool forceRecapRefresh = false,
+  bool refreshRecap = false,
 }) async {
   try {
     if (!await hasNetworkConnection()) {
@@ -3744,6 +3839,14 @@ Future<Director> downloadDirectorDatabase({
               if (lightSync) {
                 recapData =
                     Map<String, dynamic>.from(existing?.studentRecap ?? {});
+                if (refreshRecap || forceRecapRefresh) {
+                  recapData = await fetchAndSaveRecap(
+                    studentid: student['studentID'],
+                    studentname: student['studentName'],
+                    sectionName: sectionName,
+                    branch: branchName,
+                  );
+                }
               } else if (!studentRecapIsEmpty(existing?.studentRecap)) {
                 recapData =
                     Map<String, dynamic>.from(existing!.studentRecap);

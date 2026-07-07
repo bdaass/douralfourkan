@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutterdour/static_classes.dart';
+import '../app_theme.dart';
 import '../pages/messages_page.dart';
 import '../widget/web_layout.dart';
 
@@ -292,13 +293,13 @@ Widget _buildFooter(ThemeData theme) {
       mainAxisSize: MainAxisSize.min,
       children: [
         Image.asset(
-          'assets/logointaige.png', // Replace with your logo's asset path
-          width: 90, // Adjust size as needed
+          AppAssets.logo,
+          width: 90,
           height: 90,
         ),
-        SizedBox(height: 8), // Spacing between logo and text
+        const SizedBox(height: 8),
         Text(
-          "Intaige Academy 2025 © ",
+          '© Dour-alfourkan, All Right Reserved.',
           style: theme.textTheme.bodySmall?.copyWith(
             color: theme.colorScheme.onSurface.withOpacity(0.5),
           ),

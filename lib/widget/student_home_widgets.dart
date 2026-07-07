@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../app_theme.dart';
+import 'role_home_widgets.dart';
 
 class StudentHomeHeader extends StatelessWidget {
   final String studentName;
@@ -25,28 +26,10 @@ class StudentHomeHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      margin: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          colors: [
-            AppColors.primaryDarker,
-            AppColors.primaryDark,
-            AppColors.primary,
-          ],
-          begin: Alignment.topRight,
-          end: Alignment.bottomLeft,
-        ),
-        borderRadius: BorderRadius.circular(22),
-        boxShadow: [
-          BoxShadow(
-            color: AppColors.primary.withValues(alpha: 0.3),
-            blurRadius: 22,
-            offset: const Offset(0, 10),
-          ),
-        ],
-      ),
+      margin: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+      decoration: AppDecorations.heroCard(),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(22),
+        borderRadius: BorderRadius.circular(24),
         child: Stack(
           children: [
             Positioned(
@@ -58,18 +41,6 @@ class StudentHomeHeader extends StatelessWidget {
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
                   color: Colors.white.withValues(alpha: 0.06),
-                ),
-              ),
-            ),
-            Positioned(
-              right: -20,
-              bottom: -40,
-              child: Container(
-                width: 100,
-                height: 100,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: Colors.white.withValues(alpha: 0.05),
                 ),
               ),
             ),
@@ -89,9 +60,9 @@ class StudentHomeHeader extends StatelessWidget {
                               studentName.isNotEmpty ? studentName : '...',
                               style: const TextStyle(
                                 color: Colors.white,
-                                fontSize: 24,
-                                fontWeight: FontWeight.bold,
-                                height: 1.2,
+                                fontSize: 26,
+                                fontWeight: FontWeight.w800,
+                                height: 1.15,
                               ),
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
@@ -103,6 +74,7 @@ class StudentHomeHeader extends StatelessWidget {
                                 style: TextStyle(
                                   color: Colors.white.withValues(alpha: 0.9),
                                   fontSize: 14,
+                                  fontWeight: FontWeight.w600,
                                 ),
                               ),
                             ],
@@ -115,19 +87,19 @@ class StudentHomeHeader extends StatelessWidget {
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
                           border: Border.all(
-                            color: Colors.white.withValues(alpha: 0.5),
+                            color: Colors.white.withValues(alpha: 0.45),
                             width: 2,
                           ),
                         ),
                         child: CircleAvatar(
-                          radius: 36,
+                          radius: 34,
                           backgroundColor: Colors.white.withValues(alpha: 0.15),
                           backgroundImage: AssetImage(genderIcon),
                         ),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 18),
+                  const SizedBox(height: 16),
                   Wrap(
                     spacing: 8,
                     runSpacing: 8,
@@ -150,16 +122,14 @@ class StudentHomeHeader extends StatelessWidget {
                           label: 'الفرع',
                           value: branch,
                         ),
+                      if (partsCount > 0)
+                        _InfoChip(
+                          icon: Icons.menu_book_rounded,
+                          label: 'أجزاء',
+                          value: '$partsCount',
+                        ),
                     ],
                   ),
-                  if (partsCount > 0) ...[
-                    const SizedBox(height: 14),
-                    _MiniStat(
-                      icon: Icons.menu_book_rounded,
-                      value: '$partsCount',
-                      label: 'أجزاء',
-                    ),
-                  ],
                 ],
               ),
             ),
@@ -188,7 +158,7 @@ class _InfoChip extends StatelessWidget {
       decoration: BoxDecoration(
         color: Colors.white.withValues(alpha: 0.14),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.16)),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -198,7 +168,7 @@ class _InfoChip extends StatelessWidget {
           Text(
             '$label: ',
             style: TextStyle(
-              color: Colors.white.withValues(alpha: 0.8),
+              color: Colors.white.withValues(alpha: 0.82),
               fontSize: 12,
             ),
           ),
@@ -208,7 +178,7 @@ class _InfoChip extends StatelessWidget {
               style: const TextStyle(
                 color: Colors.white,
                 fontSize: 12,
-                fontWeight: FontWeight.w600,
+                fontWeight: FontWeight.w700,
               ),
               overflow: TextOverflow.ellipsis,
             ),
@@ -219,51 +189,7 @@ class _InfoChip extends StatelessWidget {
   }
 }
 
-class _MiniStat extends StatelessWidget {
-  final IconData icon;
-  final String value;
-  final String label;
-
-  const _MiniStat({
-    required this.icon,
-    required this.value,
-    required this.label,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: Row(
-        children: [
-          Icon(icon, color: Colors.white, size: 20),
-          const SizedBox(width: 10),
-          Text(
-            value,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 20,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-          const SizedBox(width: 6),
-          Text(
-            label,
-            style: TextStyle(
-              color: Colors.white.withValues(alpha: 0.85),
-              fontSize: 13,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
+/// @deprecated Use [RoleSectionTitle] from role_home_widgets.dart
 class StudentSectionTitle extends StatelessWidget {
   final String title;
   final String? subtitle;
@@ -276,37 +202,6 @@ class StudentSectionTitle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 24, 20, 12),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.grey.shade800,
-                  ),
-                ),
-                if (subtitle != null) ...[
-                  const SizedBox(height: 2),
-                  Text(
-                    subtitle!,
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: Colors.grey.shade600,
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
+    return RoleSectionTitle(title: title, subtitle: subtitle);
   }
 }

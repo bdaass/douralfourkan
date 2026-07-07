@@ -998,7 +998,8 @@ class _GradesPageState extends State<GradesPage> {
                           child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      if (!kIsWeb) _pendingSyncBanner(),
+                      if (!kIsWeb && widget.userType == 'teacher')
+                        _pendingSyncBanner(),
                       // switch between levels and history
                       GradeModeSelector(
                         selectedMode: ismodeButtonSelected,
@@ -1242,6 +1243,9 @@ class _GradesPageState extends State<GradesPage> {
                                                                                   progressWidget: buildProgressBar(
                                                                                     (i * 3 + j + 1),
                                                                                     student.studentParts,
+                                                                                    showPendingLocal:
+                                                                                        widget.userType ==
+                                                                                            'teacher',
                                                                                   ),
                                                                                   onTap: globalcurrentusertype == 'teacher'
                                                                                       ? () {
@@ -1390,7 +1394,12 @@ Widget _buildSurahProgressTile({
     width: width,
     label: '${surah[0]} ($toAya / ${int.parse(surahAyat)})',
     completedPercentage: completedPercentage,
-    progressColor: getColorForLevel(student.studentParts, surat, juz),
+    progressColor: getColorForLevel(
+      student.studentParts,
+      surat,
+      juz,
+      showPendingLocal: widget.userType == 'teacher',
+    ),
     onTap: onTap,
   );
 }
@@ -2333,14 +2342,6 @@ Future<GradeEditLocalPatch?> _writePartsOTHERS(
    String partid, String suratName, int surahAYAT, String date, String pagenumber, String selectedType,
    int fromAya, int toAya, bool isComplete, double ammaoffset, double tabarakoffset, String selectedDate
     ) async {
-      // Check connectivity
-      ConnectivityResult connectivityResult = await Connectivity().checkConnectivity();
-      if (connectivityResult == ConnectivityResult.none) {
-        showToast("No internet connection");
-        return;
-      }
-
-      // test for revision, if already exists .
       if (selectedType == "AddRevision") {
         Map<String, dynamic> pages = (student.studentParts[partid] as Map<String, dynamic>)['pages'];
           String selectedPageID = suratName;
@@ -2351,6 +2352,7 @@ Future<GradeEditLocalPatch?> _writePartsOTHERS(
         
       }
 
+    final online = await hasNetworkConnection();
 
     showLoadingDialog(
       context,
@@ -2360,19 +2362,40 @@ Future<GradeEditLocalPatch?> _writePartsOTHERS(
   try {
     GradeEditLocalPatch? patch;
     if (selectedType == "AddNew" || selectedType == "AddRevision") {
-      patch = await _writePartsAMMATABARAK(
-        selectedType: selectedType,
-        branch: globalcurrentuserbranch,
-        section: section,
-        studentId: studentid,
-        partId: partid,
-        suratName: suratName,
-        toAya: toAya,
-        selectedDate: selectedDate,
-        pageNumber: pagenumber,
-        isComplete: isComplete,
-        surahAyat: surahAYAT,
-      );
+      if (online) {
+        patch = await _writePartsAMMATABARAK(
+          selectedType: selectedType,
+          branch: branch,
+          section: section,
+          studentId: studentid,
+          partId: partid,
+          suratName: suratName,
+          toAya: toAya,
+          selectedDate: selectedDate,
+          pageNumber: pagenumber,
+          isComplete: isComplete,
+          surahAyat: surahAYAT,
+        );
+      } else {
+        final recapPages = (isComplete || toAya == surahAYAT)
+            ? (double.tryParse(pagenumber) ?? 0)
+            : 0.0;
+        patch = await GradeOfflineSync.enqueueAdd(
+          branch: branch,
+          section: section,
+          studentId: studentid,
+          partId: partid,
+          selectedDate: selectedDate,
+          selectedType: selectedType,
+          pageIds: [suratName],
+          toAya: toAya.toString(),
+          pageNumber: pagenumber,
+          recapPageCount: recapPages,
+        );
+        if (patch != null) {
+          showToast('تم الحفظ محليًا — سيتم المزامنة عند الاتصال');
+        }
+      }
     }
 
     await _reloadAfterGradeEdit(
@@ -2870,11 +2893,7 @@ else if (selectedType == "AddRevision") {
     }
 
   // Vérifie la connectivité
-  ConnectivityResult connectivityResult = await Connectivity().checkConnectivity();
-  if (connectivityResult == ConnectivityResult.none) {
-    showToast("No internet connection");
-    return;
-  }
+  final online = await hasNetworkConnection();
 
   showLoadingDialog(
     context,
@@ -2883,7 +2902,9 @@ else if (selectedType == "AddRevision") {
   );
 
   try {
-      final patch = await _writePartsAMMATABARAKALL(
+    GradeEditLocalPatch? patch;
+    if (online) {
+      patch = await _writePartsAMMATABARAKALL(
         context,
         partid,
         branch,
@@ -2892,6 +2913,22 @@ else if (selectedType == "AddRevision") {
         selectedType,
         date,
       );
+    } else {
+      final selectedItems =
+          partid == "AMMA" ? AMMAItem().items : TABARAKItem().items;
+      patch = await GradeOfflineSync.enqueueAmmaTabarakBulk(
+        branch: branch,
+        section: section,
+        studentId: studentid,
+        partId: partid,
+        selectedDate: date,
+        selectedType: selectedType,
+        itemSpecs: selectedItems,
+      );
+      if (patch != null) {
+        showToast('تم الحفظ محليًا — سيتم المزامنة عند الاتصال');
+      }
+    }
 
     await _reloadAfterGradeEdit(
       context,

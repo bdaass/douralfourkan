@@ -292,28 +292,33 @@ class StudentRequestService {
     return deleted;
   }
 
+  static final Map<String, Stream<List<Map<String, dynamic>>>> _pendingStreams =
+      {};
+
   static Stream<List<Map<String, dynamic>>> watchPendingRequests(String branch) {
-    return _requestsRef(branch)
-        .where('status', isEqualTo: 'pending')
-        .orderBy('requestedAt', descending: true)
-        .limit(50)
-        .snapshots()
-        .map((snapshot) {
-          final requests = snapshot.docs.map((doc) {
-            final data = doc.data() as Map<String, dynamic>;
-            return {
-              'id': doc.id,
-              ...data,
-            };
-          }).toList();
-          requests.sort((a, b) {
-            final aDate = _requestDate(a['requestedAt']);
-            final bDate = _requestDate(b['requestedAt']);
-            if (aDate == null || bDate == null) return 0;
-            return bDate.compareTo(aDate);
+    return _pendingStreams.putIfAbsent(branch, () {
+      return _requestsRef(branch)
+          .where('status', isEqualTo: 'pending')
+          .orderBy('requestedAt', descending: true)
+          .limit(50)
+          .snapshots()
+          .map((snapshot) {
+            final requests = snapshot.docs.map((doc) {
+              final data = doc.data() as Map<String, dynamic>;
+              return {
+                'id': doc.id,
+                ...data,
+              };
+            }).toList();
+            requests.sort((a, b) {
+              final aDate = _requestDate(a['requestedAt']);
+              final bDate = _requestDate(b['requestedAt']);
+              if (aDate == null || bDate == null) return 0;
+              return bDate.compareTo(aDate);
+            });
+            return requests;
           });
-          return requests;
-        });
+    });
   }
 
   static Stream<List<Map<String, dynamic>>> watchTeacherRequests({

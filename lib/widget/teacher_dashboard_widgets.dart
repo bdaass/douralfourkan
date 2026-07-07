@@ -68,58 +68,57 @@ class _TeacherStatusBarState extends State<TeacherStatusBar> {
     final theme = Theme.of(context);
 
     return Container(
-      margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          colors: [AppColors.primaryDark, AppColors.primary],
-          begin: Alignment.centerRight,
-          end: Alignment.centerLeft,
+      margin: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+      decoration: AppDecorations.heroCard(),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 18),
+        child: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.16),
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: const Icon(Icons.groups_rounded, color: Colors.white, size: 30),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    widget.section.isEmpty ? 'حلقة الأستاذ' : widget.section,
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w800,
+                      color: Colors.white,
+                      fontSize: 18,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    widget.isSyncing
+                        ? 'جاري التحديث...'
+                        : '${widget.studentCount} طالب',
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: Colors.white.withValues(alpha: 0.92),
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  if (!widget.isSyncing) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      'آخر تحديث: $_lastUpdateLabel',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: Colors.white.withValues(alpha: 0.78),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
         ),
-        borderRadius: BorderRadius.circular(16),
-        boxShadow: [
-          BoxShadow(
-            color: AppColors.primary.withValues(alpha: 0.28),
-            blurRadius: 12,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: Row(
-        children: [
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.2),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: const Icon(Icons.groups_rounded, color: Colors.white, size: 28),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  widget.section.isEmpty ? 'حلقة الأستاذ' : widget.section,
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.bold,
-                    color: Colors.white,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  widget.isSyncing
-                      ? 'جاري التحديث...'
-                      : '${widget.studentCount} طالب · آخر تحديث: $_lastUpdateLabel',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: Colors.white.withValues(alpha: 0.9),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
       ),
     );
   }
@@ -141,26 +140,21 @@ class TeacherPageSectionHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.only(bottom: 10, top: 4),
+      padding: const EdgeInsets.only(bottom: 12, top: 8),
       child: Row(
         children: [
           Container(
-            width: 4,
-            height: 22,
-            decoration: BoxDecoration(
-              color: color,
-              borderRadius: BorderRadius.circular(2),
-            ),
+            padding: const EdgeInsets.all(8),
+            decoration: AppDecorations.iconTile(color, radius: 10),
+            child: Icon(icon, size: 18, color: color),
           ),
           const SizedBox(width: 10),
-          Icon(icon, size: 20, color: color),
-          const SizedBox(width: 6),
           Text(
             title,
             style: TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.bold,
-              color: color,
+              fontSize: 17,
+              fontWeight: FontWeight.w800,
+              color: AppColors.primaryDark,
             ),
           ),
         ],
@@ -193,38 +187,20 @@ class TeacherNavCard extends StatelessWidget {
     final disabled = onTap == null;
 
     return Material(
-      color: Colors.white,
-      borderRadius: BorderRadius.circular(16),
+      color: Colors.transparent,
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(AppDecorations.cardRadius),
         child: Ink(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-              color: disabled
-                  ? Colors.grey.shade200
-                  : accentColor.withValues(alpha: 0.25),
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: accentColor.withValues(alpha: disabled ? 0.02 : 0.08),
-                blurRadius: 10,
-                offset: const Offset(0, 3),
-              ),
-            ],
-          ),
+          decoration: AppDecorations.surfaceCard(accent: disabled ? null : accentColor),
           child: Padding(
-            padding: const EdgeInsets.all(14),
+            padding: const EdgeInsets.all(16),
             child: Row(
               children: [
                 Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: disabled
-                        ? Colors.grey.shade100
-                        : accentColor.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(14),
+                  padding: const EdgeInsets.all(13),
+                  decoration: AppDecorations.iconTile(
+                    disabled ? Colors.grey : accentColor,
                   ),
                   child: Icon(
                     icon,
@@ -232,7 +208,7 @@ class TeacherNavCard extends StatelessWidget {
                     size: 26,
                   ),
                 ),
-                const SizedBox(width: 12),
+                const SizedBox(width: 14),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -240,17 +216,18 @@ class TeacherNavCard extends StatelessWidget {
                       Text(
                         title,
                         style: TextStyle(
-                          fontWeight: FontWeight.bold,
-                          fontSize: 15,
-                          color: disabled ? Colors.grey : AppColors.primaryDarker,
+                          fontWeight: FontWeight.w800,
+                          fontSize: 16,
+                          color: disabled ? Colors.grey : AppColors.primaryDark,
                         ),
                       ),
-                      const SizedBox(height: 3),
+                      const SizedBox(height: 4),
                       Text(
                         subtitle,
                         style: TextStyle(
-                          color: Colors.grey.shade600,
-                          fontSize: 12,
+                          color: AppColors.textMuted,
+                          fontSize: 13,
+                          height: 1.3,
                         ),
                       ),
                     ],
@@ -258,8 +235,9 @@ class TeacherNavCard extends StatelessWidget {
                 ),
                 trailing ??
                     Icon(
-                      Icons.chevron_left_rounded,
-                      color: disabled ? Colors.grey.shade300 : Colors.grey.shade500,
+                      Icons.arrow_back_ios_new_rounded,
+                      size: 16,
+                      color: disabled ? Colors.grey.shade300 : AppColors.primary.withValues(alpha: 0.5),
                     ),
               ],
             ),

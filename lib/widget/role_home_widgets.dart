@@ -1,14 +1,65 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../app_theme.dart';
+import '../common_functions.dart';
 import '../responsive_layout.dart';
 import 'web_layout.dart';
+
+/// Updates "last sync" text without rebuilding the whole home page.
+class LastUpdateController extends ChangeNotifier {
+  DateTime? lastUpdateTime;
+  String lastUpdateText = '...';
+  Timer? _timer;
+
+  Future<void> loadFromPrefs() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.reload();
+    final lastUpdateStr = prefs.getString('lastUpdate');
+    lastUpdateTime =
+        lastUpdateStr != null ? DateTime.tryParse(lastUpdateStr) : DateTime.now();
+    lastUpdateText =
+        lastUpdateTime != null ? getTimeDifference(lastUpdateTime!) : '...';
+    notifyListeners();
+    _startTimer();
+  }
+
+  Future<void> markSynced() async {
+    final prefs = await SharedPreferences.getInstance();
+    lastUpdateTime = DateTime.now();
+    await prefs.setString('lastUpdate', lastUpdateTime!.toIso8601String());
+    lastUpdateText = 'الآن';
+    notifyListeners();
+    _startTimer();
+  }
+
+  void _startTimer() {
+    _timer?.cancel();
+    _timer = Timer.periodic(const Duration(seconds: 10), (_) {
+      if (lastUpdateTime == null) return;
+      final next = getTimeDifference(lastUpdateTime!);
+      if (next != lastUpdateText) {
+        lastUpdateText = next;
+        notifyListeners();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+}
 
 class RoleHomeHeader extends StatelessWidget {
   final String name;
   final String roleLabel;
   final String subtitle;
   final List<RoleStatChip> stats;
+  final Widget? trailing;
 
   const RoleHomeHeader({
     super.key,
@@ -16,6 +67,7 @@ class RoleHomeHeader extends StatelessWidget {
     required this.roleLabel,
     required this.subtitle,
     this.stats = const [],
+    this.trailing,
   });
 
   @override
@@ -31,145 +83,129 @@ class RoleHomeHeader extends StatelessWidget {
           0,
         ),
         child: WebContentCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  CircleAvatar(
-                    radius: r.sp(28, desktop: 32),
-                    backgroundColor: AppColors.primary.withValues(alpha: 0.12),
-                    child: Icon(
-                      Icons.account_circle,
-                      color: AppColors.primary,
-                      size: r.sp(36, desktop: 40),
-                    ),
-                  ),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          name,
-                          style: TextStyle(
-                            fontSize: r.sp(24, desktop: 28),
-                            fontWeight: FontWeight.bold,
-                            color: AppColors.primaryDark,
-                          ),
-                        ),
-                        Text(
-                          roleLabel,
-                          style: TextStyle(
-                            fontSize: r.sp(14, desktop: 15),
-                            color: Colors.grey.shade600,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-              if (subtitle.isNotEmpty) ...[
-                const SizedBox(height: 10),
-                Text(
-                  subtitle,
-                  style: TextStyle(color: Colors.grey.shade700, fontSize: 14),
-                ),
-              ],
-              if (stats.isNotEmpty) ...[
-                const SizedBox(height: 16),
-                Wrap(spacing: 10, runSpacing: 10, children: stats),
-              ],
-            ],
-          ),
+          child: _buildBody(context, r, onWeb: true),
         ),
       );
     }
 
     return Container(
-      margin: EdgeInsets.fromLTRB(r.horizontalPadding, 8, r.horizontalPadding, 0),
-      padding: EdgeInsets.all(r.sp(20, desktop: 24)),
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          colors: [AppColors.primaryDarker, AppColors.primaryDark, AppColors.primary],
-          begin: Alignment.topRight,
-          end: Alignment.bottomLeft,
+      margin: EdgeInsets.fromLTRB(r.horizontalPadding, 10, r.horizontalPadding, 0),
+      decoration: AppDecorations.heroCard(),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(24),
+        child: Stack(
+          children: [
+            Positioned(
+              left: -36,
+              top: -36,
+              child: _decorCircle(130, 0.07),
+            ),
+            Positioned(
+              right: -24,
+              bottom: -48,
+              child: _decorCircle(110, 0.06),
+            ),
+            Padding(
+              padding: EdgeInsets.all(r.sp(20, desktop: 24)),
+              child: _buildBody(context, r, onWeb: false),
+            ),
+          ],
         ),
-        borderRadius: BorderRadius.circular(20),
-        boxShadow: [
-          BoxShadow(
-            color: AppColors.primary.withValues(alpha: 0.28),
-            blurRadius: 20,
-            offset: const Offset(0, 8),
-          ),
-        ],
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.18),
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Icon(
-                  Icons.account_circle,
-                  color: Colors.white,
-                  size: r.sp(36, desktop: 42),
-                ),
+    );
+  }
+
+  Widget _decorCircle(double size, double opacity) {
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: Colors.white.withValues(alpha: opacity),
+      ),
+    );
+  }
+
+  Widget _buildBody(BuildContext context, AppResponsive r, {required bool onWeb}) {
+    final titleColor = onWeb ? AppColors.primaryDark : Colors.white;
+    final subtitleColor =
+        onWeb ? AppColors.textMuted : Colors.white.withValues(alpha: 0.88);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: onWeb
+                    ? AppColors.primary.withValues(alpha: 0.1)
+                    : Colors.white.withValues(alpha: 0.16),
+                borderRadius: BorderRadius.circular(18),
               ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      name,
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: r.sp(22, tablet: 24, desktop: 26),
-                        fontWeight: FontWeight.bold,
-                      ),
+              child: Icon(
+                Icons.account_circle_rounded,
+                color: onWeb ? AppColors.primary : Colors.white,
+                size: r.sp(34, desktop: 38),
+              ),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    name,
+                    style: TextStyle(
+                      fontSize: r.sp(24, desktop: 28),
+                      fontWeight: FontWeight.w800,
+                      color: titleColor,
+                      height: 1.15,
                     ),
-                    const SizedBox(height: 4),
-                    Text(
+                  ),
+                  const SizedBox(height: 6),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: onWeb
+                          ? AppColors.primary.withValues(alpha: 0.08)
+                          : Colors.white.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Text(
                       roleLabel,
                       style: TextStyle(
-                        color: Colors.white.withValues(alpha: 0.9),
-                        fontSize: r.sp(14, desktop: 16),
-                        fontWeight: FontWeight.w600,
+                        fontSize: r.sp(13, desktop: 14),
+                        fontWeight: FontWeight.w700,
+                        color: subtitleColor,
                       ),
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
-            ],
+            ),
+            if (trailing != null) trailing!,
+          ],
+        ),
+        if (subtitle.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          Text(
+            subtitle,
+            style: TextStyle(
+              color: subtitleColor,
+              fontSize: r.sp(13, desktop: 14),
+              height: 1.35,
+            ),
           ),
-          if (subtitle.isNotEmpty) ...[
-            const SizedBox(height: 10),
-            Text(
-              subtitle,
-              style: TextStyle(
-                color: Colors.white.withValues(alpha: 0.85),
-                fontSize: 13,
-              ),
-            ),
-          ],
-          if (stats.isNotEmpty) ...[
-            const SizedBox(height: 16),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: stats,
-            ),
-          ],
         ],
-      ),
+        if (stats.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          Wrap(spacing: 8, runSpacing: 8, children: stats),
+        ],
+      ],
     );
   }
 }
@@ -190,14 +226,16 @@ class RoleStatChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final onWeb = WebLayout.isWebsite(context);
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       decoration: BoxDecoration(
         color: onWeb
-            ? AppColors.primary.withValues(alpha: 0.08)
-            : Colors.white.withValues(alpha: 0.15),
-        borderRadius: BorderRadius.circular(12),
+            ? AppColors.primary.withValues(alpha: 0.07)
+            : Colors.white.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(14),
         border: Border.all(
-          color: onWeb ? AppColors.primary.withValues(alpha: 0.2) : Colors.white24,
+          color: onWeb
+              ? AppColors.primary.withValues(alpha: 0.15)
+              : Colors.white.withValues(alpha: 0.2),
         ),
       ),
       child: Row(
@@ -206,15 +244,24 @@ class RoleStatChip extends StatelessWidget {
           Icon(
             icon,
             color: onWeb ? AppColors.primary : Colors.white,
-            size: 16,
+            size: 18,
           ),
-          const SizedBox(width: 6),
+          const SizedBox(width: 8),
           Text(
-            '$value $label',
+            value,
             style: TextStyle(
               color: onWeb ? AppColors.primaryDark : Colors.white,
+              fontWeight: FontWeight.w800,
+              fontSize: 16,
+            ),
+          ),
+          const SizedBox(width: 4),
+          Text(
+            label,
+            style: TextStyle(
+              color: onWeb ? AppColors.textMuted : Colors.white.withValues(alpha: 0.9),
               fontWeight: FontWeight.w600,
-              fontSize: 13,
+              fontSize: 12,
             ),
           ),
         ],
@@ -227,64 +274,163 @@ class RoleSyncBar extends StatelessWidget {
   final bool isLoading;
   final bool isRecapSyncing;
   final String lastUpdateText;
+  final LastUpdateController? lastUpdateController;
 
   const RoleSyncBar({
     super.key,
     required this.isLoading,
     required this.isRecapSyncing,
     required this.lastUpdateText,
+    this.lastUpdateController,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    if (lastUpdateController != null) {
+      return ListenableBuilder(
+        listenable: lastUpdateController!,
+        builder: (context, _) => _buildBar(
+          context,
+          lastUpdateController!.lastUpdateText,
+        ),
+      );
+    }
+    return _buildBar(context, lastUpdateText);
+  }
+
+  Widget _buildBar(BuildContext context, String updateText) {
+    final r = context.responsive;
+    final busy = isLoading || isRecapSyncing;
+    final statusText = isRecapSyncing
+        ? 'جاري تحميل الإحصائيات...'
+        : isLoading
+            ? 'جاري التحديث...'
+            : 'آخر تحديث: $updateText';
+
+    return Container(
+      margin: EdgeInsets.fromLTRB(r.horizontalPadding, 14, r.horizontalPadding, 0),
+      padding: EdgeInsets.symmetric(
+        horizontal: r.sp(14, desktop: 16),
+        vertical: r.sp(12, desktop: 14),
+      ),
+      decoration: AppDecorations.surfaceCard(accent: AppColors.primary),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(8),
+            decoration: AppDecorations.iconTile(
+              busy ? Colors.orange : AppColors.primary,
+              radius: 12,
+            ),
+            child: busy
+                ? SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: busy ? Colors.orange.shade700 : AppColors.primary,
+                    ),
+                  )
+                : Icon(
+                    Icons.cloud_done_rounded,
+                    color: AppColors.primary,
+                    size: 20,
+                  ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  statusText,
+                  style: TextStyle(
+                    color: AppColors.primaryDark,
+                    fontWeight: FontWeight.w700,
+                    fontSize: r.sp(13, desktop: 14),
+                  ),
+                ),
+                if (!busy) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    'اسحب للأسفل للتحديث',
+                    style: TextStyle(
+                      color: AppColors.textMuted,
+                      fontSize: r.sp(11, desktop: 12),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          Icon(
+            Icons.swipe_down_alt_rounded,
+            color: AppColors.primary.withValues(alpha: 0.5),
+            size: 22,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class RoleSectionTitle extends StatelessWidget {
+  final String title;
+  final String? subtitle;
+  final IconData icon;
+
+  const RoleSectionTitle({
+    super.key,
+    required this.title,
+    this.subtitle,
+    this.icon = Icons.apps_rounded,
   });
 
   @override
   Widget build(BuildContext context) {
     final r = context.responsive;
-    final statusText = isRecapSyncing
-        ? 'جاري تحميل الإحصائيات...'
-        : isLoading
-            ? 'جاري التحديث...'
-            : 'آخر تحديث: $lastUpdateText · اسحب للأسفل للتحديث';
-
-    return Container(
-      margin: EdgeInsets.fromLTRB(r.horizontalPadding, 16, r.horizontalPadding, 0),
-      padding: EdgeInsets.symmetric(
-        horizontal: r.sp(14, desktop: 16),
-        vertical: r.sp(10, desktop: 12),
-      ),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: Colors.grey.shade200),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.04),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          ),
-        ],
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        r.horizontalPadding,
+        22,
+        r.horizontalPadding,
+        12,
       ),
       child: Row(
         children: [
-          if (isLoading || isRecapSyncing)
-            const SizedBox(
-              width: 22,
-              height: 22,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            )
-          else
-            Icon(
-              Icons.schedule,
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: AppDecorations.iconTile(AppColors.primary, radius: 12),
+            child: Icon(
+              icon,
               color: AppColors.primary,
-              size: 22,
+              size: 20,
             ),
-          const SizedBox(width: 10),
+          ),
+          const SizedBox(width: 12),
           Expanded(
-            child: Text(
-              statusText,
-              style: TextStyle(
-                color: Colors.grey.shade800,
-                fontWeight: FontWeight.w500,
-                fontSize: r.sp(13, desktop: 15),
-              ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: r.sp(18, desktop: 20),
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.primaryDark,
+                  ),
+                ),
+                if (subtitle != null) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitle!,
+                    style: TextStyle(
+                      fontSize: r.sp(12, desktop: 13),
+                      color: AppColors.textMuted,
+                    ),
+                  ),
+                ],
+              ],
             ),
           ),
         ],
@@ -314,138 +460,101 @@ class RoleActionTile extends StatelessWidget {
     final r = context.responsive;
     final onWeb = WebLayout.isWebsite(context);
 
-    if (onWeb) {
-      return Material(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(12),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: Colors.grey.shade200),
-            ),
-            child: Stack(
-              children: [
-                Center(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(10),
-                        decoration: BoxDecoration(
-                          color: color.withValues(alpha: 0.1),
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Icon(icon, color: color, size: 24),
-                      ),
-                      const SizedBox(height: 10),
-                      Text(
-                        label,
-                        textAlign: TextAlign.center,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontWeight: FontWeight.w600,
-                          fontSize: r.sp(14, desktop: 14),
-                          color: AppColors.primaryDark,
-                          height: 1.3,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                if (badgeCount != null && badgeCount! > 0)
-                  Positioned(
-                    top: 0,
-                    left: 0,
-                    child: CircleAvatar(
-                      radius: 11,
-                      backgroundColor: Colors.red,
-                      child: Text(
-                        '$badgeCount',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 11,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ),
-      );
-    }
-
     return Material(
-      color: Colors.white,
-      borderRadius: BorderRadius.circular(18),
-      elevation: 0,
+      color: Colors.transparent,
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(AppDecorations.tileRadius),
         child: Ink(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: Colors.grey.shade200),
-            boxShadow: [
-              BoxShadow(
-                color: color.withValues(alpha: 0.12),
-                blurRadius: 14,
-                offset: const Offset(0, 6),
-              ),
-            ],
-          ),
-          child: Stack(
-            clipBehavior: Clip.none,
-            children: [
-              Padding(
-                padding: const EdgeInsets.all(18),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(
-                        color: color.withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                      child: Icon(icon, color: color, size: r.sp(32, desktop: 36)),
-                    ),
-                    const SizedBox(height: 14),
-                    Text(
-                      label,
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontWeight: FontWeight.bold,
-                        fontSize: r.sp(15, desktop: 17),
-                        color: AppColors.primaryDark,
-                        height: 1.3,
-                      ),
+          decoration: onWeb
+              ? AppDecorations.surfaceCard(accent: color)
+              : BoxDecoration(
+                  color: AppColors.surface,
+                  borderRadius: BorderRadius.circular(AppDecorations.tileRadius),
+                  border: Border.all(color: const Color(0xFFE2E8F0)),
+                  boxShadow: [
+                    BoxShadow(
+                      color: color.withValues(alpha: 0.12),
+                      blurRadius: 14,
+                      offset: const Offset(0, 6),
                     ),
                   ],
                 ),
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Container(
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: color,
+                      borderRadius: const BorderRadius.vertical(
+                        top: Radius.circular(AppDecorations.tileRadius),
+                      ),
+                    ),
+                  ),
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      onWeb ? 14 : 16,
+                      onWeb ? 14 : 18,
+                      onWeb ? 14 : 16,
+                      onWeb ? 14 : 16,
+                    ),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Container(
+                          padding: EdgeInsets.all(onWeb ? 10 : 14),
+                          decoration: AppDecorations.iconTile(color),
+                          child: Icon(
+                            icon,
+                            color: color,
+                            size: onWeb ? 26 : r.sp(30, desktop: 34),
+                          ),
+                        ),
+                        SizedBox(height: onWeb ? 10 : 14),
+                        Text(
+                          label,
+                          textAlign: TextAlign.center,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: r.sp(14, desktop: 15),
+                            color: AppColors.primaryDark,
+                            height: 1.3,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
               if (badgeCount != null && badgeCount! > 0)
                 Positioned(
                   top: 10,
                   left: 10,
                   child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                     decoration: BoxDecoration(
-                      color: Colors.red,
+                      color: const Color(0xFFE53935),
                       borderRadius: BorderRadius.circular(20),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.red.withValues(alpha: 0.35),
+                          blurRadius: 8,
+                          offset: const Offset(0, 2),
+                        ),
+                      ],
                     ),
                     child: Text(
-                      '$badgeCount',
+                      badgeCount! > 9 ? '9+' : '$badgeCount',
                       style: const TextStyle(
                         color: Colors.white,
-                        fontSize: 12,
+                        fontSize: 11,
                         fontWeight: FontWeight.bold,
                       ),
                     ),
@@ -470,24 +579,33 @@ class RoleLoadingOverlay extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      color: Colors.black.withValues(alpha: 0.45),
+      color: Colors.black.withValues(alpha: 0.4),
       child: Center(
-        child: Card(
-          elevation: 8,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const CircularProgressIndicator(color: AppColors.primary),
-                const SizedBox(height: 16),
-                Text(
-                  message,
-                  style: const TextStyle(fontWeight: FontWeight.w600),
+        child: Container(
+          margin: const EdgeInsets.symmetric(horizontal: 40),
+          padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 26),
+          decoration: AppDecorations.surfaceCard(accent: AppColors.primary),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const SizedBox(
+                width: 36,
+                height: 36,
+                child: CircularProgressIndicator(
+                  color: AppColors.primary,
+                  strokeWidth: 3,
                 ),
-              ],
-            ),
+              ),
+              const SizedBox(height: 16),
+              Text(
+                message,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.primaryDark,
+                ),
+              ),
+            ],
           ),
         ),
       ),

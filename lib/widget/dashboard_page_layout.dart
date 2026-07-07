@@ -15,61 +15,86 @@ class DashboardStatsStrip extends StatelessWidget {
   Widget build(BuildContext context) {
     final r = context.responsive;
     final items = [
-      (stats.branchCount > 0 ? '${stats.branchCount}' : '18', 'فرعًا'),
-      (stats.studentCount > 0 ? '${stats.studentCount}' : '1500+', 'طالب وطالبة'),
-      (stats.huffazCount > 0 ? '${stats.huffazCount}' : '—', 'حافظ/حافظة'),
+      (Icons.location_city_rounded, '${stats.branchCount}', 'فرعًا', AppColors.primary),
+      (Icons.school_rounded, '${stats.studentCount}', 'طالب وطالبة', const Color(0xFF29B6F6)),
+      (Icons.auto_stories_rounded, '${stats.huffazCount}', 'حافظ/حافظة', const Color(0xFFFFB300)),
     ];
 
-    return Container(
-      padding: EdgeInsets.symmetric(
-        horizontal: r.sp(12, desktop: 16),
-        vertical: r.sp(14, desktop: 18),
-      ),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.grey.shade200),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.04),
-            blurRadius: 12,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: r.horizontalPadding),
       child: Row(
         children: [
           for (var i = 0; i < items.length; i++) ...[
-            if (i > 0)
-              Container(
-                width: 1,
-                height: 40,
-                color: Colors.grey.shade200,
-              ),
+            if (i > 0) const SizedBox(width: 10),
             Expanded(
-              child: Column(
-                children: [
-                  Text(
-                    items[i].$1,
-                    style: TextStyle(
-                      fontSize: r.sp(22, desktop: 26),
-                      fontWeight: FontWeight.bold,
-                      color: AppColors.primaryDark,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    items[i].$2,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: r.sp(12, desktop: 13),
-                      color: Colors.grey.shade600,
-                    ),
-                  ),
-                ],
+              child: _StatCard(
+                icon: items[i].$1,
+                value: items[i].$2,
+                label: items[i].$3,
+                color: items[i].$4,
+                compact: r.isPhone,
               ),
             ),
           ],
+        ],
+      ),
+    );
+  }
+}
+
+class _StatCard extends StatelessWidget {
+  final IconData icon;
+  final String value;
+  final String label;
+  final Color color;
+  final bool compact;
+
+  const _StatCard({
+    required this.icon,
+    required this.value,
+    required this.label,
+    required this.color,
+    this.compact = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final r = context.responsive;
+    return Container(
+      padding: EdgeInsets.symmetric(
+        horizontal: r.sp(10, desktop: 14),
+        vertical: r.sp(14, desktop: 18),
+      ),
+      decoration: AppDecorations.surfaceCard(accent: color),
+      child: Column(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: AppDecorations.iconTile(color, radius: 12),
+            child: Icon(icon, color: color, size: compact ? 22 : 24),
+          ),
+          SizedBox(height: compact ? 8 : 10),
+          Text(
+            value,
+            style: TextStyle(
+              fontSize: r.sp(22, desktop: 28),
+              fontWeight: FontWeight.w800,
+              color: AppColors.primaryDark,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            label,
+            textAlign: TextAlign.center,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: r.sp(11, desktop: 13),
+              color: AppColors.textMuted,
+              fontWeight: FontWeight.w600,
+              height: 1.25,
+            ),
+          ),
         ],
       ),
     );

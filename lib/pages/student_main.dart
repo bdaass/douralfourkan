@@ -377,12 +377,13 @@ class StudentPageState extends State<StudentPage> {
                               isRecapSyncing: false,
                               lastUpdateText: lastUpdateString,
                             ),
-                            const StudentSectionTitle(
+                            const RoleSectionTitle(
                               title: 'خدماتي',
-                              subtitle: 'اسحب للأسفل للتحديث · اختر ما تريد متابعته',
+                              subtitle: 'اختر ما تريد متابعته',
+                              icon: Icons.dashboard_customize_rounded,
                             ),
                             Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 16),
+                              padding: const EdgeInsets.fromLTRB(16, 0, 16, 32),
                               child: LayoutBuilder(
                                 builder: (context, constraints) {
                                   final crossAxisCount =
@@ -401,9 +402,9 @@ class StudentPageState extends State<StudentPage> {
                                             physics:
                                                 const NeverScrollableScrollPhysics(),
                                             crossAxisCount: crossAxisCount,
-                                            mainAxisSpacing: 12,
-                                            crossAxisSpacing: 12,
-                                            childAspectRatio: 0.92,
+                                            mainAxisSpacing: 14,
+                                            crossAxisSpacing: 14,
+                                            childAspectRatio: 0.88,
                                             children: [
                                               RoleActionTile(
                                                 icon: Icons.menu_book_rounded,

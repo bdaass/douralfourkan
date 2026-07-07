@@ -407,13 +407,23 @@ class _TeacherPageState extends State<TeacherPage> {
     showDialog(
       context: context,
       builder: (BuildContext dialogContext) {
-        final selectedFlags = List<bool>.filled(studentsNames.length, false);
-        bool selectAll = false;
         DateTime selectedDate = DateTime.now();
+        var selectedFlags =
+            attendanceFlagsForDate(_teacher.studentsList, selectedDate);
+        var selectAll =
+            selectedFlags.isNotEmpty && selectedFlags.every((flag) => flag);
 
         return StatefulBuilder(
           builder: (context, setDialogState) {
+            final hasExisting = attendanceHasRecordsForDate(
+              _teacher.studentsList,
+              selectedDate,
+            );
+
             return AlertDialog(
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(20),
+              ),
               title: const Text('تسجيل الحضور', textAlign: TextAlign.center),
               content: SingleChildScrollView(
                 child: Column(
@@ -421,10 +431,20 @@ class _TeacherPageState extends State<TeacherPage> {
                   children: [
                     ListTile(
                       contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.calendar_today_rounded),
+                      leading: Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: AppDecorations.iconTile(AppColors.primary),
+                        child: const Icon(
+                          Icons.calendar_today_rounded,
+                          color: AppColors.primary,
+                          size: 20,
+                        ),
+                      ),
                       title: Text(
                         'التاريخ: ${selectedDate.year}-${selectedDate.month}-${selectedDate.day}',
+                        style: const TextStyle(fontWeight: FontWeight.w600),
                       ),
+                      trailing: const Icon(Icons.edit_calendar_outlined),
                       onTap: () async {
                         final picked = await showDatePicker(
                           context: context,
@@ -433,11 +453,51 @@ class _TeacherPageState extends State<TeacherPage> {
                           lastDate: DateTime(2100),
                         );
                         if (picked != null) {
-                          setDialogState(() => selectedDate = picked);
+                          setDialogState(() {
+                            selectedDate = picked;
+                            selectedFlags = attendanceFlagsForDate(
+                              _teacher.studentsList,
+                              selectedDate,
+                            );
+                            selectAll = selectedFlags.isNotEmpty &&
+                                selectedFlags.every((flag) => flag);
+                          });
                         }
                       },
                     ),
-                    const Divider(),
+                    if (hasExisting) ...[
+                      const SizedBox(height: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 10,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppColors.warningBanner,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: Colors.orange.withValues(alpha: 0.35),
+                          ),
+                        ),
+                        child: const Row(
+                          children: [
+                            Icon(Icons.info_outline, color: Color(0xFFE65100)),
+                            SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                'يوجد تسجيل سابق لهذا التاريخ — سيتم استبداله',
+                                style: TextStyle(
+                                  color: Color(0xFFE65100),
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                    const Divider(height: 24),
                     CheckboxListTile(
                       contentPadding: EdgeInsets.zero,
                       title: const Text('اختر الكل'),
@@ -476,7 +536,7 @@ class _TeacherPageState extends State<TeacherPage> {
                   child: const Text('إلغاء'),
                 ),
                 FilledButton(
-                  onPressed: () {
+                  onPressed: () async {
                     final names = <String>[];
                     for (var i = 0; i < selectedFlags.length; i++) {
                       if (selectedFlags[i]) names.add(studentsNames[i]);
@@ -485,8 +545,8 @@ class _TeacherPageState extends State<TeacherPage> {
                       showToast('يرجى اختيار الطلاب أولاً');
                       return;
                     }
-                    processAttendance(_teacher, names, selectedDate);
                     Navigator.of(dialogContext).pop();
+                    await processAttendance(_teacher, names, selectedDate);
                   },
                   child: const Text('تأكيد'),
                 ),
@@ -790,7 +850,7 @@ class _TeacherPageState extends State<TeacherPage> {
         body: Directionality(
           textDirection: TextDirection.rtl,
           child: Scaffold(
-            backgroundColor: AppColors.background,
+            backgroundColor: WebLayout.pageBackground(context),
             body: Stack(
               children: [
                 Column(
@@ -840,103 +900,115 @@ class _TeacherPageState extends State<TeacherPage> {
     );
   }
 
-
-
-void processAttendance(Teacher teacher, List<String> selectedStudents, DateTime date) async {
-  final firestore.FirebaseFirestore firestore1 = firestore.FirebaseFirestore.instance;
-  // Check connectivity
-  ConnectivityResult connectivityResult = await Connectivity().checkConnectivity();
+  Future<void> processAttendance(
+    Teacher teacher,
+    List<String> selectedStudents,
+    DateTime date,
+  ) async {
+  final connectivityResult = await Connectivity().checkConnectivity();
   if (connectivityResult == ConnectivityResult.none) {
-    showToast("غير متصل بالانترنت");
+    showToast('غير متصل بالانترنت');
     return;
   }
-  // Loop through all students in the teacher's studentsList
-  for (Student student in teacher.studentsList) {
-    final Map<String, dynamic> studentInfo = student.studentInfo;
 
-    // Ensure required fields exist
-    if (studentInfo.containsKey('studentName') &&
-        studentInfo.containsKey('sectionName') &&
-        studentInfo.containsKey('studentID')) {
-      final String studentName = studentInfo['studentName'];
-      final String sectionName = studentInfo['sectionName']; // Trim spaces
-      final String studentID = studentInfo['studentID'];
+  final year = date.year.toString();
+  final monthDay = '${date.day}-${date.month}';
+  final sqliteBatch = <Map<String, dynamic>>[];
 
-      // Check if the student is in the selected list for attendance
-      bool isPresent = selectedStudents.contains(studentName);
+  if (navigatorKey.currentContext != null) {
+    unawaited(AppDialogs.showLoading(
+      navigatorKey.currentContext!,
+      message: 'جاري تسجيل الحضور...',
+    ));
+  }
 
-      // Construct Firestore path for the year document (trim spaces from all parts of the path)
-      String path = "branches/$globalcurrentuserbranch/sections/$sectionName/students/$studentID/attendance";
-
-      // Validate the constructed path
-      if (path.isNotEmpty && !path.contains('//')) {
-        try {
-              String year = date.year.toString();
-              String monthDay = "${date.day}-${date.month}"; // Format month-day as "MM-DD"
-
-              // Construct the Firestore path
-              String path = "branches/$globalcurrentuserbranch/sections/$sectionName/students/$studentID/attendance/$year";
-              final attendanceDocRef = firestore1.doc(path);
-              try {
-                await attendanceDocRef.set({
-                  monthDay: isPresent,
-                }, firestore.SetOptions(merge: true));
-              } catch (e) {
-                showToast("Failed to update attendance for $studentName: $e");
-              }
-
-              final yearMap = student.studentAttendances.putIfAbsent(
-                year,
-                () => <String, dynamic>{},
-              ) as Map<String, dynamic>;
-              yearMap[monthDay] = isPresent;
-
-              firestore.DocumentReference recapDocRef = firestore1
-                .collection("branches")
-                .doc(globalcurrentuserbranch)
-                .collection("sections")
-                .doc(sectionName)
-                .collection("students")
-                .doc(studentID)
-                .collection("recap")
-                .doc(year);
-
-              await updateAttendanceRecap(
-                recapDocRef,
-                date.month,
-                isPresent,
-                attendanceYearDocRef: attendanceDocRef,
-              );
-              
-        } catch (e) {
-          showToast("Failed to update attendance for $studentName: $e");
-        }
-      } else {
-        showToast("Invalid path for student $studentName: $path");
+  try {
+    for (final student in teacher.studentsList) {
+      final studentInfo = student.studentInfo;
+      if (!studentInfo.containsKey('studentName') ||
+          !studentInfo.containsKey('sectionName') ||
+          !studentInfo.containsKey('studentID')) {
+        continue;
       }
-    } else {
-      showToast("Student info is incomplete for: $studentInfo");
+
+      final studentName = studentInfo['studentName']?.toString() ?? '';
+      final sectionName = studentInfo['sectionName']?.toString() ?? '';
+      final studentID = studentInfo['studentID']?.toString() ?? '';
+      if (sectionName.isEmpty || studentID.isEmpty) continue;
+
+      final isPresent = selectedStudents.contains(studentName);
+      final path =
+          'branches/$globalcurrentuserbranch/sections/$sectionName/students/$studentID/attendance/$year';
+
+      try {
+        final attendanceDocRef = firestore1.doc(path);
+        await attendanceDocRef.set(
+          {monthDay: isPresent},
+          firestore.SetOptions(merge: true),
+        );
+
+        final yearMap = student.studentAttendances.putIfAbsent(
+          year,
+          () => <String, dynamic>{},
+        ) as Map<String, dynamic>;
+        yearMap[monthDay] = isPresent;
+        patchStudentRecapFromAttendance(student, date.year, date.month, yearMap);
+
+        final recapDocRef = firestore1
+            .collection('branches')
+            .doc(globalcurrentuserbranch)
+            .collection('sections')
+            .doc(sectionName)
+            .collection('students')
+            .doc(studentID)
+            .collection('recap')
+            .doc(year);
+
+        await updateAttendanceRecap(
+          recapDocRef,
+          date.month,
+          isPresent,
+          attendanceYearDocRef: attendanceDocRef,
+        );
+
+        if (!kIsWeb) {
+          final attendanceId = '$year-$monthDay';
+          sqliteBatch.add({
+            'attendanceID': '$attendanceId-$studentID',
+            'studentID': studentID,
+            'date': attendanceId,
+            'attendanceText': isPresent.toString(),
+          });
+        }
+      } catch (e) {
+        showToast('فشل تحديث حضور $studentName: $e');
+      }
     }
-  
-  }
-  showToast("تم تسجيل الحضور");
 
-  if (mounted) {
-    _cacheTeacherData({
-      'teacherInfo': teacherInfo,
-      'studentsNames': studentsNames,
-      'studentsList': studentsList,
-    });
-    setState(() {
-      _teacher = Teacher(
-        teacherInfo: teacherInfo,
-        studentsNames: studentsNames,
-        studentsList: studentsList,
-      );
-    });
+    if (!kIsWeb && sqliteBatch.isNotEmpty) {
+      await sqlDatabaseHelper.insertAttendanceBulk(sqliteBatch);
+    }
+
+    showToast('تم تسجيل الحضور');
+
+    if (mounted) {
+      _cacheTeacherData({
+        'teacherInfo': teacherInfo,
+        'studentsNames': studentsNames,
+        'studentsList': studentsList,
+      });
+      setState(() {
+        _teacher = Teacher(
+          teacherInfo: teacherInfo,
+          studentsNames: studentsNames,
+          studentsList: studentsList,
+        );
+      });
+    }
+  } finally {
+    if (navigatorKey.currentContext != null) {
+      AppDialogs.hideLoading(navigatorKey.currentContext!);
+    }
+  }
   }
 }
-
-}
-
-

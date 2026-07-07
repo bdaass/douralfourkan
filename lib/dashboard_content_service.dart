@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:cloud_firestore/cloud_firestore.dart' as firestore;
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'common_functions.dart';
 import 'news_image_service.dart';
@@ -28,6 +30,7 @@ class HuffazEntry {
   }
 
   Map<String, dynamic> toMap() => {
+        if (id != null) 'id': id,
         'name': name,
         'year': year,
         'branch': branch,
@@ -85,6 +88,7 @@ class NewsItem {
   }
 
   Map<String, dynamic> toMap() => {
+        if (id != null) 'id': id,
         'title': title,
         'body': body,
         'date': date,
@@ -146,6 +150,20 @@ class BranchProfile {
     );
   }
 
+  Map<String, dynamic> toMap() => {
+        'name': name,
+        'location': location,
+        'phone': phone,
+        'email': email,
+        'imageAsset': imageAsset,
+        if (imageUrl != null) 'imageUrl': imageUrl,
+        if (storageKey != null) 'storageKey': storageKey,
+        if (description != null) 'description': description,
+        if (mapsUrl != null) 'mapsUrl': mapsUrl,
+        if (cachedStudentCount != null) 'cachedStudentCount': cachedStudentCount,
+        if (cachedTeacherCount != null) 'cachedTeacherCount': cachedTeacherCount,
+      };
+
   Uri get mapsUri {
     final link = mapsUrl?.trim();
     if (link != null && link.isNotEmpty) {
@@ -197,9 +215,23 @@ class DashboardStats {
     this.huffazCount = 0,
   });
 
-  String get branchLabel => '+$branchCount';
-  String get studentLabel => '+$studentCount';
-  String get huffazLabel => '+$huffazCount';
+  String get branchLabel => '$branchCount';
+  String get studentLabel => '$studentCount';
+  String get huffazLabel => '$huffazCount';
+
+  Map<String, dynamic> toMap() => {
+        'branchCount': branchCount,
+        'studentCount': studentCount,
+        'huffazCount': huffazCount,
+      };
+
+  factory DashboardStats.fromMap(Map<String, dynamic> data) {
+    return DashboardStats(
+      branchCount: BranchProfile._asInt(data['branchCount']) ?? 0,
+      studentCount: BranchProfile._asInt(data['studentCount']) ?? 0,
+      huffazCount: BranchProfile._asInt(data['huffazCount']) ?? 0,
+    );
+  }
 }
 
 class BranchStats {
@@ -385,6 +417,65 @@ class DashboardContent {
       stats: stats ?? this.stats,
     );
   }
+
+  Map<String, dynamic> toMap() => {
+        'huffaz': huffaz.map((e) => e.toMap()).toList(),
+        'news': news.map((e) => e.toMap()).toList(),
+        'branches': branches,
+        'branchProfiles': branchProfiles.map(
+          (key, value) => MapEntry(key, value.toMap()),
+        ),
+        'about': about.toMap(),
+        'stats': stats.toMap(),
+      };
+
+  factory DashboardContent.fromMap(Map<String, dynamic> data) {
+    final rawProfiles = data['branchProfiles'];
+    final profiles = <String, BranchProfile>{};
+    if (rawProfiles is Map) {
+      rawProfiles.forEach((key, value) {
+        if (value is Map) {
+          profiles[key.toString()] = BranchProfile.fromMap(
+            key.toString(),
+            Map<String, dynamic>.from(value),
+          );
+        }
+      });
+    }
+
+    return DashboardContent(
+      huffaz: (data['huffaz'] as List? ?? const [])
+          .whereType<Map>()
+          .map(
+            (e) => HuffazEntry.fromMap(
+              Map<String, dynamic>.from(e),
+              id: e['id']?.toString(),
+            ),
+          )
+          .toList(),
+      news: (data['news'] as List? ?? const [])
+          .whereType<Map>()
+          .map(
+            (e) => NewsItem.fromMap(
+              Map<String, dynamic>.from(e),
+              id: e['id']?.toString(),
+            ),
+          )
+          .toList(),
+      branches: (data['branches'] as List? ?? const [])
+          .map((e) => e.toString())
+          .toList(),
+      branchProfiles: profiles,
+      about: data['about'] is Map
+          ? AboutInfo.fromMap(Map<String, dynamic>.from(data['about'] as Map))
+          : defaultAboutInfo,
+      stats: data['stats'] is Map
+          ? DashboardStats.fromMap(
+              Map<String, dynamic>.from(data['stats'] as Map),
+            )
+          : const DashboardStats(),
+    );
+  }
 }
 
 const AboutInfo defaultAboutInfo = AboutInfo(
@@ -412,7 +503,11 @@ const AboutInfo defaultAboutInfo = AboutInfo(
 class DashboardContentService {
   static DashboardContent? _memoryCache;
   static DateTime? _memoryCacheAt;
+  static DateTime? _statsCachedAt;
   static const _memoryCacheTtl = Duration(minutes: 5);
+  static const _contentRefreshCooldown = Duration(minutes: 15);
+  static const _statsCacheTtl = Duration(hours: 24);
+  static const _diskCacheKey = 'dashboard_content_v1';
   static final _cacheUpdates = StreamController<DashboardContent>.broadcast();
 
   static Stream<DashboardContent> get onCacheUpdated => _cacheUpdates.stream;
@@ -422,11 +517,66 @@ class DashboardContentService {
     if (cached != null && !_cacheUpdates.isClosed) {
       _cacheUpdates.add(cached);
     }
+    unawaited(_persistDiskCache());
   }
 
-  static void invalidateCache() {
+  static bool _isContentStale() {
+    if (_memoryCacheAt == null) return true;
+    return DateTime.now().difference(_memoryCacheAt!) >= _contentRefreshCooldown;
+  }
+
+  static bool _isStatsStale() {
+    if (_statsCachedAt == null) return true;
+    return DateTime.now().difference(_statsCachedAt!) >= _statsCacheTtl;
+  }
+
+  static Future<void> _persistDiskCache() async {
+    final cached = _memoryCache;
+    if (cached == null) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final payload = jsonEncode({
+        'savedAt': (_memoryCacheAt ?? DateTime.now()).toIso8601String(),
+        if (_statsCachedAt != null)
+          'statsCachedAt': _statsCachedAt!.toIso8601String(),
+        'content': cached.toMap(),
+      });
+      await prefs.setString(_diskCacheKey, payload);
+    } catch (_) {}
+  }
+
+  static Future<({DashboardContent content, DateTime savedAt, DateTime? statsCachedAt})?>
+      _readDiskCache() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_diskCacheKey);
+      if (raw == null || raw.isEmpty) return null;
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return null;
+      final contentRaw = decoded['content'];
+      if (contentRaw is! Map) return null;
+      final savedAt = DateTime.tryParse(decoded['savedAt']?.toString() ?? '');
+      if (savedAt == null) return null;
+      final statsCachedAt =
+          DateTime.tryParse(decoded['statsCachedAt']?.toString() ?? '');
+      return (
+        content: DashboardContent.fromMap(Map<String, dynamic>.from(contentRaw)),
+        savedAt: savedAt,
+        statsCachedAt: statsCachedAt,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<void> invalidateCache() async {
     _memoryCache = null;
     _memoryCacheAt = null;
+    _statsCachedAt = null;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_diskCacheKey);
+    } catch (_) {}
   }
 
   static bool _sameBranchLists(List<String> a, List<String> b) {
@@ -477,15 +627,32 @@ class DashboardContentService {
       return _memoryCache!;
     }
 
+    if (!forceRefresh) {
+      final disk = await _readDiskCache();
+      if (disk != null) {
+        _memoryCache = disk.content;
+        _memoryCacheAt = disk.savedAt;
+        _statsCachedAt = disk.statsCachedAt;
+        _publishCache();
+        if (_isContentStale() || _isStatsStale()) {
+          unawaited(_loadAndCache(forceStats: _isStatsStale()));
+        }
+        return disk.content;
+      }
+    }
+
     if (!forceRefresh && _memoryCache != null) {
-      unawaited(_loadAndCache());
+      unawaited(_loadAndCache(forceStats: _isStatsStale()));
       return _memoryCache!;
     }
 
-    return _loadAndCache();
+    return _loadAndCache(forceRefresh: forceRefresh, forceStats: true);
   }
 
-  static Future<DashboardContent> _loadAndCache() async {
+  static Future<DashboardContent> _loadAndCache({
+    bool forceRefresh = false,
+    bool forceStats = false,
+  }) async {
     try {
       final branches = await fetchBranchesData();
 
@@ -498,6 +665,7 @@ class DashboardContentService {
 
       final profiles = results[0] as Map<String, BranchProfile>;
       final stats = await _fetchStatsFast(branches, profiles);
+      _statsCachedAt = DateTime.now();
 
       final content = DashboardContent(
         huffaz: results[1] as List<HuffazEntry>,
@@ -512,7 +680,9 @@ class DashboardContentService {
       _memoryCacheAt = DateTime.now();
       _publishCache();
 
-      unawaited(_refreshStatsInBackground(branches, profiles));
+      if (forceStats || forceRefresh || _isStatsStale()) {
+        unawaited(_refreshStatsInBackground(branches, profiles));
+      }
 
       return content;
     } catch (_) {
@@ -539,6 +709,7 @@ class DashboardContentService {
       if (_memoryCache != null) {
         _memoryCache = _memoryCache!.copyWith(stats: stats);
         _memoryCacheAt = DateTime.now();
+        _statsCachedAt = DateTime.now();
         _publishCache();
       }
     } catch (_) {}

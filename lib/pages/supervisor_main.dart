@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import '../app_theme.dart';
@@ -47,11 +46,11 @@ class _SupervisorPageState extends State<SupervisorPage> {
   bool _isLoading = false;
   bool _isRecapSyncing = false;
   Future<void>? _activeRecapSync;
+  Future<void>? _activeServerSync;
 
-    DateTime? lastUpdateTime;
-    Timer? updateTimer;
-    String lastUpdateString = "...";
-    
+  final _lastUpdate = LastUpdateController();
+  late final Stream<List<Map<String, dynamic>>> _pendingRequestsStream;
+
   @override
   void initState() {
     super.initState();
@@ -59,7 +58,9 @@ class _SupervisorPageState extends State<SupervisorPage> {
 
     globalcurrentuserbranch = widget.branch;
     globalcurrentusername = widget.supervisorName;
-    _initializeLastUpdate();
+    _pendingRequestsStream =
+        StudentRequestService.watchPendingRequests(widget.branch);
+    unawaited(_lastUpdate.loadFromPrefs());
     _initializeSupervisorData();
     unawaited(NotificationService.bindUser(
       role: 'supervisor',
@@ -71,8 +72,7 @@ class _SupervisorPageState extends State<SupervisorPage> {
 
   @override
   void dispose() {
-    updateTimer?.cancel(); // Stop the timer when the screen is destroyed
-
+    _lastUpdate.dispose();
     super.dispose();
   }
 
@@ -121,7 +121,7 @@ class _SupervisorPageState extends State<SupervisorPage> {
       setState(() => _isLoading = true);
 
       supervisorInformation = await downloadSupervisorDatabase(
-        mode: SupervisorSyncMode.light,
+        mode: SupervisorSyncMode.full,
         showCompletionToast: false,
       );
 
@@ -143,7 +143,7 @@ class _SupervisorPageState extends State<SupervisorPage> {
         );
         _isLoading = false;
       });
-      await _refreshAndRestartTimer();
+      await _lastUpdate.markSynced();
     } catch (e) {
       showToast('خطأ في تحديث البيانات: $e');
     } finally {
@@ -231,49 +231,28 @@ class _SupervisorPageState extends State<SupervisorPage> {
     bool refreshRosterOnReturn = false,
   }) async {
     if (!mounted) return;
-    showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (ctx) => const Directionality(
-        textDirection: TextDirection.rtl,
-        child: Center(
-          child: Card(
-            child: Padding(
-              padding: EdgeInsets.all(24),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  CircularProgressIndicator(color: AppColors.primary),
-                  SizedBox(height: 16),
-                  Text('جاري تحميل بيانات الختم...'),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
+    unawaited(AppDialogs.showLoading(context, message: 'جاري تحميل بيانات الختم...'));
     try {
       await _ensureRecapSynced();
       if (!mounted) return;
       final supervisor = _supervisorFromCacheOrState();
-      Navigator.of(context).pop();
+      AppDialogs.hideLoading(context);
       if (!mounted) return;
       await Navigator.push(
         context,
         MaterialPageRoute(builder: (context) => pageBuilder(supervisor)),
       );
       if (refreshRosterOnReturn && mounted) {
-        await _pullToRefresh();
+        unawaited(_backgroundLightSync(force: true));
       }
     } catch (_) {
-      if (mounted) Navigator.of(context, rootNavigator: true).maybePop();
+      if (mounted) AppDialogs.hideLoading(context);
     }
   }
 
-  Future<void> _backgroundLightSync() async {
+  Future<void> _backgroundLightSync({bool force = false}) async {
     if (_isLoading) return;
-    if (!isSyncStale(lastUpdateTime)) return;
+    if (!force && !isSyncStale(_lastUpdate.lastUpdateTime)) return;
     try {
       if (!await hasNetworkConnection()) return;
       final supervisorInformation = await downloadSupervisorDatabase(
@@ -281,6 +260,7 @@ class _SupervisorPageState extends State<SupervisorPage> {
         existingTeachers: _supervisor.teachersList,
         clearLocal: false,
         showCompletionToast: false,
+        refreshRecap: force || isSyncStale(_lastUpdate.lastUpdateTime),
       );
       SupervisorSessionCache.write(
         widget.branch,
@@ -296,7 +276,7 @@ class _SupervisorPageState extends State<SupervisorPage> {
           supervisorInfo: supervisorInformation['supervisorInfo'],
         );
       });
-      await _refreshAndRestartTimer();
+      await _lastUpdate.markSynced();
     } catch (_) {}
   }
 
@@ -315,7 +295,7 @@ class _SupervisorPageState extends State<SupervisorPage> {
     });
   }
 
-  /// Pull: always fetch fresh roster from the server.
+  /// Pull: roster + recap in one pass (no duplicate supervisor fetch).
   Future<void> _pullToRefresh() async {
     if (!await hasNetworkConnection()) {
       showToast('لا يوجد اتصال بالإنترنت');
@@ -323,9 +303,11 @@ class _SupervisorPageState extends State<SupervisorPage> {
     }
     await _syncFromServer(
       showSuccessToast: false,
-      clearLocal: !kIsWeb,
+      clearLocal: false,
       force: true,
+      refreshRecap: true,
     );
+    if (mounted) showToast('تم تحديث البيانات');
   }
 
   Future<void> _syncFromServer({
@@ -333,8 +315,33 @@ class _SupervisorPageState extends State<SupervisorPage> {
     bool showSuccessToast = true,
     bool clearLocal = false,
     bool force = false,
+    bool refreshRecap = false,
   }) async {
+    if (_activeServerSync != null && !force) return _activeServerSync!;
     if (_isLoading && !force) return;
+
+    final syncFuture = _syncFromServerImpl(
+      mode: mode,
+      showSuccessToast: showSuccessToast,
+      clearLocal: clearLocal,
+      refreshRecap: refreshRecap,
+    );
+    _activeServerSync = syncFuture;
+    try {
+      await syncFuture;
+    } finally {
+      if (identical(_activeServerSync, syncFuture)) {
+        _activeServerSync = null;
+      }
+    }
+  }
+
+  Future<void> _syncFromServerImpl({
+    SupervisorSyncMode mode = SupervisorSyncMode.light,
+    bool showSuccessToast = true,
+    bool clearLocal = false,
+    bool refreshRecap = false,
+  }) async {
     setState(() => _isLoading = true);
     try {
       final supervisorInformation = await downloadSupervisorDatabase(
@@ -342,6 +349,7 @@ class _SupervisorPageState extends State<SupervisorPage> {
         existingTeachers: clearLocal ? null : _supervisor.teachersList,
         clearLocal: clearLocal,
         showCompletionToast: showSuccessToast,
+        refreshRecap: refreshRecap,
       );
 
       SupervisorSessionCache.write(
@@ -360,8 +368,7 @@ class _SupervisorPageState extends State<SupervisorPage> {
           supervisorInfo: supervisorInformation['supervisorInfo'],
         );
       });
-      await _refreshAndRestartTimer();
-
+      await _lastUpdate.markSynced();
     } catch (e) {
       showToast('هناك خطأ: $e');
     } finally {
@@ -436,51 +443,6 @@ class _SupervisorPageState extends State<SupervisorPage> {
     }
   }
 
-// LAST update
-  Future<void> _initializeLastUpdate() async {
-    SharedPreferences prefs = await SharedPreferences.getInstance();
-    await prefs.reload(); // Ensure we get the latest value
-
-    String? lastUpdateStr = prefs.getString("lastUpdate");
-    lastUpdateTime = lastUpdateStr != null ? DateTime.tryParse(lastUpdateStr) : DateTime.now();
-
-    setState(() {
-      lastUpdateString = getTimeDifference(lastUpdateTime!);
-    });
-
-    _startTimer();
-  }
-  Future<void> _refreshAndRestartTimer() async {
-
-    SharedPreferences prefs = await SharedPreferences.getInstance();
-    lastUpdateTime = DateTime.now(); // Reset last update to NOW
-    String newTimestamp = lastUpdateTime!.toIso8601String();
-
-    // Save the new timestamp in SharedPreferences
-    await prefs.setString("lastUpdate", newTimestamp);
-    await prefs.reload(); // Ensure it's stored correctly
-
-    setState(() {
-      lastUpdateString = "Now"; // Reset UI immediately
-    });
-
-    _startTimer(); // Restart the timer from 0
-  }
-  void _startTimer() {
-    updateTimer?.cancel(); // Stop any existing timer
-
-    updateTimer = Timer.periodic(Duration(seconds: 1), (timer) {
-      if (!mounted || lastUpdateTime == null) {
-        timer.cancel();
-        return;
-      }
-
-      setState(() {
-        lastUpdateString = getTimeDifference(lastUpdateTime!);
-      });
-    });
-  }
-
   int get _sectionCount => _supervisor.teachersList.length;
 
   int get _studentCount => _supervisor.teachersList.fold<int>(
@@ -550,28 +512,22 @@ class _SupervisorPageState extends State<SupervisorPage> {
                           RoleSyncBar(
                             isLoading: _isLoading,
                             isRecapSyncing: _isRecapSyncing,
-                            lastUpdateText: lastUpdateString,
+                            lastUpdateText: _lastUpdate.lastUpdateText,
+                            lastUpdateController: _lastUpdate,
+                          ),
+                          const RoleSectionTitle(
+                            title: 'الخدمات',
+                            subtitle: 'إحصائيات ومتابعة الفرع',
+                            icon: Icons.grid_view_rounded,
                           ),
                           Padding(
-                            padding: const EdgeInsets.fromLTRB(16, 20, 16, 0),
-                            child: Text(
-                              'الخدمات',
-                              style: TextStyle(
-                                fontSize: 18,
-                                fontWeight: FontWeight.bold,
-                                color: Colors.grey.shade800,
-                              ),
-                            ),
-                          ),
-                          Padding(
-                            padding: const EdgeInsets.all(16),
+                            padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
                             child: LayoutBuilder(
                               builder: (context, constraints) {
                                 final crossAxisCount =
                                     context.responsive.gridColumns;
                                 return StreamBuilder<List<Map<String, dynamic>>>(
-                                  stream: StudentRequestService
-                                      .watchPendingRequests(widget.branch),
+                                  stream: _pendingRequestsStream,
                                   builder: (context, snapshot) {
                                     final pendingCount =
                                         snapshot.data?.length ?? 0;
@@ -580,8 +536,8 @@ class _SupervisorPageState extends State<SupervisorPage> {
                                       physics:
                                           const NeverScrollableScrollPhysics(),
                                       crossAxisCount: crossAxisCount,
-                                      mainAxisSpacing: 12,
-                                      crossAxisSpacing: 12,
+                                      mainAxisSpacing: 14,
+                                      crossAxisSpacing: 14,
                                       childAspectRatio:
                                           context.responsive.isWebsite ? 1.15 : 0.92,
                                       children: [
@@ -639,7 +595,7 @@ class _SupervisorPageState extends State<SupervisorPage> {
                                                 ),
                                               ),
                                             );
-                                            if (mounted) await _pullToRefresh();
+                                            if (mounted) _reloadFromCache();
                                           },
                                         ),
                                         StreamBuilder<int>(

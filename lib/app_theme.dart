@@ -8,16 +8,79 @@ class AppColors {
   static const primary = Color(0xFF009688);
   static const primaryDark = Color(0xFF00796B);
   static const primaryDarker = Color(0xFF004D40);
-  static const background = Color(0xFFF5F7FA);
+  static const primaryLight = Color(0xFF26A69A);
+  static const background = Color(0xFFF0F4F8);
+  static const surface = Color(0xFFFFFFFF);
   static const infoBanner = Color(0xFFE0F2F1);
   static const warningBanner = Color(0xFFFFF3E0);
+  static const textMuted = Color(0xFF64748B);
+}
+
+/// Reusable surfaces for cards, heroes, and stat blocks.
+class AppDecorations {
+  AppDecorations._();
+
+  static const double cardRadius = 20;
+  static const double tileRadius = 18;
+
+  static const LinearGradient heroGradient = LinearGradient(
+    colors: [AppColors.primaryDarker, AppColors.primaryDark, AppColors.primaryLight],
+    begin: Alignment.topRight,
+    end: Alignment.bottomLeft,
+  );
+
+  static BoxDecoration heroCard() => BoxDecoration(
+        gradient: heroGradient,
+        borderRadius: BorderRadius.circular(24),
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.primary.withValues(alpha: 0.28),
+            blurRadius: 24,
+            offset: const Offset(0, 10),
+          ),
+        ],
+      );
+
+  static BoxDecoration surfaceCard({Color? accent}) => BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(cardRadius),
+        border: Border.all(
+          color: accent?.withValues(alpha: 0.18) ?? const Color(0xFFE2E8F0),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.04),
+            blurRadius: 16,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      );
+
+  static BoxDecoration iconTile(Color color, {double radius = 16}) =>
+      BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(radius),
+      );
+
+  static BoxDecoration accentTopBar(Color color) => BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(tileRadius),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+        boxShadow: [
+          BoxShadow(
+            color: color.withValues(alpha: 0.1),
+            blurRadius: 14,
+            offset: const Offset(0, 5),
+          ),
+        ],
+      );
 }
 
 /// Centralized asset paths.
 class AppAssets {
   static const logo = 'assets/logo.png';
   static const gradeIcon = 'assets/gradeicon.png';
-  static const menuLogo = 'assets/logointaige.png';
+  static const menuLogo = 'assets/logo.png';
   static const branchesMap = 'assets/branches_list.jpg';
   static const instituteLogo = 'assets/logo1.png';
 
@@ -188,4 +251,98 @@ class AppTheme {
   }
 
   static ThemeData get light => lightForWidth(390);
+}
+
+/// Shared loading and confirmation dialogs.
+class AppDialogs {
+  AppDialogs._();
+
+  static Future<void> showLoading(
+    BuildContext context, {
+    String message = 'جاري التحميل...',
+  }) {
+    return showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      useRootNavigator: true,
+      builder: (ctx) => PopScope(
+        canPop: false,
+        child: Center(
+          child: Material(
+            color: Colors.transparent,
+            child: Container(
+              margin: const EdgeInsets.symmetric(horizontal: 36),
+              padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
+              decoration: AppDecorations.surfaceCard(accent: AppColors.primary),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const SizedBox(
+                    width: 38,
+                    height: 38,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 3,
+                      color: AppColors.primary,
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                  Text(
+                    message,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: AppColors.primaryDark,
+                      fontWeight: FontWeight.w600,
+                      fontSize: 15,
+                      height: 1.4,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  static void hideLoading(BuildContext context) {
+    Navigator.of(context, rootNavigator: true).maybePop();
+  }
+
+  static Future<bool> confirm(
+    BuildContext context, {
+    required String title,
+    required String message,
+    String confirmLabel = 'تأكيد',
+    String cancelLabel = 'إلغاء',
+    bool destructive = false,
+  }) async {
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: Text(title, textAlign: TextAlign.center),
+        content: Text(
+          message,
+          textAlign: TextAlign.center,
+          style: const TextStyle(height: 1.5),
+        ),
+        actionsAlignment: MainAxisAlignment.spaceEvenly,
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(cancelLabel),
+          ),
+          FilledButton(
+            style: destructive
+                ? FilledButton.styleFrom(backgroundColor: Colors.red.shade700)
+                : null,
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(confirmLabel),
+          ),
+        ],
+      ),
+    );
+    return result ?? false;
+  }
 }

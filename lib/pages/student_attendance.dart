@@ -4,6 +4,7 @@ import '../app_theme.dart';
 import '../common_functions.dart';
 import '../static_classes.dart';
 import '../student_session_cache.dart';
+import '../teacher_session_cache.dart';
 import '../web.dart';
 import 'modify_password.dart';
 import '../widget/student_page_layout.dart';
@@ -83,44 +84,81 @@ class _AttendancePageState extends State<AttendancePage> {
   }
 
   Future<void> _pullRefresh() async {
-    if (globalcurrentusertype != 'student') return;
     try {
-      final section = student.studentInfo['sectionName']?.toString() ?? '';
-      if (section.isEmpty) return;
+      if (globalcurrentusertype == 'student') {
+        final section = student.studentInfo['sectionName']?.toString() ?? '';
+        if (section.isEmpty) return;
 
-      final info = await downloadStudentDatabase(
-        section: section,
-        studentName: widget.studentName,
-        studentId: student.studentInfo['studentID']?.toString(),
-        mode: StudentSyncMode.light,
-        clearLocal: false,
-        existingParts: student.studentParts,
-      );
-
-      if (!mounted) return;
-      setState(() {
-        student = Student(
-          studentInfo: Map<String, dynamic>.from(
-            info['studentInfo'] ?? student.studentInfo,
-          ),
-          studentParts: student.studentParts,
-          studentAttendances: Map<String, dynamic>.from(
-            info['studentAttendances'] ?? {},
-          ),
-          studentHomeworks: student.studentHomeworks,
-          studentRecap: student.studentRecap,
+        final info = await downloadStudentDatabase(
+          section: section,
+          studentName: widget.studentName,
+          studentId: student.studentInfo['studentID']?.toString(),
+          mode: StudentSyncMode.light,
+          clearLocal: false,
+          existingParts: student.studentParts,
         );
-        final years = _sortedYears();
-        if (years.isNotEmpty &&
-            (_selectedYear == null || !years.contains(_selectedYear))) {
-          _selectedYear = years.first;
-        }
-      });
-      StudentSessionCache.patchFromStudent(
-        globalcurrentuserbranch,
-        widget.studentName,
-        student,
-      );
+
+        if (!mounted) return;
+        setState(() {
+          student = Student(
+            studentInfo: Map<String, dynamic>.from(
+              info['studentInfo'] ?? student.studentInfo,
+            ),
+            studentParts: student.studentParts,
+            studentAttendances: Map<String, dynamic>.from(
+              info['studentAttendances'] ?? {},
+            ),
+            studentHomeworks: student.studentHomeworks,
+            studentRecap: student.studentRecap,
+          );
+          final years = _sortedYears();
+          if (years.isNotEmpty &&
+              (_selectedYear == null || !years.contains(_selectedYear))) {
+            _selectedYear = years.first;
+          }
+        });
+        StudentSessionCache.patchFromStudent(
+          globalcurrentuserbranch,
+          widget.studentName,
+          student,
+        );
+        return;
+      }
+
+      if (globalcurrentusertype == 'teacher') {
+        final studentId = student.studentInfo['studentID']?.toString() ?? '';
+        final section = student.studentInfo['sectionName']?.toString() ?? '';
+        if (studentId.isEmpty || section.isEmpty) return;
+
+        final attendances = await fetchAndSaveAttendances(
+          studentID: studentId,
+          sectionName: section,
+        );
+
+        if (!mounted) return;
+        setState(() {
+          student = Student(
+            studentInfo: student.studentInfo,
+            studentParts: student.studentParts,
+            studentAttendances: attendances,
+            studentHomeworks: student.studentHomeworks,
+            studentRecap: student.studentRecap,
+          );
+          final years = _sortedYears();
+          if (years.isNotEmpty &&
+              (_selectedYear == null || !years.contains(_selectedYear))) {
+            _selectedYear = years.first;
+          }
+        });
+
+        final teacherName =
+            student.studentInfo['teacherName']?.toString() ?? globalcurrentusername;
+        TeacherSessionCache.patchStudent(
+          globalcurrentuserbranch,
+          teacherName,
+          student,
+        );
+      }
     } catch (e) {
       showToast('تعذّر تحديث الحضور');
     }

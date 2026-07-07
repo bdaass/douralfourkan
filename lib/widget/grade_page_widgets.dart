@@ -568,6 +568,7 @@ class _StudyTimelineDisplayState extends State<StudyTimelineDisplay> {
           if (study.isEmpty) continue;
           final dateWithPrefix = study;
           final isPending = GradeOfflineSync.isPendingEntry(dateWithPrefix);
+          if (!_isTeacher && isPending) continue;
           final normalized = GradeOfflineSync.fromPendingEntry(dateWithPrefix);
           final isNew = normalized.startsWith('N-');
           final studyDate = normalized.replaceFirst(RegExp(r'^[NR]-'), '');
@@ -754,8 +755,10 @@ class _StudyTimelineDisplayState extends State<StudyTimelineDisplay> {
           children: [
             _legendItem(const Color(0xFF3949AB), 'جديد'),
             _legendItem(const Color(0xFF43A047), 'مراجعة'),
-            _legendItem(GradeColors.pendingNew, 'جديد (محلي)'),
-            _legendItem(GradeColors.pendingRevision, 'مراجعة (محلي)'),
+            if (_isTeacher) ...[
+              _legendItem(GradeColors.pendingNew, 'جديد (محلي)'),
+              _legendItem(GradeColors.pendingRevision, 'مراجعة (محلي)'),
+            ],
           ],
         ),
         if (_isTeacher) ...[

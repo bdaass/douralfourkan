@@ -145,59 +145,73 @@ class _DashboardNewsSectionState extends State<DashboardNewsSection> {
             aspectRatio: _slideAspectRatio,
             child: Stack(
               alignment: Alignment.center,
+              clipBehavior: Clip.none,
               children: [
-                if (r.isWebsite)
-                  IndexedStack(
-                    index: _page,
-                    sizing: StackFit.expand,
-                    children: [
-                      for (final item in items)
-                        SizedBox.expand(
-                          child: _NewsImageSlide(
-                            item: item,
-                            isAdmin: widget.isAdmin,
-                            openImageOnTap: true,
-                            onImageTap: () => _openImage(item),
-                            onDetailTap: () => _openDetail(item),
-                            onEdit: () => _openEditor(item),
-                            onDelete: () => _delete(item),
-                          ),
-                        ),
-                    ],
-                  )
-                else
-                  PageView.builder(
-                    controller: _pageController,
-                    itemCount: items.length,
-                    onPageChanged: (i) => setState(() => _page = i),
-                    itemBuilder: (context, index) {
-                      final item = items[index];
-                      return _NewsImageSlide(
+                PageView.builder(
+                  controller: _pageController,
+                  itemCount: items.length,
+                  onPageChanged: (i) => setState(() => _page = i),
+                  itemBuilder: (context, index) {
+                    final item = items[index];
+                    return Padding(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: items.length > 1 ? (r.isPhone ? 4 : 8) : 0,
+                      ),
+                      child: _NewsImageSlide(
                         item: item,
                         isAdmin: widget.isAdmin,
-                        onImageTap: () => _openDetail(item),
+                        openImageOnTap: r.isWebsite,
+                        onImageTap: () => _openImage(item),
                         onDetailTap: () => _openDetail(item),
                         onEdit: () => _openEditor(item),
                         onDelete: () => _delete(item),
-                      );
-                    },
-                  ),
+                      ),
+                    );
+                  },
+                ),
                 if (items.length > 1) ...[
                   Positioned(
-                    right: r.isPhone ? 6 : 12,
+                    right: 0,
                     child: _CarouselArrow(
                       icon: Icons.chevron_right_rounded,
+                      label: 'السابق',
                       onPressed: _page > 0 ? () => _goToPage(-1) : null,
                       compact: r.isPhone,
                     ),
                   ),
                   Positioned(
-                    left: r.isPhone ? 6 : 12,
+                    left: 0,
                     child: _CarouselArrow(
                       icon: Icons.chevron_left_rounded,
+                      label: 'التالي',
                       onPressed:
                           _page < items.length - 1 ? () => _goToPage(1) : null,
                       compact: r.isPhone,
+                    ),
+                  ),
+                  Positioned(
+                    top: 10,
+                    left: 0,
+                    right: 0,
+                    child: Center(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.45),
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Text(
+                          '${_page + 1} / ${items.length}',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
                     ),
                   ),
                 ],
@@ -208,22 +222,65 @@ class _DashboardNewsSectionState extends State<DashboardNewsSection> {
             SizedBox(height: r.sp(10, desktop: 12)),
             Row(
               mainAxisAlignment: MainAxisAlignment.center,
-              children: List.generate(items.length, (i) {
-                final active = i == _page;
-                return AnimatedContainer(
-                  duration: const Duration(milliseconds: 280),
-                  curve: Curves.easeOutCubic,
-                  margin: const EdgeInsets.symmetric(horizontal: 4),
-                  width: active ? 24 : 7,
-                  height: 7,
-                  decoration: BoxDecoration(
-                    color: active
-                        ? AppColors.primary
-                        : AppColors.primary.withValues(alpha: 0.25),
-                    borderRadius: BorderRadius.circular(7),
+              children: [
+                _CarouselArrow(
+                  icon: Icons.chevron_right_rounded,
+                  label: null,
+                  onPressed: _page > 0 ? () => _goToPage(-1) : null,
+                  compact: true,
+                  outlined: true,
+                ),
+                const SizedBox(width: 8),
+                ...List.generate(items.length.clamp(0, 12), (i) {
+                  final active = i == _page;
+                  return GestureDetector(
+                    onTap: () {
+                      if (i == _page) return;
+                      setState(() => _page = i);
+                      if (_pageController.hasClients) {
+                        _pageController.animateToPage(
+                          i,
+                          duration: const Duration(milliseconds: 320),
+                          curve: Curves.easeOutCubic,
+                        );
+                      }
+                    },
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 280),
+                      curve: Curves.easeOutCubic,
+                      margin: const EdgeInsets.symmetric(horizontal: 3),
+                      width: active ? 22 : 7,
+                      height: 7,
+                      decoration: BoxDecoration(
+                        color: active
+                            ? AppColors.primary
+                            : AppColors.primary.withValues(alpha: 0.25),
+                        borderRadius: BorderRadius.circular(7),
+                      ),
+                    ),
+                  );
+                }),
+                if (items.length > 12)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 4),
+                    child: Text(
+                      '+${items.length - 12}',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: AppColors.textMuted,
+                      ),
+                    ),
                   ),
-                );
-              }),
+                const SizedBox(width: 8),
+                _CarouselArrow(
+                  icon: Icons.chevron_left_rounded,
+                  label: null,
+                  onPressed:
+                      _page < items.length - 1 ? () => _goToPage(1) : null,
+                  compact: true,
+                  outlined: true,
+                ),
+              ],
             ),
           ],
         ],
@@ -441,34 +498,79 @@ class _CarouselArrow extends StatelessWidget {
   final IconData icon;
   final VoidCallback? onPressed;
   final bool compact;
+  final bool outlined;
+  final String? label;
 
   const _CarouselArrow({
     required this.icon,
     this.onPressed,
     this.compact = false,
+    this.outlined = false,
+    this.label,
   });
 
   @override
   Widget build(BuildContext context) {
     final enabled = onPressed != null;
+    final size = compact ? 36.0 : 44.0;
     final iconSize = compact ? 22.0 : 28.0;
-    final padding = compact ? 6.0 : 8.0;
 
-    return Material(
-      color: Colors.black.withValues(alpha: enabled ? 0.45 : 0.2),
-      borderRadius: BorderRadius.circular(24),
+    Widget button = Material(
+      elevation: enabled ? 4 : 0,
+      shadowColor: Colors.black26,
+      color: outlined
+          ? Colors.white
+          : Colors.white.withValues(alpha: enabled ? 0.95 : 0.55),
+      shape: const CircleBorder(),
       child: InkWell(
         onTap: onPressed,
-        borderRadius: BorderRadius.circular(24),
-        child: Padding(
-          padding: EdgeInsets.all(padding),
+        customBorder: const CircleBorder(),
+        child: SizedBox(
+          width: size,
+          height: size,
           child: Icon(
             icon,
-            color: Colors.white.withValues(alpha: enabled ? 1 : 0.5),
+            color: enabled
+                ? (outlined ? AppColors.primaryDark : AppColors.primaryDark)
+                : Colors.grey.shade400,
             size: iconSize,
           ),
         ),
       ),
+    );
+
+    if (!outlined && !compact) {
+      button = Container(
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: enabled ? 0.2 : 0.08),
+              blurRadius: 10,
+              offset: const Offset(0, 3),
+            ),
+          ],
+        ),
+        child: button,
+      );
+    }
+
+    if (label == null) return button;
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        button,
+        const SizedBox(height: 4),
+        Text(
+          label!,
+          style: TextStyle(
+            fontSize: 10,
+            color: enabled ? AppColors.textMuted : Colors.grey.shade400,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ],
     );
   }
 }

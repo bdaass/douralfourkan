@@ -181,6 +181,36 @@ class _TeacherPageState extends State<TeacherPage> {
     setState(() => _applyTeacherData(cached));
   }
 
+  /// Keep grade/recap edits made during this session when a sync finishes.
+  void _mergeSessionGradeDataIntoTeacherInfo(Map<String, dynamic> teacherInformation) {
+    final liveCache = TeacherSessionCache.read(widget.branch, widget.teacherName);
+    if (liveCache == null) return;
+
+    final synced = teacherInformation['studentsList'] as List<Student>?;
+    if (synced == null) return;
+
+    for (var i = 0; i < synced.length; i++) {
+      final studentId = synced[i].studentInfo['studentID']?.toString() ?? '';
+      final cachedStudent = TeacherSessionCache.findStudent(liveCache, studentId);
+      if (cachedStudent == null) continue;
+
+      final hasGradeData = cachedStudent.studentParts.isNotEmpty ||
+          cachedStudent.studentRecap.isNotEmpty;
+      if (!hasGradeData) continue;
+
+      synced[i] = TeacherSessionCache.cloneStudent(Student(
+        studentInfo: synced[i].studentInfo,
+        studentParts: cachedStudent.studentParts,
+        studentAttendances: synced[i].studentAttendances,
+        studentHomeworks: synced[i].studentHomeworks,
+        studentRecap: cachedStudent.studentRecap.isNotEmpty
+            ? cachedStudent.studentRecap
+            : synced[i].studentRecap,
+      ));
+    }
+    teacherInformation['studentsList'] = synced;
+  }
+
   Future<void> _backgroundRosterSync() async {
     if (_isSyncing || _isLoading) return;
     try {
@@ -226,14 +256,24 @@ class _TeacherPageState extends State<TeacherPage> {
         return;
       }
 
+      final cachedStudents = TeacherSessionCache.read(
+        widget.branch,
+        widget.teacherName,
+      );
+      final existingStudents = cachedStudents != null
+          ? List<Student>.from(cachedStudents['studentsList'] ?? [])
+          : studentsList;
+
       final teacherInformation = await downloadTeacherDatabase(
         section: studentSection,
         teacherName: widget.teacherName,
         mode: mode,
-        existingStudents: studentsList,
+        existingStudents: existingStudents,
         clearLocal: false,
         showCompletionToast: showSuccessToast,
       );
+
+      _mergeSessionGradeDataIntoTeacherInfo(teacherInformation);
 
       if (!mounted) return;
       _cacheTeacherData(teacherInformation);
@@ -313,6 +353,14 @@ class _TeacherPageState extends State<TeacherPage> {
 
   Student? _findSelectedStudent() {
     if (selectedStudent == null || selectedStudent == 'اختر طالبًا') return null;
+    final cached = TeacherSessionCache.read(widget.branch, widget.teacherName);
+    if (cached != null) {
+      for (final student in cached['studentsList'] as List<Student>? ?? []) {
+        if (student.studentInfo['studentName'] == selectedStudent) {
+          return student;
+        }
+      }
+    }
     for (final student in _teacher.studentsList) {
       if (student.studentInfo['studentName'] == selectedStudent) return student;
     }
@@ -453,13 +501,13 @@ class _TeacherPageState extends State<TeacherPage> {
             icon: Icons.menu_book_rounded,
             label: 'الحفظ',
             color: const Color(0xFF1976D2),
-            onPressed: () {
+            onPressed: () async {
               final student = _findSelectedStudent();
               if (student == null || student.studentInfo.isEmpty) {
                 showToast('اختر طالبًا أولاً');
                 return;
               }
-              Navigator.push(
+              final result = await Navigator.push(
                 context,
                 MaterialPageRoute(
                   builder: (context) => GradesPage(
@@ -470,6 +518,15 @@ class _TeacherPageState extends State<TeacherPage> {
                   ),
                 ),
               );
+              if (!mounted) return;
+              if (result is Student) {
+                TeacherSessionCache.patchStudent(
+                  widget.branch,
+                  widget.teacherName,
+                  result,
+                );
+              }
+              _reloadFromCache();
             },
           ),
         ),

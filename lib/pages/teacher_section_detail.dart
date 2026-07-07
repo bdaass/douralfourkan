@@ -36,8 +36,26 @@ class _TeacherSectionDetailPageState extends State<TeacherSectionDetailPage> {
   @override
   void initState() {
     super.initState();
-    _teacher = widget.teacher;
+    _teacher = _teacherFromCache() ?? widget.teacher;
     WidgetsBinding.instance.addPostFrameCallback((_) => _loadSectionData());
+  }
+
+  Teacher? _teacherFromCache() {
+    final cached = TeacherSessionCache.read(widget.branch, widget.teacherName);
+    if (cached == null) return null;
+    return Teacher(
+      teacherInfo: Map<String, dynamic>.from(cached['teacherInfo'] ?? {}),
+      studentsNames: List<String>.from(cached['studentsNames'] ?? []),
+      studentsList: List<Student>.from(cached['studentsList'] ?? []),
+    );
+  }
+
+  List<Student> _existingStudentsForSync() {
+    final cached = TeacherSessionCache.read(widget.branch, widget.teacherName);
+    if (cached != null) {
+      return List<Student>.from(cached['studentsList'] ?? []);
+    }
+    return _teacher.studentsList;
   }
 
   Future<void> _loadSectionData() async {
@@ -66,7 +84,7 @@ class _TeacherSectionDetailPageState extends State<TeacherSectionDetailPage> {
         section: widget.section,
         teacherName: widget.teacherName,
         mode: TeacherSyncMode.full,
-        existingStudents: widget.teacher.studentsList,
+        existingStudents: _existingStudentsForSync(),
         clearLocal: false,
         showCompletionToast: false,
       );

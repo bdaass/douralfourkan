@@ -1333,244 +1333,7 @@ Map<String, Map<String, Map<String, double>>> getGroupedCounts(Map<String, dynam
 //ٍ end grade history
 
 
-//ٍ grade timeline
-  Widget buildStudytimelineDisplay(
-    Map<String, dynamic> studentParts,
-    String branch,
-    String section,
-    String studentID,
-    context,
-    teacherName,
-    studentName,
-    String userType, {
-    Future<void> Function(Map<String, dynamic> change)? onGradesChanged,
-  }) {
-  if (studentParts.isEmpty) {
-    return Column(
-      children: [
-        Text(
-          'لا توجد بيانات متاحة',
-          style: TextStyle(fontSize: 16.0, color: Colors.black),
-          textDirection: TextDirection.rtl,
-        ),
-      ],
-    );
-  }
-
-  AMMAItem ammaItem = AMMAItem();
-  TABARAKItem tabarakItem = TABARAKItem();
-
-  List<Map<String, dynamic>> rowData = [];
-
-  studentParts.forEach((partKey, partValue) {
-    var partID = partValue['partID'].toString();
-    bool isAmmaOrTabarak = partID == "AMMA" || partID == "TABARAK";
-
-    if (partID == "AMMA") partID = "عم";
-    if (partID == "TABARAK") partID = "تبارك";
-
-    var pages = partValue['pages'] as Map<String, dynamic>;
-
-    pages.forEach((pageKey, pageValue) {
-      var pageNumber = isAmmaOrTabarak ? pageKey : (pageValue['pagenumber'] ?? pageKey).toString();
-      var toAya = int.tryParse(pageValue['toAya']?.toString() ?? '') ?? -1;
-      var pageCount = pageValue['pagenumber']?.toString() ?? '';
-      var studyHistoryRaw = pageValue['studyHistory'];
-
-      if (isAmmaOrTabarak) {
-        List<String> items = partID == "عم" ? ammaItem.items : tabarakItem.items;
-        bool isMaxAya = items.any((item) {
-          var parts = item.split('-');
-          return parts.length > 1 && parts[1] == toAya.toString() && parts[0] == pageNumber;
-        });
-        if (!isMaxAya) return;
-      }
-
-      List<String> studyHistory = [];
-      if (studyHistoryRaw is String) {
-      studyHistory = studyHistoryRaw.split(',').map((item) => item.trim()).toList();
-        } else if (studyHistoryRaw is List) {
-        studyHistory = List<String>.from(studyHistoryRaw);
-      }
-
-      for (var study in studyHistory) {
-        String studyDate = study.replaceAll(RegExp(r'^[NR]-'), '');
-        Color textColor = study.startsWith("N-")
-            ? const Color.fromARGB(255, 28, 12, 172)
-            : const Color.fromARGB(255, 57, 207, 132);
-
-        rowData.add({
-          'partID': partID,
-          'pageNumber': pageNumber,
-          'studyDate': studyDate,
-          'textColor': textColor,
-          'pageCount' : pageCount,
-        });
-      }
-    });
-  });
-
-  rowData.sort((a, b) => b['studyDate'].compareTo(a['studyDate']));
-
-
-  void onDelete(Map<String, dynamic> data, BuildContext context, String teacherName, String studentName) async {
-    String status = data['textColor'] == const Color.fromARGB(255, 28, 12, 172) ? "New" : "Revision";
-
-    // Afficher la boîte de dialogue de confirmation
-  bool? confirmDelete = await showDialog<bool>(
-      context: context,
-      builder: (BuildContext dialogContext) {
-        return AlertDialog(
-          title: const Text("تأكيد الحذف"),
-          content: const Text("هل أنت متأكد أنك تريد حذف هذه الصفحة؟ لا يمكن التراجع عن هذا الإجراء."),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(false), // Cancel
-              child: const Text("إلغاء"),
-            ),
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(true), // Confirm
-              child: const Text("حذف", style: TextStyle(color: Colors.red)),
-            ),
-          ],
-        );
-      },
-    );
-
-
-    if (confirmDelete == true) {
-    
-      await detetePage(
-        branch,
-        section,
-        studentID,
-        data['partID'] == "عم" ? "AMMA" : data['partID'] == "تبارك" ? "TABARAK" : data['partID'],
-        data['pageNumber'],
-        status,
-        data['studyDate'],
-        data['pageCount'],
-        context,
-        teacherName,
-        studentName,
-        userType,
-        onGradesChanged: onGradesChanged,
-      );
-  
-    }
-  }
-  List<TableRow> rows = rowData.map((data) {
-    return TableRow(
-      children: [
-        // If the user is a teacher, we show the delete button in the first column
-        if (userType == "teacher")
-          _buildCenteredCell(
-            IconButton(
-              icon: Icon(Icons.delete, color: Colors.red),
-              onPressed: () => onDelete(data, context, teacherName, studentName),
-            ),
-          ),
-        // The rest of the columns will always be displayed for both teachers and non-teachers
-        _buildCenteredCell(Text(data['partID'], style: TextStyle(color: data['textColor']))),
-        _buildCenteredCell(Text(data['pageNumber'], style: TextStyle(color: data['textColor']))),
-        _buildCenteredCell(Text(data['studyDate'], style: TextStyle(color: data['textColor']))),
-      ],
-    );
-  }).toList();
-
-
-  return Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Wrap(
-        spacing: 8,
-        children: [
-          buildLegendItem(const Color(0xFF3949AB), 'جديد'),
-          buildLegendItem(const Color(0xFF43A047), 'مراجعة'),
-        ],
-      ),
-      const SizedBox(height: 12),
-      Container(
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: Colors.grey.shade200),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withOpacity(0.04),
-              blurRadius: 8,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: Table(
-        border: TableBorder(
-          horizontalInside: BorderSide(color: Colors.grey.shade200),
-          verticalInside: BorderSide(color: Colors.grey.shade100),
-        ),
-        columnWidths: userType == "teacher"
-          ? {
-              0: const FixedColumnWidth(48.0),
-              1: const FlexColumnWidth(),
-              2: const FlexColumnWidth(),
-              3: const FlexColumnWidth(),
-            }
-          : {
-              0: const FlexColumnWidth(),
-              1: const FlexColumnWidth(),
-              2: const FlexColumnWidth(),
-            },
-        children: [
-          TableRow(
-            decoration: BoxDecoration(color: AppColors.primary.withOpacity(0.08)),
-            children: [
-              if (userType == "teacher")
-              _buildCenteredCell(SizedBox()),
-              _buildCenteredCell(Text('الجزء', style: TextStyle(fontWeight: FontWeight.bold, color: AppColors.primaryDark))),
-              _buildCenteredCell(Text('الصفحة', style: TextStyle(fontWeight: FontWeight.bold, color: AppColors.primaryDark))),
-              _buildCenteredCell(Text('التاريخ', style: TextStyle(fontWeight: FontWeight.bold, color: AppColors.primaryDark))),
-            ],
-          ),
-          ...rows,
-        ],
-      ),
-      ),
-    ],
-  );
-}
-
-  Widget buildLegendItem(Color color, String label) {
-  return Container(
-    margin: const EdgeInsets.only(left: 8),
-    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-    decoration: BoxDecoration(
-      color: color.withOpacity(0.12),
-      borderRadius: BorderRadius.circular(20),
-      border: Border.all(color: color.withOpacity(0.35)),
-    ),
-    child: Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          width: 10,
-          height: 10,
-          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-        ),
-        const SizedBox(width: 6),
-        Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500)),
-      ],
-    ),
-  );
-}
-  Widget _buildCenteredCell(Widget child) {
-  return TableCell(
-    verticalAlignment: TableCellVerticalAlignment.middle,
-    child: Padding(
-      padding: EdgeInsets.all(0.0),
-      child: Center(child: child),
-    ),
-  );
-}
+//ٍ grade timeline — UI in StudyTimelineDisplay (grade_page_widgets.dart)
 
   Future<void> detetePage(
     String branch,
@@ -1662,6 +1425,7 @@ Map<String, Map<String, Map<String, double>>> getGroupedCounts(Map<String, dynam
   required String selectedDate,
   required String dateWithPrefix,
   required String pageCount,
+  bool showSuccessToast = true,
 }) async {
 
   final pageDoc = await pageDocRef.get();
@@ -1722,15 +1486,128 @@ Map<String, Map<String, Map<String, double>>> getGroupedCounts(Map<String, dynam
         double.tryParse(pageCount) ?? 1,
       );
 
-      showToast("تم حذف الصفحة بنجاح");
+      if (showSuccessToast) {
+        showToast("تم حذف الصفحة بنجاح");
+      }
     } else {
-      showToast("التاريخ غير موجود في السجل");
+      if (showSuccessToast) {
+        showToast("التاريخ غير موجود في السجل");
+      }
     }
 
   } else {
-    showToast("المستند غير موجود");
+    if (showSuccessToast) {
+      showToast("المستند غير موجود");
+    }
   }
 }
+
+  Future<void> deleteTimelinePagesBatch({
+    required String branch,
+    required String section,
+    required String studentID,
+    required List<Map<String, dynamic>> items,
+    required BuildContext context,
+    required String teacherName,
+    required String studentName,
+    required String userType,
+    Future<void> Function(List<Map<String, dynamic>> changes)?
+        onBatchGradesChanged,
+  }) async {
+    if (items.isEmpty) return;
+
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (BuildContext dialogContext) {
+        return AlertDialog(
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const CircularProgressIndicator(),
+              const SizedBox(height: 10),
+              Text('جارٍ حذف ${items.length} صفحة...'),
+            ],
+          ),
+        );
+      },
+    );
+
+    final firestore.FirebaseFirestore firestore1 =
+        firestore.FirebaseFirestore.instance;
+    final changes = <Map<String, dynamic>>[];
+
+    try {
+      for (final item in items) {
+        final partID = item['partId']?.toString() ?? '';
+        final pageID = item['pageId']?.toString() ?? '';
+        final status = item['status']?.toString() ?? 'New';
+        final date = item['selectedDate']?.toString() ?? '';
+        final pageCount = item['pageCount']?.toString() ?? '1';
+        if (partID.isEmpty || pageID.isEmpty || date.isEmpty) continue;
+
+        final dateWithPrefix =
+            item['dateWithPrefix']?.toString() ??
+                (status == 'New' ? 'N-$date' : 'R-$date');
+
+        final partDocRef = firestore1
+            .collection('branches')
+            .doc(branch)
+            .collection('sections')
+            .doc(section)
+            .collection('students')
+            .doc(studentID)
+            .collection('parts')
+            .doc(partID);
+
+        final recapDocRef = firestore1
+            .collection('branches')
+            .doc(branch)
+            .collection('sections')
+            .doc(section)
+            .collection('students')
+            .doc(studentID)
+            .collection('recap')
+            .doc(date.split('-')[0]);
+
+        final pageDocRef = partDocRef.collection('pages').doc(pageID);
+        await updatepartsAndRecapafterdelete(
+          pageDocRef: pageDocRef,
+          recapDocRef: recapDocRef,
+          selectedDate: date,
+          dateWithPrefix: dateWithPrefix,
+          pageCount: pageCount,
+          showSuccessToast: false,
+        );
+
+        changes.add({
+          'partId': partID,
+          'pageId': pageID,
+          'selectedDate': date,
+          'dateWithPrefix': dateWithPrefix,
+          'pageCount': double.tryParse(pageCount) ?? 1.0,
+          'isDelete': true,
+        });
+      }
+
+      hideLoadingDialog(context);
+
+      if (changes.isEmpty) {
+        showToast('لم يتم حذف أي صفحة');
+        return;
+      }
+
+      if (onBatchGradesChanged != null) {
+        await onBatchGradesChanged(changes);
+        showToast('تم حذف ${changes.length} صفحة');
+      } else {
+        showToast('تم حذف ${changes.length} صفحة');
+      }
+    } catch (e) {
+      hideLoadingDialog(context);
+      showToast('خطأ أثناء الحذف: $e');
+    }
+  }
   
   Future<void> updaterecapafterdelete(
   String selectedDate,

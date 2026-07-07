@@ -15,6 +15,7 @@ class TopMenu extends StatelessWidget {
   final String studentID;
   final bool showBackArrow;
   final bool showMenu;
+  final VoidCallback? onBack;
 
   const TopMenu({
     Key? key,
@@ -28,6 +29,7 @@ class TopMenu extends StatelessWidget {
     required this.studentID,
     this.showBackArrow = false,
     this.showMenu = true,
+    this.onBack,
   }) : super(key: key);
 
   @override
@@ -41,7 +43,7 @@ class TopMenu extends StatelessWidget {
         roleLabel: usertype,
         subtitle: displayName.isNotEmpty ? displayName : section,
         showBack: showBackArrow,
-        onBack: showBackArrow ? () => Navigator.pop(context) : null,
+        onBack: onBack ?? (showBackArrow ? () => Navigator.pop(context) : null),
         onLogout: () => logout(studentID),
         onModifyPassword: () => modifyPassword(
           context,
@@ -112,7 +114,13 @@ class TopMenu extends StatelessWidget {
   Widget _buildBackButton(BuildContext context, ThemeData theme, bool isStudent) {
     return IconButton(
       icon: Icon(Icons.arrow_forward_rounded, color: Colors.white, size: 28),
-      onPressed: () => _handleBackNavigation(context, isStudent),
+      onPressed: () {
+        if (onBack != null) {
+          onBack!();
+        } else {
+          _handleBackNavigation(context, isStudent);
+        }
+      },
     );
   }
 

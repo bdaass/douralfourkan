@@ -121,12 +121,13 @@ class _GradesPageState extends State<GradesPage> {
     bool closeFormDialog = true,
     bool closeLoading = true,
     GradeEditLocalPatch? localPatch,
+    Student? preRefreshed,
     bool switchToPagesView = false,
   }) async {
     try {
       final studentId = student.studentInfo['studentID']?.toString() ?? '';
 
-      if (localPatch != null) {
+      if (localPatch != null || preRefreshed != null) {
         if (overlayContext.mounted) {
           closeGradeEditOverlays(
             overlayContext,
@@ -136,7 +137,8 @@ class _GradesPageState extends State<GradesPage> {
         }
         if (!mounted) return;
 
-        final refreshed = applyGradeEditPatch(student, localPatch);
+        final refreshed =
+            preRefreshed ?? applyGradeEditPatch(student, localPatch!);
         setState(() {
           student = refreshed;
           if (switchToPagesView) {
@@ -151,23 +153,19 @@ class _GradesPageState extends State<GradesPage> {
           refreshed,
         );
         if (globalcurrentusertype == 'teacher') {
-          TeacherSessionCache.patchStudentData(
-            widget.branch,
-            teacherName,
-            studentId,
-            parts: refreshed.studentParts,
-            recap: refreshed.studentRecap,
-          );
+          _syncTeacherCache(refreshed, teacherName);
         }
 
-        unawaited(
-          _backgroundSyncGradeEdit(
-            section: section,
-            studentId: studentId,
-            teacherName: teacherName,
-            patch: localPatch,
-          ),
-        );
+        if (localPatch != null && !localPatch.isDelete) {
+          unawaited(
+            _backgroundSyncGradeEdit(
+              section: section,
+              studentId: studentId,
+              teacherName: teacherName,
+              patch: localPatch,
+            ),
+          );
+        }
         return;
       }
 
@@ -215,13 +213,7 @@ class _GradesPageState extends State<GradesPage> {
           refreshed,
         );
         if (globalcurrentusertype == 'teacher') {
-          TeacherSessionCache.patchStudentData(
-            widget.branch,
-            teacherName,
-            studentId,
-            parts: refreshed.studentParts,
-            recap: refreshed.studentRecap,
-          );
+          _syncTeacherCache(refreshed, teacherName);
         }
       }
     } catch (e) {
@@ -269,6 +261,30 @@ class _GradesPageState extends State<GradesPage> {
     );
   }
 
+  void _syncTeacherCache(Student refreshed, String teacherName) {
+    final cacheTeacher = globalcurrentusername.isNotEmpty
+        ? globalcurrentusername
+        : teacherName;
+    TeacherSessionCache.patchStudent(
+      widget.branch,
+      cacheTeacher,
+      refreshed,
+    );
+  }
+
+  Student _teacherCachedStudent() {
+    final studentId = widget.student.studentInfo['studentID']?.toString() ?? '';
+    final cacheTeacher = globalcurrentusername.isNotEmpty
+        ? globalcurrentusername
+        : widget.student.studentInfo['teacherName']?.toString() ?? '';
+    final fromCache = TeacherSessionCache.studentFromCache(
+      widget.branch,
+      cacheTeacher,
+      studentId,
+    );
+    return TeacherSessionCache.cloneStudent(fromCache ?? widget.student);
+  }
+
   Future<void> _handleGradesChanged(
     Map<String, dynamic> change, {
     required String section,
@@ -281,7 +297,30 @@ class _GradesPageState extends State<GradesPage> {
       closeFormDialog: false,
       closeLoading: true,
       localPatch: _patchFromDeleteChange(change),
-      switchToPagesView: true,
+      switchToPagesView: false,
+    );
+  }
+
+  Future<void> _handleBatchGradesChanged(
+    List<Map<String, dynamic>> changes, {
+    required String section,
+    required String teacherName,
+  }) {
+    var refreshed = student;
+    for (final change in changes) {
+      final patch = _patchFromDeleteChange(change);
+      if (patch != null) {
+        refreshed = applyGradeEditPatch(refreshed, patch);
+      }
+    }
+    return _reloadAfterGradeEdit(
+      context,
+      section: section,
+      teacherName: teacherName,
+      closeFormDialog: false,
+      closeLoading: true,
+      preRefreshed: refreshed,
+      switchToPagesView: false,
     );
   }
 
@@ -326,9 +365,13 @@ class _GradesPageState extends State<GradesPage> {
             'pages': <String, dynamic>{},
           },
         );
-        partEntry['pages'] = Map<String, dynamic>.from(
-          sync['pages'] as Map<String, dynamic>? ?? {},
+        final mergedPages = Map<String, dynamic>.from(
+          partEntry['pages'] as Map<String, dynamic>? ?? {},
         );
+        for (final page in serverPages.entries) {
+          mergedPages[page.key] = page.value;
+        }
+        partEntry['pages'] = mergedPages;
         parts[patch.partId] = partEntry;
 
         var recap = Map<String, dynamic>.from(student.studentRecap);
@@ -353,13 +396,7 @@ class _GradesPageState extends State<GradesPage> {
         merged,
       );
       if (globalcurrentusertype == 'teacher') {
-        TeacherSessionCache.patchStudentData(
-          widget.branch,
-          teacherName,
-          studentId,
-          parts: merged.studentParts,
-          recap: merged.studentRecap,
-        );
+        _syncTeacherCache(merged, teacherName);
       }
     } catch (_) {}
   }
@@ -368,10 +405,14 @@ class _GradesPageState extends State<GradesPage> {
   void initState() {
     super.initState();
     _initializeLastUpdate();
+
+    if (globalcurrentusertype == 'teacher') {
+      student = _teacherCachedStudent();
+    } else {
+      student = widget.student;
+    }
     _initializeStudentData();
 
-
-    student = widget.student; // Initialize student from the widget
     isAMMAVisible = widget.isammavisible;
     isTABARAKVisible = widget.istabarakvisible;
     isOTHERPARTSVisible = widget.isotherpartsvisible;
@@ -401,6 +442,15 @@ class _GradesPageState extends State<GradesPage> {
   
   Future<void> _initializeStudentData() async {
     try {
+      // Teachers use session cache (widget.student can lag behind edits).
+      if (globalcurrentusertype == 'teacher') {
+        if (!mounted) return;
+        setState(() {
+          student = _teacherCachedStudent();
+        });
+        return;
+      }
+
       Map<String, dynamic> studentInformation = {
         'studentInfo': Map<String, dynamic>.from(widget.student.studentInfo),
         'studentParts': Map<String, dynamic>.from(widget.student.studentParts),
@@ -497,12 +547,7 @@ class _GradesPageState extends State<GradesPage> {
 
       if (globalcurrentusertype == 'teacher' &&
           processedStudentParts.isNotEmpty) {
-        TeacherSessionCache.patchStudentData(
-          widget.branch,
-          globalcurrentusername,
-          info['studentID']?.toString() ?? '',
-          parts: Map<String, dynamic>.from(processedStudentParts),
-        );
+        _syncTeacherCache(student, globalcurrentusername);
       }
     } catch (e) {
       showToast('خطأ في تحديث البيانات: $e');
@@ -669,7 +714,7 @@ class _GradesPageState extends State<GradesPage> {
           return false;
         }
         if (globalcurrentusertype == 'teacher') {
-          Navigator.pop(context);
+          Navigator.pop(context, student);
           return false;
         }
         return true;
@@ -692,6 +737,9 @@ class _GradesPageState extends State<GradesPage> {
               studentID: student.studentInfo["studentID"]??"",
               showBackArrow: true,
               showMenu: globalcurrentusertype == 'student',
+              onBack: globalcurrentusertype == 'teacher'
+                  ? () => Navigator.pop(context, student)
+                  : null,
             ),
                 Expanded(
                   child: RefreshIndicator(
@@ -996,21 +1044,33 @@ class _GradesPageState extends State<GradesPage> {
                                 borderRadius: BorderRadius.circular(14),
                                 border: Border.all(color: Colors.grey.shade200),
                               ),
-                              child: buildStudytimelineDisplay(
-                                student.studentParts,
-                                globalcurrentuserbranch,
-                                section,
-                                studentId,
-                                context,
-                                widget.student.studentInfo['teacherName'],
-                                widget.student.studentInfo['studentName'],
-                                widget.userType,
+                              child: StudyTimelineDisplay(
+                                studentParts: student.studentParts,
+                                branch: globalcurrentuserbranch,
+                                section: section,
+                                studentId: studentId,
+                                teacherName: widget.student.studentInfo['teacherName']
+                                        ?.toString() ??
+                                    '',
+                                studentName: widget.student.studentInfo['studentName']
+                                        ?.toString() ??
+                                    '',
+                                userType: widget.userType,
                                 onGradesChanged: (change) => _handleGradesChanged(
                                   change,
                                   section: section,
                                   teacherName:
                                       widget.student.studentInfo['teacherName']
-                                          ?.toString() ??
+                                              ?.toString() ??
+                                          '',
+                                ),
+                                onBatchGradesChanged: (changes) =>
+                                    _handleBatchGradesChanged(
+                                  changes,
+                                  section: section,
+                                  teacherName:
+                                      widget.student.studentInfo['teacherName']
+                                              ?.toString() ??
                                           '',
                                 ),
                               ),

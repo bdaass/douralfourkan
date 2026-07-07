@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart' as firestore;
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'dart:async';
+import '../grade_offline_sync.dart';
 import '../grade_local_patch.dart';
 import '../app_theme.dart';
 import '../common_functions.dart';
@@ -154,7 +155,9 @@ class _GradesPageState extends State<GradesPage> {
         );
         if (globalcurrentusertype == 'teacher') {
           _syncTeacherCache(refreshed, teacherName);
+          unawaited(_persistTeacherGradeParts(refreshed));
         }
+        unawaited(GradeOfflineSync.refreshPendingCount());
 
         if (localPatch != null && !localPatch.isDelete) {
           unawaited(
@@ -214,7 +217,9 @@ class _GradesPageState extends State<GradesPage> {
         );
         if (globalcurrentusertype == 'teacher') {
           _syncTeacherCache(refreshed, teacherName);
+          unawaited(_persistTeacherGradeParts(refreshed));
         }
+        unawaited(GradeOfflineSync.refreshPendingCount());
       }
     } catch (e) {
       if (overlayContext.mounted) {
@@ -272,7 +277,37 @@ class _GradesPageState extends State<GradesPage> {
     );
   }
 
-  Student _teacherCachedStudent() {
+  int _countGradePages(Map<String, dynamic> parts) {
+    var count = 0;
+    for (final entry in parts.values) {
+      if (entry is! Map) continue;
+      final pages = entry['pages'];
+      if (pages is Map) count += pages.length;
+    }
+    return count;
+  }
+
+  bool _hasLoadedGradePages(Map<String, dynamic> parts) =>
+      _countGradePages(parts) > 0;
+
+  Student _pickTeacherStudentSource(Student? fromCache) {
+    final cachePages =
+        fromCache != null ? _countGradePages(fromCache.studentParts) : 0;
+    final widgetPages = _countGradePages(widget.student.studentParts);
+
+    if (cachePages > 0 && cachePages >= widgetPages) {
+      return TeacherSessionCache.cloneStudent(fromCache!);
+    }
+    if (widgetPages > 0) {
+      return TeacherSessionCache.cloneStudent(widget.student);
+    }
+    if (fromCache != null) {
+      return TeacherSessionCache.cloneStudent(fromCache);
+    }
+    return TeacherSessionCache.cloneStudent(widget.student);
+  }
+
+  Student _bestTeacherStudentSource() {
     final studentId = widget.student.studentInfo['studentID']?.toString() ?? '';
     final cacheTeacher = globalcurrentusername.isNotEmpty
         ? globalcurrentusername
@@ -282,7 +317,104 @@ class _GradesPageState extends State<GradesPage> {
       cacheTeacher,
       studentId,
     );
-    return TeacherSessionCache.cloneStudent(fromCache ?? widget.student);
+    return _pickTeacherStudentSource(fromCache);
+  }
+
+  Future<void> _persistTeacherGradeParts(Student refreshed) async {
+    if (globalcurrentusertype != 'teacher') return;
+    final studentId = refreshed.studentInfo['studentID']?.toString() ?? '';
+    if (studentId.isEmpty) return;
+
+    await persistStudentGradePartsLocally(
+      studentId: studentId,
+      studentParts: refreshed.studentParts,
+    );
+
+    final cacheTeacher = globalcurrentusername.isNotEmpty
+        ? globalcurrentusername
+        : refreshed.studentInfo['teacherName']?.toString() ?? '';
+    TeacherSessionCache.markGradesSynced(
+      widget.branch.isNotEmpty ? widget.branch : globalcurrentuserbranch,
+      cacheTeacher,
+      studentId,
+    );
+  }
+
+  Future<void> _initializeTeacherGradeData() async {
+    final base = _bestTeacherStudentSource();
+    final info = Map<String, dynamic>.from(base.studentInfo);
+    var parts = Map<String, dynamic>.from(base.studentParts);
+    var recap = Map<String, dynamic>.from(base.studentRecap);
+    final section = info['sectionName']?.toString() ?? '';
+    final studentId = info['studentID']?.toString() ?? '';
+    final branch =
+        widget.branch.isNotEmpty ? widget.branch : globalcurrentuserbranch;
+    final cacheTeacher = globalcurrentusername.isNotEmpty
+        ? globalcurrentusername
+        : info['teacherName']?.toString() ?? '';
+
+    if (section.isEmpty || studentId.isEmpty) {
+      if (!mounted) return;
+      setState(() => student = base);
+      return;
+    }
+
+    final online = await hasNetworkConnection();
+    final alreadySynced =
+        TeacherSessionCache.gradesSynced(branch, cacheTeacher, studentId);
+
+    if (online && !alreadySynced) {
+      if (mounted) setState(() => _isLoading = true);
+      try {
+        final sync = await refreshStudentGradeData(
+          branch: branch,
+          section: section,
+          studentId: studentId,
+          studentName: widget.studentName,
+        );
+        parts = Map<String, dynamic>.from(
+          sync['studentParts'] as Map<String, dynamic>? ?? {},
+        );
+        recap = Map<String, dynamic>.from(
+          sync['studentRecap'] as Map<String, dynamic>? ?? recap,
+        );
+        TeacherSessionCache.markGradesSynced(branch, cacheTeacher, studentId);
+      } catch (e) {
+        if (mounted) showToast('تعذر تحميل بيانات الحفظ: $e');
+      }
+    } else if (!_hasLoadedGradePages(parts) && !online && !kIsWeb) {
+      if (mounted) setState(() => _isLoading = true);
+      final local = await _getStudentDataFromLocalDatabase(widget.studentName);
+      final localParts = local?['studentParts'];
+      if (localParts is Map) {
+        final typedParts = Map<String, dynamic>.from(localParts);
+        if (_hasLoadedGradePages(typedParts)) {
+          parts = typedParts;
+        }
+      }
+    }
+
+    if (!mounted) return;
+
+    final loaded = Student(
+      studentInfo: info,
+      studentParts: parts,
+      studentAttendances: Map<String, dynamic>.from(base.studentAttendances),
+      studentHomeworks: Map<String, dynamic>.from(base.studentHomeworks),
+      studentRecap: recap,
+    );
+
+    setState(() {
+      student = loaded;
+      _isLoading = false;
+    });
+
+    if (_hasLoadedGradePages(parts)) {
+      _syncTeacherCache(loaded, globalcurrentusername);
+      if (online) {
+        unawaited(_persistTeacherGradeParts(loaded));
+      }
+    }
   }
 
   Future<void> _handleGradesChanged(
@@ -401,17 +533,66 @@ class _GradesPageState extends State<GradesPage> {
     } catch (_) {}
   }
 
+  Future<void> _bootstrapOfflineSync() async {
+    await GradeOfflineSync.refreshPendingCount();
+    if (!await hasNetworkConnection()) return;
+    final synced = await GradeOfflineSync.syncAll();
+    if (!mounted || synced == 0) return;
+    if (globalcurrentusertype == 'teacher') {
+      await _initializeTeacherGradeData();
+    }
+  }
+
+  Widget _pendingSyncBanner() {
+    return ValueListenableBuilder<int>(
+      valueListenable: GradeOfflineSync.pendingCount,
+      builder: (context, count, _) {
+        if (count <= 0) return const SizedBox.shrink();
+        return Container(
+          width: double.infinity,
+          margin: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: BoxDecoration(
+            color: const Color(0xFFFFF3E0),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: const Color(0xFFFF9800).withOpacity(0.5)),
+          ),
+          child: Row(
+            children: [
+              const Icon(Icons.cloud_upload_outlined,
+                  color: Color(0xFFFF9800), size: 20),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '$count تغييرًا محليًا بانتظار المزامنة',
+                  style: const TextStyle(
+                    color: Color(0xFFE65100),
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   @override
   void initState() {
     super.initState();
     _initializeLastUpdate();
 
     if (globalcurrentusertype == 'teacher') {
-      student = _teacherCachedStudent();
+      student = _bestTeacherStudentSource();
     } else {
       student = widget.student;
     }
     _initializeStudentData();
+    if (!kIsWeb) {
+      unawaited(_bootstrapOfflineSync());
+    }
 
     isAMMAVisible = widget.isammavisible;
     isTABARAKVisible = widget.istabarakvisible;
@@ -442,12 +623,9 @@ class _GradesPageState extends State<GradesPage> {
   
   Future<void> _initializeStudentData() async {
     try {
-      // Teachers use session cache (widget.student can lag behind edits).
+      // Teachers: use cache when it has grades; otherwise load parts from storage/server.
       if (globalcurrentusertype == 'teacher') {
-        if (!mounted) return;
-        setState(() {
-          student = _teacherCachedStudent();
-        });
+        await _initializeTeacherGradeData();
         return;
       }
 
@@ -581,15 +759,27 @@ class _GradesPageState extends State<GradesPage> {
 
       // Process pages and their attributes
       for (final page in pages) {
-        final String pageID = page['pageID'] ?? 'Unknown';
+        final String pageID = page['pageID']?.toString() ?? 'Unknown';
+        final historyRaw = page['studyHistory'];
+        final List<dynamic> studyHistory;
+        if (historyRaw is String && historyRaw.isNotEmpty) {
+          studyHistory = historyRaw
+              .split(',')
+              .map((item) => item.trim())
+              .where((item) => item.isNotEmpty)
+              .toList();
+        } else if (historyRaw is List) {
+          studyHistory = List<dynamic>.from(historyRaw);
+        } else {
+          studyHistory = [];
+        }
 
-        // Add lastDate and other attributes to the page
         pagesMap[pageID] = {
           'pageID': pageID,
-          'lastDate': page['lastDate'] ?? 'Unknown',
-          'pagenumber': page['pagenumber'] ?? 'Unknown',
-          'toAya': page['toAya'] ?? 'Unknown',
-          ...page, // Include other page details
+          'lastData': page['lastData'] ?? page['lastDate'],
+          'pagenumber': page['pagenumber'] ?? pageID,
+          'toAya': page['toAya'] ?? '',
+          'studyHistory': studyHistory,
         };
       }
 
@@ -755,6 +945,7 @@ class _GradesPageState extends State<GradesPage> {
                           child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      if (!kIsWeb) _pendingSyncBanner(),
                       // switch between levels and history
                       GradeModeSelector(
                         selectedMode: ismodeButtonSelected,
@@ -1390,12 +1581,8 @@ Widget _buildSurahProgressTile({
       return;
     }
   }
-  // Check connectivity
-  ConnectivityResult connectivityResult = await Connectivity().checkConnectivity();
-  if (connectivityResult == ConnectivityResult.none) {
-    showToast("غير متصل بالانترنت");
-    return;
-  }
+  // Check connectivity — offline saves are queued locally.
+  final online = await hasNetworkConnection();
 
   if (selectedType == "AddRevision") {
     Map<String, dynamic> pages =
@@ -1424,19 +1611,45 @@ Widget _buildSurahProgressTile({
   try {
     GradeEditLocalPatch? patch;
     if (selectedType == "AddNew" || selectedType == "AddRevision") {
-      patch = await _writePartsOTHERS(
-        studentid,
-        branch,
-        section,
-        part,
-        isOnePageSelected,
-        selectedPage,
-        selectedStart,
-        selectedEnd,
-        selectedType,
-        selectedDate,
-      );
+      if (online) {
+        patch = await _writePartsOTHERS(
+          studentid,
+          branch,
+          section,
+          part,
+          isOnePageSelected,
+          selectedPage,
+          selectedStart,
+          selectedEnd,
+          selectedType,
+          selectedDate,
+        );
+      } else {
+        final pageIds = isOnePageSelected
+            ? [selectedPage]
+            : List.generate(
+                selectedEnd - selectedStart + 1,
+                (i) => (selectedStart + i).toString(),
+              );
+        patch = await GradeOfflineSync.enqueueAdd(
+          branch: branch,
+          section: section,
+          studentId: studentid,
+          partId: part,
+          selectedDate: selectedDate,
+          selectedType: selectedType,
+          pageIds: pageIds,
+        );
+        if (patch != null) {
+          showToast('تم الحفظ محليًا — سيتم المزامنة عند الاتصال');
+        }
+      }
     } else if (selectedType == "DeleteNew" || selectedType == "DeleteRevision") {
+      if (!online) {
+        hideLoadingDialog(context);
+        showToast('الحذف الجماعي يتطلب الاتصال أو استخدم الجدول الزمني');
+        return;
+      }
       patch = await _deleteParts(
         studentid,
         selectedType,

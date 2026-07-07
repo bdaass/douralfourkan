@@ -4,9 +4,51 @@ import 'static_classes.dart';
 /// Avoids re-downloading from Firebase when returning to the teacher page.
 class TeacherSessionCache {
   static final Map<String, Map<String, dynamic>> _store = {};
+  static final Set<String> _gradesSyncedStudents = {};
 
   static String _key(String branch, String teacherName) =>
       '$branch::$teacherName';
+
+  static String _gradeSyncKey(
+    String branch,
+    String teacherName,
+    String studentId,
+  ) =>
+      '${_key(branch, teacherName)}::$studentId';
+
+  static bool gradesSynced(
+    String branch,
+    String teacherName,
+    String studentId,
+  ) =>
+      _gradesSyncedStudents.contains(
+        _gradeSyncKey(branch, teacherName, studentId),
+      );
+
+  static void markGradesSynced(
+    String branch,
+    String teacherName,
+    String studentId,
+  ) {
+    if (studentId.isEmpty) return;
+    _gradesSyncedStudents.add(_gradeSyncKey(branch, teacherName, studentId));
+  }
+
+  static void invalidateGradesSynced(
+    String branch,
+    String teacherName,
+    String studentId,
+  ) {
+    _gradesSyncedStudents.remove(_gradeSyncKey(branch, teacherName, studentId));
+  }
+
+  static void invalidateAllGradesForTeacher(
+    String branch,
+    String teacherName,
+  ) {
+    final prefix = '${_key(branch, teacherName)}::';
+    _gradesSyncedStudents.removeWhere((key) => key.startsWith(prefix));
+  }
 
   static Map<String, dynamic>? read(String branch, String teacherName) {
     final data = _store[_key(branch, teacherName)];
@@ -38,6 +80,7 @@ class TeacherSessionCache {
         continue;
       }
       students[i] = cloned;
+      markGradesSynced(branch, teacherName, studentId);
       return;
     }
   }
@@ -79,9 +122,13 @@ class TeacherSessionCache {
 
   static void clear(String branch, String teacherName) {
     _store.remove(_key(branch, teacherName));
+    invalidateAllGradesForTeacher(branch, teacherName);
   }
 
-  static void clearAll() => _store.clear();
+  static void clearAll() {
+    _store.clear();
+    _gradesSyncedStudents.clear();
+  }
 
   static Student? findStudent(
     Map<String, dynamic>? cached,

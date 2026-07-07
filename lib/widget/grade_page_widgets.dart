@@ -2,12 +2,15 @@ import 'package:flutter/material.dart';
 
 import '../app_theme.dart';
 import '../common_functions.dart';
+import '../grade_offline_sync.dart';
 import '../static_classes.dart';
 
 /// Brand-aligned colors for memorization grades.
 class GradeColors {
   static const newMemorization = Color(0xFF3949AB);
   static const revision = Color(0xFF43A047);
+  static const pendingNew = Color(0xFFFF9800);
+  static const pendingRevision = Color(0xFFFF7043);
   static const recencyFresh = Color(0xFF66BB6A);
   static const recencyMedium = Color(0xFFFFB74D);
   static const recencyStale = Color(0xFFEF5350);
@@ -516,10 +519,11 @@ class _StudyTimelineDisplayState extends State<StudyTimelineDisplay> {
     final tabarakItem = TABARAKItem();
     final rowData = <Map<String, dynamic>>[];
 
-    widget.studentParts.forEach((_, partValue) {
+    widget.studentParts.forEach((partKey, partValue) {
       if (partValue is! Map) return;
 
       var rawPartId = partValue['partID']?.toString() ?? '';
+      if (rawPartId.isEmpty) rawPartId = partKey.toString();
       final isAmmaOrTabarak = rawPartId == 'AMMA' || rawPartId == 'TABARAK';
       var partLabel = rawPartId;
       if (rawPartId == 'AMMA') partLabel = 'عم';
@@ -562,9 +566,11 @@ class _StudyTimelineDisplayState extends State<StudyTimelineDisplay> {
 
         for (final study in studyHistory) {
           if (study.isEmpty) continue;
-          final isNew = study.startsWith('N-');
-          final studyDate = study.replaceAll(RegExp(r'^[NR]-'), '');
           final dateWithPrefix = study;
+          final isPending = GradeOfflineSync.isPendingEntry(dateWithPrefix);
+          final normalized = GradeOfflineSync.fromPendingEntry(dateWithPrefix);
+          final isNew = normalized.startsWith('N-');
+          final studyDate = normalized.replaceFirst(RegExp(r'^[NR]-'), '');
 
           rowData.add({
             'partId': rawPartId,
@@ -573,9 +579,12 @@ class _StudyTimelineDisplayState extends State<StudyTimelineDisplay> {
             'pageNumber': pageNumber,
             'studyDate': studyDate,
             'dateWithPrefix': dateWithPrefix,
-            'textColor': isNew ? _newColor : _revisionColor,
+            'textColor': isPending
+                ? (isNew ? GradeColors.pendingNew : GradeColors.pendingRevision)
+                : (isNew ? _newColor : _revisionColor),
             'status': isNew ? 'New' : 'Revision',
             'pageCount': pageCount,
+            'isPending': isPending,
           });
         }
       });
@@ -665,6 +674,7 @@ class _StudyTimelineDisplayState extends State<StudyTimelineDisplay> {
         widget.teacherName,
         widget.studentName,
         widget.userType,
+        storedDateWithPrefix: row['dateWithPrefix'] as String?,
         onGradesChanged: widget.onGradesChanged,
       );
     } else {
@@ -744,6 +754,8 @@ class _StudyTimelineDisplayState extends State<StudyTimelineDisplay> {
           children: [
             _legendItem(const Color(0xFF3949AB), 'جديد'),
             _legendItem(const Color(0xFF43A047), 'مراجعة'),
+            _legendItem(GradeColors.pendingNew, 'جديد (محلي)'),
+            _legendItem(GradeColors.pendingRevision, 'مراجعة (محلي)'),
           ],
         ),
         if (_isTeacher) ...[

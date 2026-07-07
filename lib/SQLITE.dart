@@ -11,7 +11,7 @@ final sqlDatabaseHelper = SQLDatabaseHelper();
 
 class SQLDatabaseHelper {
   static const _dbName = 'sql_database.db';
-  static const _dbVersion = 1;
+  static const _dbVersion = 2;
   static Database? _sqldatabase;
 
   // Table names
@@ -24,6 +24,7 @@ class SQLDatabaseHelper {
   static const String tableHomeworks = 'homeworks';
   static const String tableRecap = 'recap';
   static const String tableAttendances = 'attendance';
+  static const String tablePendingGradeOps = 'pending_grade_ops';
   
   // Database instance getter
   Future<Database> get sqldatabase async {
@@ -38,7 +39,39 @@ class SQLDatabaseHelper {
       p.join(await getDatabasesPath(), _dbName),
       version: _dbVersion,
       onCreate: (db, version) async {
-      // Create Director table
+      await _createCoreTables(db);
+      await _createPendingGradeOpsTable(db);
+      },
+      onUpgrade: (db, oldVersion, newVersion) async {
+        if (oldVersion < 2) {
+          await _createPendingGradeOpsTable(db);
+        }
+      },
+    );
+  }
+
+  Future<void> _createPendingGradeOpsTable(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS $tablePendingGradeOps (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        studentID TEXT NOT NULL,
+        branch TEXT NOT NULL,
+        section TEXT NOT NULL,
+        partID TEXT NOT NULL,
+        pageID TEXT NOT NULL,
+        opType TEXT NOT NULL,
+        norr TEXT NOT NULL,
+        selectedDate TEXT NOT NULL,
+        pageCount REAL NOT NULL DEFAULT 1,
+        createdAt TEXT NOT NULL
+      )
+    ''');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_pending_grade_student ON $tablePendingGradeOps (studentID)',
+    );
+  }
+
+  Future<void> _createCoreTables(Database db) async {
       await db.execute('''
         CREATE TABLE $tableDirector (
           directorID TEXT PRIMARY KEY,  -- Unique identifier for the director
@@ -168,10 +201,7 @@ class SQLDatabaseHelper {
 
         // Create index on date for efficient querying by date
         await db.execute('CREATE INDEX idx_date_recap ON $tableRecap (date)');
-        
-    },
-  );
-}
+  }
 
   // Insert functions for student
 
@@ -789,6 +819,75 @@ showToast('خطأ في جلب الطلاب من SQL: $e');
       return [];
     }
   }
+
+  /// Replace all memorization parts/pages for one student (keeps SQLite aligned with Firestore).
+  Future<void> replaceStudentGradePartsInSqlite({
+    required String studentID,
+    required Map<String, dynamic> studentParts,
+  }) async {
+    final db = await sqldatabase;
+    try {
+      await db.transaction((txn) async {
+        await txn.delete(
+          tablePage,
+          where: 'studentID = ?',
+          whereArgs: [studentID],
+        );
+        await txn.delete(
+          tablePart,
+          where: 'studentID = ?',
+          whereArgs: [studentID],
+        );
+
+        for (final entry in studentParts.entries) {
+          final partId = entry.key.toString();
+          final partVal = entry.value;
+          if (partVal is! Map) continue;
+
+          await txn.insert(
+            tablePart,
+            {
+              'partID': partVal['partID']?.toString() ?? partId,
+              'studentID': studentID,
+            },
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+
+          final pages = partVal['pages'];
+          if (pages is! Map) continue;
+
+          for (final pageEntry in pages.entries) {
+            final pageVal = pageEntry.value;
+            if (pageVal is! Map) continue;
+
+            final history = pageVal['studyHistory'];
+            String historyStr;
+            if (history is List) {
+              historyStr = history.map((e) => e.toString()).join(',');
+            } else {
+              historyStr = history?.toString() ?? '';
+            }
+
+            await txn.insert(
+              tablePage,
+              {
+                'pageID': pageEntry.key.toString(),
+                'partID': partVal['partID']?.toString() ?? partId,
+                'studentID': studentID,
+                'lastData': pageVal['lastData']?.toString() ?? '',
+                'studyHistory': historyStr,
+                'toAya': pageVal['toAya']?.toString() ?? '',
+                'pagenumber': pageVal['pagenumber']?.toString() ?? '',
+              },
+              conflictAlgorithm: ConflictAlgorithm.replace,
+            );
+          }
+        }
+      });
+    } catch (e) {
+      showToast('خطأ في مزامنة الحفظ محليًا: $e');
+    }
+  }
   
  Future<List<Map<String, dynamic>>> getStudentHomeworks(String studentID) async {
   final db = await sqldatabase;
@@ -942,6 +1041,66 @@ Future<List<Map<String, dynamic>>> getSupervisorsByDirectorID(String directorID)
   // Reset the database reference after deletion
   void resetDatabaseReference() {
     _sqldatabase = null;
+  }
+
+  Future<int> insertPendingGradeOp(Map<String, dynamic> op) async {
+    final db = await sqldatabase;
+    final row = Map<String, dynamic>.from(op);
+    row['createdAt'] = DateTime.now().toIso8601String();
+    return db.insert(tablePendingGradeOps, row);
+  }
+
+  Future<List<Map<String, dynamic>>> getPendingGradeOps({String? studentID}) async {
+    final db = await sqldatabase;
+    if (studentID != null && studentID.isNotEmpty) {
+      return db.query(
+        tablePendingGradeOps,
+        where: 'studentID = ?',
+        whereArgs: [studentID],
+        orderBy: 'id ASC',
+      );
+    }
+    return db.query(tablePendingGradeOps, orderBy: 'id ASC');
+  }
+
+  Future<int> countPendingGradeOps({String? studentID}) async {
+    final db = await sqldatabase;
+    if (studentID != null && studentID.isNotEmpty) {
+      final result = await db.rawQuery(
+        'SELECT COUNT(*) as c FROM $tablePendingGradeOps WHERE studentID = ?',
+        [studentID],
+      );
+      return (result.first['c'] as int?) ?? 0;
+    }
+    final result =
+        await db.rawQuery('SELECT COUNT(*) as c FROM $tablePendingGradeOps');
+    return (result.first['c'] as int?) ?? 0;
+  }
+
+  Future<void> deletePendingGradeOpById(int id) async {
+    final db = await sqldatabase;
+    await db.delete(
+      tablePendingGradeOps,
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
+  Future<void> deletePendingGradeOp({
+    required String studentID,
+    required String partID,
+    required String pageID,
+    required String opType,
+    required String norr,
+    required String selectedDate,
+  }) async {
+    final db = await sqldatabase;
+    await db.delete(
+      tablePendingGradeOps,
+      where:
+          'studentID = ? AND partID = ? AND pageID = ? AND opType = ? AND norr = ? AND selectedDate = ?',
+      whereArgs: [studentID, partID, pageID, opType, norr, selectedDate],
+    );
   }
 
 

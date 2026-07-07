@@ -9,6 +9,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'app_theme.dart';
 import 'responsive_layout.dart';
 import 'common_functions.dart';
+import 'grade_offline_sync.dart';
 import 'static_classes.dart';
 import 'notification_service.dart';
 import 'pages/dashboard.dart';
@@ -21,6 +22,7 @@ void main() async {
   );
 
   enableOfflinePersistence();
+  GradeOfflineSync.init();
   unawaited(NotificationService.init());
 
   if (!kIsWeb) {
@@ -56,6 +58,7 @@ class _MainAppState extends State<MainApp> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       unawaited(NotificationService.refreshFromBoundSession());
+      unawaited(GradeOfflineSync.syncAll());
     }
   }
 

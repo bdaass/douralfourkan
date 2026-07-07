@@ -1,4 +1,5 @@
 import 'common_functions.dart';
+import 'grade_offline_sync.dart';
 import 'static_classes.dart';
 
 /// Describes a single page/surah change for optimistic UI updates.
@@ -80,8 +81,11 @@ Map<String, dynamic> patchStudentPartsLocally(
       final existing = pages[pagePatch.pageId];
       if (existing is! Map) continue;
 
+      final target = GradeOfflineSync.fromPendingEntry(pagePatch.dateWithPrefix);
       final studyHistory = _studyHistoryList(existing['studyHistory'])
-        ..remove(pagePatch.dateWithPrefix);
+        ..removeWhere(
+          (entry) => GradeOfflineSync.fromPendingEntry(entry) == target,
+        );
 
       if (studyHistory.isEmpty) {
         pages.remove(pagePatch.pageId);

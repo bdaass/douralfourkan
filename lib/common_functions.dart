@@ -13,6 +13,7 @@ import 'dart:math' as math;
 import 'package:url_launcher/url_launcher.dart';
 import 'static_classes.dart';
 import 'SQLITE.dart';
+import 'grade_offline_sync.dart';
 import 'firebase_lookup.dart';
 import 'teacher_session_cache.dart';
 import 'supervisor_session_cache.dart';
@@ -806,21 +807,37 @@ Widget buildProgressBar(int itemNumber, Map<String, dynamic> studentParts) {
   final pageslevels = List<String>.filled(segmentCount, '0');
 
   studentParts.forEach((partKey, partValue) {
-    final partIndex = int.tryParse(partKey.replaceAll(RegExp(r'\D'), '')) ?? 0;
+    if (partValue is! Map<String, dynamic>) return;
 
-    if (partIndex == itemNumber && partValue is Map<String, dynamic>) {
+    final partIdRaw = partValue['partID']?.toString() ?? '';
+    final partId = partIdRaw.isNotEmpty ? partIdRaw : partKey.toString();
+    final partIndex = int.tryParse(partId.replaceAll(RegExp(r'\D'), '')) ?? 0;
+
+    if (partIndex == itemNumber) {
       final Map<String, dynamic> pages = partValue['pages'] ?? {};
 
       pages.forEach((pageKey, pageDoc) {
         if (pageDoc is Map<String, dynamic>) {
           final String lastDate = pageDoc['lastData']?.toString() ?? '0';
+          final history = pageDoc['studyHistory'];
+          final hasPending = history is List
+              ? history.any(
+                  (e) => GradeOfflineSync.isPendingEntry(e.toString()),
+                )
+              : history is String &&
+                  history.split(',').any(GradeOfflineSync.isPendingEntry);
+
           final int pageIndex =
               int.tryParse(pageKey.replaceAll(RegExp(r'\D'), '')) ?? 0;
 
           if (pageIndex >= border['start']! && pageIndex <= border['end']!) {
             final adjustedIndex = pageIndex - border['start']!.toInt();
             if (adjustedIndex >= 0 && adjustedIndex < pageslevels.length) {
-              pageslevels[adjustedIndex] = lastDate;
+              if (hasPending) {
+                pageslevels[adjustedIndex] = 'pending';
+              } else {
+                pageslevels[adjustedIndex] = lastDate;
+              }
             }
           }
         }
@@ -829,6 +846,7 @@ Widget buildProgressBar(int itemNumber, Map<String, dynamic> studentParts) {
   });
 
   final processedLevels = pageslevels.map((pageLevel) {
+    if (pageLevel == 'pending') return 4;
     return pageLevel == '0' ? 0 : getLevelFromDate(pageLevel);
   }).toList();
 
@@ -917,15 +935,17 @@ Color getColorForLevel(
 Color _getothersColorForLevel(int level) {
   switch (level) {
     case 0:
-      return const Color.fromARGB(255, 235, 235, 235); // Grey color for level 0
+      return const Color.fromARGB(255, 235, 235, 235);
     case 1:
-      return const Color.fromARGB(255, 2, 151, 7); // Green color for level 1
+      return const Color.fromARGB(255, 2, 151, 7);
     case 2:
-      return const Color.fromARGB(255, 245, 193, 135); // Orange color for level 2
+      return const Color.fromARGB(255, 245, 193, 135);
     case 3:
-      return const Color.fromARGB(255, 250, 36, 20); // Red color for level 3
+      return const Color.fromARGB(255, 250, 36, 20);
+    case 4:
+      return const Color(0xFFFF9800);
     default:
-      return const Color.fromARGB(255, 2, 1, 1); // Default to grey if something goes wrong
+      return const Color.fromARGB(255, 2, 1, 1);
   }
 }
 int getLevelFromDate(String dateString) {
@@ -1348,6 +1368,7 @@ Map<String, Map<String, Map<String, double>>> getGroupedCounts(Map<String, dynam
     String teacherName,
     String studentName,
     String userType, {
+    String? storedDateWithPrefix,
     Future<void> Function(Map<String, dynamic> change)? onGradesChanged,
   }) async {
     showDialog(
@@ -1368,6 +1389,61 @@ Map<String, Map<String, Map<String, double>>> getGroupedCounts(Map<String, dynam
     );
 
     try {
+      final dateWithPrefix = storedDateWithPrefix ??
+          (status == "New" ? "N-$date" : "R-$date");
+
+      if (GradeOfflineSync.isPendingEntry(dateWithPrefix)) {
+        hideLoadingDialog(context);
+        await GradeOfflineSync.enqueueDelete(
+          branch: branch,
+          section: section,
+          studentId: studentID,
+          partId: partID,
+          pageId: pageID,
+          selectedDate: date,
+          dateWithPrefix: dateWithPrefix,
+          pageCount: double.tryParse(pageCount) ?? 1.0,
+        );
+        if (onGradesChanged != null) {
+          await onGradesChanged({
+            'partId': partID,
+            'pageId': pageID,
+            'selectedDate': date,
+            'dateWithPrefix': dateWithPrefix,
+            'pageCount': double.tryParse(pageCount) ?? 1.0,
+            'isDelete': true,
+          });
+        }
+        showToast('تم إلغاء التغيير المحلي');
+        return;
+      }
+
+      if (!await hasNetworkConnection()) {
+        hideLoadingDialog(context);
+        await GradeOfflineSync.enqueueDelete(
+          branch: branch,
+          section: section,
+          studentId: studentID,
+          partId: partID,
+          pageId: pageID,
+          selectedDate: date,
+          dateWithPrefix: dateWithPrefix,
+          pageCount: double.tryParse(pageCount) ?? 1.0,
+        );
+        if (onGradesChanged != null) {
+          await onGradesChanged({
+            'partId': partID,
+            'pageId': pageID,
+            'selectedDate': date,
+            'dateWithPrefix': dateWithPrefix,
+            'pageCount': double.tryParse(pageCount) ?? 1.0,
+            'isDelete': true,
+          });
+        }
+        showToast('تم الحذف محليًا — سيتم المزامنة عند الاتصال');
+        return;
+      }
+
       final firestore.FirebaseFirestore firestore1 =
           firestore.FirebaseFirestore.instance;
 
@@ -1381,7 +1457,6 @@ Map<String, Map<String, Map<String, double>>> getGroupedCounts(Map<String, dynam
           .collection("parts")
           .doc(partID);
 
-      final dateWithPrefix = status == "New" ? "N-$date" : "R-$date";
       final recapDocRef = firestore1
           .collection("branches")
           .doc(branch)
@@ -1393,13 +1468,18 @@ Map<String, Map<String, Map<String, double>>> getGroupedCounts(Map<String, dynam
           .doc(date.split('-')[0]);
 
       final pageDocRef = partDocRef.collection("pages").doc(pageID);
-      await updatepartsAndRecapafterdelete(
+      final deleted = await updatepartsAndRecapafterdelete(
         pageDocRef: pageDocRef,
         recapDocRef: recapDocRef,
         selectedDate: date,
         dateWithPrefix: dateWithPrefix,
         pageCount: pageCount,
       );
+
+      if (!deleted) {
+        hideLoadingDialog(context);
+        return;
+      }
 
       if (onGradesChanged != null) {
         await onGradesChanged({
@@ -1419,7 +1499,7 @@ Map<String, Map<String, Map<String, double>>> getGroupedCounts(Map<String, dynam
     }
   }
   
-  Future<void> updatepartsAndRecapafterdelete({
+  Future<bool> updatepartsAndRecapafterdelete({
   required firestore.DocumentReference pageDocRef,
   required firestore.DocumentReference recapDocRef,
   required String selectedDate,
@@ -1489,16 +1569,19 @@ Map<String, Map<String, Map<String, double>>> getGroupedCounts(Map<String, dynam
       if (showSuccessToast) {
         showToast("تم حذف الصفحة بنجاح");
       }
+      return true;
     } else {
       if (showSuccessToast) {
         showToast("التاريخ غير موجود في السجل");
       }
+      return false;
     }
 
   } else {
     if (showSuccessToast) {
       showToast("المستند غير موجود");
     }
+    return false;
   }
 }
 
@@ -1533,11 +1616,56 @@ Map<String, Map<String, Map<String, double>>> getGroupedCounts(Map<String, dynam
       },
     );
 
-    final firestore.FirebaseFirestore firestore1 =
-        firestore.FirebaseFirestore.instance;
     final changes = <Map<String, dynamic>>[];
 
     try {
+      if (!await hasNetworkConnection()) {
+        for (final item in items) {
+          final partID = item['partId']?.toString() ?? '';
+          final pageID = item['pageId']?.toString() ?? '';
+          final status = item['status']?.toString() ?? 'New';
+          final date = item['selectedDate']?.toString() ?? '';
+          final pageCount = item['pageCount']?.toString() ?? '1';
+          if (partID.isEmpty || pageID.isEmpty || date.isEmpty) continue;
+
+          final dateWithPrefix = item['dateWithPrefix']?.toString() ??
+              (status == 'New' ? 'N-$date' : 'R-$date');
+
+          await GradeOfflineSync.enqueueDelete(
+            branch: branch,
+            section: section,
+            studentId: studentID,
+            partId: partID,
+            pageId: pageID,
+            selectedDate: date,
+            dateWithPrefix: dateWithPrefix,
+            pageCount: double.tryParse(pageCount) ?? 1.0,
+          );
+          changes.add({
+            'partId': partID,
+            'pageId': pageID,
+            'selectedDate': date,
+            'dateWithPrefix': dateWithPrefix,
+            'pageCount': double.tryParse(pageCount) ?? 1.0,
+            'isDelete': true,
+          });
+        }
+
+        hideLoadingDialog(context);
+        if (changes.isEmpty) {
+          showToast('لم يتم حذف أي صفحة');
+          return;
+        }
+        if (onBatchGradesChanged != null) {
+          await onBatchGradesChanged(changes);
+        }
+        showToast('تم الحذف محليًا — سيتم المزامنة عند الاتصال');
+        return;
+      }
+
+      final firestore.FirebaseFirestore firestore1 =
+          firestore.FirebaseFirestore.instance;
+
       for (final item in items) {
         final partID = item['partId']?.toString() ?? '';
         final pageID = item['pageId']?.toString() ?? '';
@@ -1549,6 +1677,28 @@ Map<String, Map<String, Map<String, double>>> getGroupedCounts(Map<String, dynam
         final dateWithPrefix =
             item['dateWithPrefix']?.toString() ??
                 (status == 'New' ? 'N-$date' : 'R-$date');
+
+        if (GradeOfflineSync.isPendingEntry(dateWithPrefix)) {
+          await GradeOfflineSync.enqueueDelete(
+            branch: branch,
+            section: section,
+            studentId: studentID,
+            partId: partID,
+            pageId: pageID,
+            selectedDate: date,
+            dateWithPrefix: dateWithPrefix,
+            pageCount: double.tryParse(pageCount) ?? 1.0,
+          );
+          changes.add({
+            'partId': partID,
+            'pageId': pageID,
+            'selectedDate': date,
+            'dateWithPrefix': dateWithPrefix,
+            'pageCount': double.tryParse(pageCount) ?? 1.0,
+            'isDelete': true,
+          });
+          continue;
+        }
 
         final partDocRef = firestore1
             .collection('branches')
@@ -1571,7 +1721,7 @@ Map<String, Map<String, Map<String, double>>> getGroupedCounts(Map<String, dynam
             .doc(date.split('-')[0]);
 
         final pageDocRef = partDocRef.collection('pages').doc(pageID);
-        await updatepartsAndRecapafterdelete(
+        final deleted = await updatepartsAndRecapafterdelete(
           pageDocRef: pageDocRef,
           recapDocRef: recapDocRef,
           selectedDate: date,
@@ -1579,6 +1729,7 @@ Map<String, Map<String, Map<String, double>>> getGroupedCounts(Map<String, dynam
           pageCount: pageCount,
           showSuccessToast: false,
         );
+        if (!deleted) continue;
 
         changes.add({
           'partId': partID,
@@ -1988,6 +2139,17 @@ Future<Map<String, dynamic>> refreshStudentGradeData({
     'studentParts': results[0] as Map<String, dynamic>,
     'studentRecap': results[1] as Map<String, dynamic>,
   };
+}
+
+Future<void> persistStudentGradePartsLocally({
+  required String studentId,
+  required Map<String, dynamic> studentParts,
+}) async {
+  if (kIsWeb || studentId.isEmpty) return;
+  await sqlDatabaseHelper.replaceStudentGradePartsInSqlite(
+    studentID: studentId,
+    studentParts: studentParts,
+  );
 }
 
 /// Fetches recap for a single school year only.

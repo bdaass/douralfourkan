@@ -136,6 +136,10 @@ class _TeacherPageState extends State<TeacherPage> {
 
       if (teacherInformation != null && teacherInformation.isNotEmpty) {
         _cacheTeacherData(teacherInformation);
+        TeacherSessionCache.invalidateAllGradesForTeacher(
+          widget.branch,
+          widget.teacherName,
+        );
         setState(() => _applyTeacherData(teacherInformation!));
         unawaited(_backgroundRosterSync());
         return;
@@ -194,17 +198,19 @@ class _TeacherPageState extends State<TeacherPage> {
       final cachedStudent = TeacherSessionCache.findStudent(liveCache, studentId);
       if (cachedStudent == null) continue;
 
-      final hasGradeData = cachedStudent.studentParts.isNotEmpty ||
-          cachedStudent.studentRecap.isNotEmpty;
-      if (!hasGradeData) continue;
+      final cachedPages = _gradePageCount(cachedStudent);
+      final cachedRecap = cachedStudent.studentRecap;
+      if (cachedPages == 0 && cachedRecap.isEmpty) continue;
 
       synced[i] = TeacherSessionCache.cloneStudent(Student(
         studentInfo: synced[i].studentInfo,
-        studentParts: cachedStudent.studentParts,
+        studentParts: cachedPages > 0
+            ? cachedStudent.studentParts
+            : synced[i].studentParts,
         studentAttendances: synced[i].studentAttendances,
         studentHomeworks: synced[i].studentHomeworks,
-        studentRecap: cachedStudent.studentRecap.isNotEmpty
-            ? cachedStudent.studentRecap
+        studentRecap: cachedRecap.isNotEmpty
+            ? cachedRecap
             : synced[i].studentRecap,
       ));
     }
@@ -353,18 +359,43 @@ class _TeacherPageState extends State<TeacherPage> {
 
   Student? _findSelectedStudent() {
     if (selectedStudent == null || selectedStudent == 'اختر طالبًا') return null;
+
+    Student? fromCache;
+    Student? fromState;
     final cached = TeacherSessionCache.read(widget.branch, widget.teacherName);
     if (cached != null) {
       for (final student in cached['studentsList'] as List<Student>? ?? []) {
         if (student.studentInfo['studentName'] == selectedStudent) {
-          return student;
+          fromCache = student;
+          break;
         }
       }
     }
     for (final student in _teacher.studentsList) {
-      if (student.studentInfo['studentName'] == selectedStudent) return student;
+      if (student.studentInfo['studentName'] == selectedStudent) {
+        fromState = student;
+        break;
+      }
     }
-    return null;
+
+    if (fromCache != null &&
+        _gradePageCount(fromCache) >= _gradePageCount(fromState) &&
+        _gradePageCount(fromCache) > 0) {
+      return fromCache;
+    }
+    if (fromState != null && _gradePageCount(fromState) > 0) return fromState;
+    return fromCache ?? fromState;
+  }
+
+  int _gradePageCount(Student? student) {
+    if (student == null) return 0;
+    var count = 0;
+    for (final entry in student.studentParts.values) {
+      if (entry is! Map) continue;
+      final pages = entry['pages'];
+      if (pages is Map) count += pages.length;
+    }
+    return count;
   }
 
   void _showAttendanceDialog() {

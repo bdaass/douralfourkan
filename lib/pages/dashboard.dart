@@ -32,6 +32,7 @@ class _DashboardPageState extends State<DashboardPage> {
   DashboardContent? _cachedContent;
   bool _isContentAdmin = false;
   StreamSubscription<DashboardContent>? _cacheSubscription;
+  StreamSubscription<List<String>>? _branchesSubscription;
   final _scrollController = ScrollController();
   final _newsSectionKey = GlobalKey();
   final _branchesSectionKey = GlobalKey();
@@ -49,6 +50,9 @@ class _DashboardPageState extends State<DashboardPage> {
     _cacheSubscription = DashboardContentService.onCacheUpdated.listen((_) {
       _applyCachedContent();
     });
+    _branchesSubscription = watchBranches().listen((branches) {
+      unawaited(DashboardContentService.syncBranchesList(branches));
+    });
     _isContentAdmin = globalcurrentusertype == 'admin';
     _loadAdminSession();
   }
@@ -56,6 +60,7 @@ class _DashboardPageState extends State<DashboardPage> {
   @override
   void dispose() {
     _cacheSubscription?.cancel();
+    _branchesSubscription?.cancel();
     _scrollController.dispose();
     super.dispose();
   }
@@ -97,8 +102,7 @@ class _DashboardPageState extends State<DashboardPage> {
   }
 
   Future<void> _onPullToRefresh() async {
-    invalidateBranchesCache();
-    await fetchBranchesData(forceRefresh: true);
+    await DashboardContentService.refreshBranchesInCache();
     await _reloadContent(forceRefresh: true);
   }
 
@@ -297,7 +301,6 @@ class _DashboardPageState extends State<DashboardPage> {
                                 horizontal: r.horizontalPadding,
                               ),
                               child: DashboardAdminPanel(
-                                branches: content.branches,
                                 onChanged: _reloadContent,
                               ),
                             ),

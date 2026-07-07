@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart' hide TextDirection;
+import 'dart:async';
 
 import '../app_theme.dart';
 import '../common_functions.dart';
@@ -55,6 +56,7 @@ class _MessagesPageState extends State<MessagesPage>
   String? _composeBranch;
   Stream<List<InboxMessage>>? _inboxStream;
   late final Stream<List<Announcement>> _sentStream;
+  StreamSubscription<List<String>>? _branchesSubscription;
 
   String get _userKey => MessagingService.userKey(
         role: widget.userRole,
@@ -87,6 +89,17 @@ class _MessagesPageState extends State<MessagesPage>
       senderName: widget.userName,
     );
     _loadBranches();
+    if (widget.userRole == 'director') {
+      _branchesSubscription = watchBranches().listen((branches) {
+        if (!mounted) return;
+        setState(() {
+          _branches = branches;
+          if (_composeBranch == null || !_branches.contains(_composeBranch)) {
+            _composeBranch = _branches.isNotEmpty ? _branches.first : null;
+          }
+        });
+      });
+    }
   }
 
   Future<void> _loadBranches() async {
@@ -96,7 +109,7 @@ class _MessagesPageState extends State<MessagesPage>
       return;
     }
     if (widget.userRole == 'director') {
-      final list = await fetchBranchesData();
+      final list = await fetchBranchesData(forceRefresh: true);
       if (!mounted) return;
       setState(() {
         _branches = list;
@@ -110,6 +123,7 @@ class _MessagesPageState extends State<MessagesPage>
 
   @override
   void dispose() {
+    _branchesSubscription?.cancel();
     _tabs.dispose();
     super.dispose();
   }

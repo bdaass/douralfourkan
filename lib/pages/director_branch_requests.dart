@@ -33,7 +33,7 @@ class _DirectorBranchRequestsPageState extends State<DirectorBranchRequestsPage>
         showToast(error);
         return;
       }
-      showToast('تم اعتماد الفرع وإضافته');
+      showToast('تم اعتماد الفرع وإضافة المشرف');
     } catch (e) {
       showToast('خطأ: $e');
     } finally {
@@ -128,6 +128,17 @@ class _DirectorBranchRequestsPageState extends State<DirectorBranchRequestsPage>
                             style: TextStyle(
                               color: Colors.grey.shade600,
                               fontSize: 12,
+                            ),
+                          ),
+                        ],
+                        if (request.supervisorName != null &&
+                            request.supervisorName!.isNotEmpty) ...[
+                          const SizedBox(height: 10),
+                          Text(
+                            'مشرف الفرع: ${request.supervisorName}',
+                            style: TextStyle(
+                              color: Colors.grey.shade800,
+                              fontWeight: FontWeight.w600,
                             ),
                           ),
                         ],

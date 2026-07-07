@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
 import '../app_theme.dart';
+import '../common_functions.dart';
 import '../dashboard_contact_service.dart';
 import '../dashboard_registration_service.dart';
 import '../responsive_layout.dart';
@@ -10,12 +11,10 @@ import 'responsive_form_widgets.dart';
 import 'web_layout.dart';
 
 class DashboardAdminPanel extends StatelessWidget {
-  final List<String> branches;
   final VoidCallback onChanged;
 
   const DashboardAdminPanel({
     super.key,
-    required this.branches,
     required this.onChanged,
   });
 
@@ -173,7 +172,7 @@ class DashboardAdminPanel extends StatelessWidget {
   }
 
   Widget _structuralRequestForm(BuildContext context) {
-    return _StructuralRequestForm(branches: branches);
+    return const _StructuralRequestForm();
   }
 
   Widget _contactMessageCard(BuildContext context, DashboardContactMessage msg) {
@@ -279,9 +278,7 @@ class DashboardAdminPanel extends StatelessWidget {
 }
 
 class _StructuralRequestForm extends StatefulWidget {
-  final List<String> branches;
-
-  const _StructuralRequestForm({required this.branches});
+  const _StructuralRequestForm();
 
   @override
   State<_StructuralRequestForm> createState() => _StructuralRequestFormState();
@@ -290,33 +287,64 @@ class _StructuralRequestForm extends StatefulWidget {
 class _StructuralRequestFormState extends State<_StructuralRequestForm> {
   String _type = 'add_branch';
   final _branchCtrl = TextEditingController();
+  final _supervisorCtrl = TextEditingController();
   final _sectionCtrl = TextEditingController();
   final _teacherCtrl = TextEditingController();
   final _detailsCtrl = TextEditingController();
   String? _selectedBranch;
   bool _saving = false;
-
-  @override
-  void initState() {
-    super.initState();
-    if (widget.branches.isNotEmpty) {
-      _selectedBranch = widget.branches.first;
-    }
-  }
+  List<String> _latestBranches = [];
 
   @override
   void dispose() {
     _branchCtrl.dispose();
+    _supervisorCtrl.dispose();
     _sectionCtrl.dispose();
     _teacherCtrl.dispose();
     _detailsCtrl.dispose();
     super.dispose();
   }
 
+  void _ensureSelectedBranch(List<String> branches) {
+    if (branches.isEmpty) {
+      _selectedBranch = null;
+      return;
+    }
+    if (_selectedBranch == null || !branches.contains(_selectedBranch)) {
+      _selectedBranch = branches.first;
+    }
+  }
+
+  String? _branchDropdownValue(List<String> branches) {
+    if (branches.isEmpty) return null;
+    if (_selectedBranch != null && branches.contains(_selectedBranch)) {
+      return _selectedBranch;
+    }
+    return branches.first;
+  }
+
   Future<void> _submit() async {
+    if (_type == 'add_branch') {
+      final branchName = _branchCtrl.text.trim();
+      final supervisorName = _supervisorCtrl.text.trim();
+      if (branchName.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('اسم الفرع مطلوب')),
+        );
+        return;
+      }
+      if (supervisorName.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('اسم مشرف الفرع مطلوب')),
+        );
+        return;
+      }
+    }
+
     final branch = _type == 'add_branch'
         ? _branchCtrl.text.trim()
-        : (_selectedBranch ?? _branchDropdownValue ?? '').trim();
+        : (_selectedBranch ?? _branchDropdownValue(_latestBranches) ?? '')
+            .trim();
 
     if (branch.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -329,6 +357,8 @@ class _StructuralRequestFormState extends State<_StructuralRequestForm> {
     final error = await DashboardRegistrationService.submitAdminRequest(
       type: _type,
       branch: branch,
+      supervisorName:
+          _type == 'add_branch' ? _supervisorCtrl.text.trim() : null,
       section: _sectionCtrl.text.trim().isEmpty ? null : _sectionCtrl.text.trim(),
       teacherName:
           _teacherCtrl.text.trim().isEmpty ? null : _teacherCtrl.text.trim(),
@@ -343,6 +373,7 @@ class _StructuralRequestFormState extends State<_StructuralRequestForm> {
     }
 
     _branchCtrl.clear();
+    _supervisorCtrl.clear();
     _sectionCtrl.clear();
     _teacherCtrl.clear();
     _detailsCtrl.clear();
@@ -357,16 +388,20 @@ class _StructuralRequestFormState extends State<_StructuralRequestForm> {
     );
   }
 
-  String? get _branchDropdownValue {
-    if (widget.branches.isEmpty) return null;
-    if (_selectedBranch != null && widget.branches.contains(_selectedBranch)) {
-      return _selectedBranch;
-    }
-    return widget.branches.first;
-  }
-
   @override
   Widget build(BuildContext context) {
+    return StreamBuilder<List<String>>(
+      stream: watchBranches(),
+      builder: (context, snapshot) {
+        final branches = snapshot.data ?? const <String>[];
+        _latestBranches = branches;
+        _ensureSelectedBranch(branches);
+        return _buildForm(context, branches);
+      },
+    );
+  }
+
+  Widget _buildForm(BuildContext context, List<String> branches) {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -392,18 +427,37 @@ class _StructuralRequestFormState extends State<_StructuralRequestForm> {
               onChanged: (v) => setState(() => _type = v ?? 'add_branch'),
             ),
             const SizedBox(height: 12),
-            if (_type == 'add_branch')
+            if (_type == 'add_branch') ...[
               ResponsiveTextField(
                 controller: _branchCtrl,
                 decoration: const InputDecoration(labelText: 'اسم الفرع الجديد'),
-              )
-            else if (widget.branches.isEmpty)
+              ),
+              const SizedBox(height: 12),
+              ResponsiveTextField(
+                controller: _supervisorCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'اسم مشرف الفرع',
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  'كلمة مرور المشرف الافتراضية هي اسمه، ويمكن تغييرها لاحقاً.',
+                  style: TextStyle(
+                    color: Colors.grey.shade600,
+                    fontSize: 12,
+                    height: 1.4,
+                  ),
+                ),
+              ),
+            ]
+            else if (branches.isEmpty)
               const Text('لا توجد فروع متاحة. يجب إضافة فرع أولاً.')
             else
               ResponsiveFormDropdown<String>(
-                value: _branchDropdownValue,
+                value: _branchDropdownValue(branches),
                 decoration: const InputDecoration(labelText: 'الفرع'),
-                items: widget.branches
+                items: branches
                     .map((b) => DropdownMenuItem(value: b, child: Text(b)))
                     .toList(),
                 onChanged: (v) => setState(() => _selectedBranch = v),
@@ -431,8 +485,7 @@ class _StructuralRequestFormState extends State<_StructuralRequestForm> {
               context,
               child: FilledButton(
                 onPressed: _saving ||
-                        (_type == 'add_section_with_teacher' &&
-                            widget.branches.isEmpty)
+                        (_type == 'add_section_with_teacher' && branches.isEmpty)
                     ? null
                     : _submit,
                 style: FilledButton.styleFrom(backgroundColor: AppColors.primary),

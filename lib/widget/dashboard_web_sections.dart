@@ -356,7 +356,7 @@ class _ParticipateBody extends StatelessWidget {
               crossAxisCount: columns,
               mainAxisSpacing: 16,
               crossAxisSpacing: 16,
-              mainAxisExtent: r.isDesktop ? 108 : 100,
+              mainAxisExtent: r.isDesktop ? 124 : 132,
             ),
             itemCount: _items.length,
             itemBuilder: (context, index) =>
@@ -412,13 +412,14 @@ class _ParticipateCard extends StatelessWidget {
       return WebContentCard(
         padding: EdgeInsets.all(r.sp(12, desktop: 14)),
         child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            _iconBadge(r, size: 40),
-            const SizedBox(width: 12),
+            _iconBadge(r, size: 36),
+            const SizedBox(width: 10),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.center,
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
@@ -427,19 +428,20 @@ class _ParticipateCard extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontWeight: FontWeight.bold,
-                      fontSize: r.sp(14, desktop: 15),
+                      fontSize: r.sp(13, desktop: 14),
                       color: AppColors.primaryDark,
+                      height: 1.25,
                     ),
                   ),
-                  const SizedBox(height: 6),
+                  const SizedBox(height: 4),
                   Text(
                     item.description,
-                    maxLines: 3,
+                    maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       color: Colors.grey.shade700,
-                      fontSize: r.sp(12, desktop: 13),
-                      height: 1.45,
+                      fontSize: r.sp(11, desktop: 12),
+                      height: 1.35,
                     ),
                   ),
                 ],

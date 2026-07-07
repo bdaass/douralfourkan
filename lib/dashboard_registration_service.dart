@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart' as firestore;
 
 import 'common_functions.dart';
+import 'dashboard_content_service.dart';
 import 'student_request_service.dart';
 
 class DashboardRegistration {
@@ -51,6 +52,7 @@ class DashboardAdminRequest {
   final String branch;
   final String? section;
   final String? teacherName;
+  final String? supervisorName;
   final String? details;
   final String status;
   final DateTime? requestedAt;
@@ -61,6 +63,7 @@ class DashboardAdminRequest {
     required this.branch,
     this.section,
     this.teacherName,
+    this.supervisorName,
     this.details,
     required this.status,
     this.requestedAt,
@@ -77,6 +80,7 @@ class DashboardAdminRequest {
       branch: data['branch']?.toString() ?? '',
       section: data['section']?.toString(),
       teacherName: data['teacherName']?.toString(),
+      supervisorName: data['supervisorName']?.toString(),
       details: data['details']?.toString(),
       status: data['status']?.toString() ?? 'pending_supervisor',
       requestedAt: ts is firestore.Timestamp ? ts.toDate() : null,
@@ -144,26 +148,40 @@ class DashboardRegistrationService {
   }
 
   static Stream<List<DashboardRegistration>> watchPendingRegistrations() {
-    return _registrations
-        .where('status', isEqualTo: 'pending_admin')
-        .orderBy('requestedAt', descending: true)
-        .limit(50)
-        .snapshots()
-        .map(
-          (snap) => snap.docs.map(DashboardRegistration.fromDoc).toList(),
+    return _registrations.snapshots().map(
+      (snap) {
+        final pending = snap.docs
+            .map(DashboardRegistration.fromDoc)
+            .where((reg) => reg.status == 'pending_admin')
+            .toList();
+        pending.sort(
+          (a, b) => (b.requestedAt ?? DateTime.fromMillisecondsSinceEpoch(0))
+              .compareTo(a.requestedAt ?? DateTime.fromMillisecondsSinceEpoch(0)),
         );
+        return pending.take(50).toList();
+      },
+    );
   }
 
   static Stream<List<DashboardRegistration>> watchPendingRegistrationsForBranch(
     String branch,
   ) {
-    return _registrations
-        .where('status', isEqualTo: 'pending_supervisor')
-        .where('branch', isEqualTo: branch)
-        .orderBy('requestedAt', descending: true)
-        .limit(30)
-        .snapshots()
-        .map((snap) => snap.docs.map(DashboardRegistration.fromDoc).toList());
+    return _registrations.snapshots().map(
+      (snap) {
+        final pending = snap.docs
+            .map(DashboardRegistration.fromDoc)
+            .where(
+              (reg) =>
+                  reg.status == 'pending_supervisor' && reg.branch == branch,
+            )
+            .toList();
+        pending.sort(
+          (a, b) => (b.requestedAt ?? DateTime.fromMillisecondsSinceEpoch(0))
+              .compareTo(a.requestedAt ?? DateTime.fromMillisecondsSinceEpoch(0)),
+        );
+        return pending.take(30).toList();
+      },
+    );
   }
 
   static Future<String?> approveRegistration(DashboardRegistration reg) async {
@@ -219,6 +237,7 @@ class DashboardRegistrationService {
     required String branch,
     String? section,
     String? teacherName,
+    String? supervisorName,
     String? details,
   }) async {
     if (branch.trim().isEmpty) return 'اسم الفرع مطلوب';
@@ -226,6 +245,12 @@ class DashboardRegistrationService {
     final normalizedType = type == 'add_section' || type == 'add_teacher'
         ? 'add_section_with_teacher'
         : type;
+
+    if (normalizedType == 'add_branch') {
+      if (supervisorName == null || supervisorName.trim().isEmpty) {
+        return 'اسم مشرف الفرع مطلوب';
+      }
+    }
 
     if (normalizedType == 'add_section_with_teacher') {
       if (section == null || section.trim().isEmpty) {
@@ -244,6 +269,7 @@ class DashboardRegistrationService {
       'branch': branch.trim(),
       if (section != null) 'section': section.trim(),
       if (teacherName != null) 'teacherName': teacherName.trim(),
+      if (supervisorName != null) 'supervisorName': supervisorName.trim(),
       if (details != null && details.isNotEmpty) 'details': details.trim(),
       'status': status,
       'requestedAt': firestore.FieldValue.serverTimestamp(),
@@ -263,15 +289,18 @@ class DashboardRegistrationService {
   }
 
   static Stream<List<DashboardAdminRequest>> watchPendingDirectorBranchRequests() {
-    return _adminRequests
-        .where('status', isEqualTo: 'pending_director')
-        .limit(50)
-        .snapshots()
-        .map(
-          (snap) => _sortAdminRequestsByDate(
-            snap.docs.map(DashboardAdminRequest.fromDoc).toList(),
-          ),
-        );
+    return _adminRequests.snapshots().map(
+      (snap) => _sortAdminRequestsByDate(
+        snap.docs
+            .map(DashboardAdminRequest.fromDoc)
+            .where(
+              (request) =>
+                  request.status == 'pending_director' &&
+                  request.type == 'add_branch',
+            )
+            .toList(),
+      ),
+    );
   }
 
   static Future<String?> directorApproveBranchRequest({
@@ -281,6 +310,8 @@ class DashboardRegistrationService {
     if (request.type != 'add_branch') return 'نوع الطلب غير صالح';
     final branchName = request.branch.trim();
     if (branchName.isEmpty) return 'اسم الفرع مطلوب';
+    final supervisorName = request.supervisorName?.trim() ?? '';
+    if (supervisorName.isEmpty) return 'اسم مشرف الفرع مطلوب';
 
     final existing = await _db.collection('brancheslist').get();
     final taken = existing.docs.any(
@@ -299,6 +330,18 @@ class DashboardRegistrationService {
       'name': branchName,
       'createdAt': firestore.FieldValue.serverTimestamp(),
     });
+    batch.set(
+      _db
+          .collection('branches')
+          .doc(branchName)
+          .collection('supervisors')
+          .doc(),
+      {
+        'name': supervisorName,
+        'password': supervisorName,
+        'createdAt': firestore.FieldValue.serverTimestamp(),
+      },
+    );
     batch.set(_db.collection('dashboard_branches').doc(branchDocId), {
       'name': branchName,
       'location': 'عكار — لبنان',
@@ -311,7 +354,7 @@ class DashboardRegistrationService {
     });
 
     await batch.commit();
-    invalidateBranchesCache();
+    await DashboardContentService.refreshBranchesInCache();
     return null;
   }
 
@@ -372,32 +415,31 @@ class DashboardRegistrationService {
   }
 
   static Stream<List<DashboardAdminRequest>> watchAllPendingAdminRequests() {
-    return _adminRequests
-        .where('status', isEqualTo: 'pending_supervisor')
-        .limit(50)
-        .snapshots()
-        .map(
-          (snap) => _sortAdminRequestsByDate(
-            snap.docs.map(DashboardAdminRequest.fromDoc).toList(),
-          ),
-        );
+    return _adminRequests.snapshots().map(
+      (snap) => _sortAdminRequestsByDate(
+        snap.docs
+            .map(DashboardAdminRequest.fromDoc)
+            .where((request) => request.status == 'pending_supervisor')
+            .toList(),
+      ),
+    );
   }
 
   static Stream<List<DashboardAdminRequest>> watchPendingAdminRequestsForBranch(
     String branch,
   ) {
-    return _adminRequests
-        .where('branch', isEqualTo: branch)
-        .limit(50)
-        .snapshots()
-        .map(
-          (snap) => _sortAdminRequestsByDate(
-            snap.docs
-                .map(DashboardAdminRequest.fromDoc)
-                .where((request) => request.status == 'pending_supervisor')
-                .toList(),
-          ),
-        );
+    return _adminRequests.snapshots().map(
+      (snap) => _sortAdminRequestsByDate(
+        snap.docs
+            .map(DashboardAdminRequest.fromDoc)
+            .where(
+              (request) =>
+                  request.status == 'pending_supervisor' &&
+                  request.branch == branch,
+            )
+            .toList(),
+      ),
+    );
   }
 
   static Future<void> markAdminRequestHandled(String id) async {

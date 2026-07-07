@@ -429,6 +429,46 @@ class DashboardContentService {
     _memoryCacheAt = null;
   }
 
+  static bool _sameBranchLists(List<String> a, List<String> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
+  static Future<List<String>> refreshBranchesInCache() async {
+    final branches = await refreshBranchesData();
+    await syncBranchesList(branches);
+    return branches;
+  }
+
+  static Future<void> syncBranchesList(List<String> branches) async {
+    if (_memoryCache == null) return;
+    if (_sameBranchLists(_memoryCache!.branches, branches)) return;
+
+    final profiles = Map<String, BranchProfile>.from(_memoryCache!.branchProfiles);
+    final missing =
+        branches.where((branch) => !profiles.containsKey(branch)).toList();
+    if (missing.isNotEmpty) {
+      profiles.addAll(await fetchBranchProfiles(missing));
+    }
+
+    final prunedProfiles = <String, BranchProfile>{
+      for (final branch in branches)
+        branch: profiles[branch] ?? BranchProfile.fallback(branch),
+    };
+    final stats = await _fetchStatsFast(branches, prunedProfiles);
+
+    _memoryCache = _memoryCache!.copyWith(
+      branches: branches,
+      branchProfiles: prunedProfiles,
+      stats: stats,
+    );
+    _memoryCacheAt = DateTime.now();
+    _publishCache();
+  }
+
   static Future<DashboardContent> load({bool forceRefresh = false}) async {
     if (!forceRefresh &&
         _memoryCache != null &&

@@ -69,8 +69,12 @@ service cloud.firestore {
       allow write: if true;
     }
 
-    match /branches/{branchId}/{document=**} {
+    match /branches/{branchId} {
       allow read, write: if true;
+
+      match /{document=**} {
+        allow read, write: if true;
+      }
     }
 
     match /admin/{docId} {
@@ -81,10 +85,6 @@ service cloud.firestore {
     match /directors/{docId} {
       allow read: if true;
       allow write: if false;
-    }
-
-    match /branches/{branchId}/student_requests/{requestId} {
-      allow read, write: if true;
     }
 
     match /{document=**} {

@@ -35,6 +35,7 @@ class _LoginLayoutState extends State<LoginLayout> {
   bool _isPasswordVisible = false;
   bool _isLoading = false;
   bool _loadingBranches = true;
+  StreamSubscription<List<String>>? _branchesSubscription;
 
   @override
   void initState() {
@@ -43,17 +44,34 @@ class _LoginLayoutState extends State<LoginLayout> {
     globalcurrentuserbranch = "";
     globalcurrentusername = "";
     selectedUserType = widget.initialUserType;
-    fetchBranchesData().then((fetchedBranches) {
-      if (!mounted) return;
-      setState(() {
-        branchesList = fetchedBranches;
-        _loadingBranches = false;
-      });
-    }).catchError((error) {
-      debugPrint('Error fetching branches: $error');
-      if (mounted) setState(() => _loadingBranches = false);
-    });
+    _branchesSubscription = watchBranches().listen(
+      (fetchedBranches) {
+        if (!mounted) return;
+        setState(() {
+          branchesList = fetchedBranches;
+          _loadingBranches = false;
+          if (_needsBranch &&
+              selectedBranch != null &&
+              !branchesList.contains(selectedBranch)) {
+            selectedBranch =
+                branchesList.isNotEmpty ? branchesList.first : null;
+          }
+        });
+      },
+      onError: (error) {
+        debugPrint('Error fetching branches: $error');
+        if (mounted) setState(() => _loadingBranches = false);
+      },
+    );
     _autoLogin();
+  }
+
+  @override
+  void dispose() {
+    _branchesSubscription?.cancel();
+    usernameController.dispose();
+    passwordController.dispose();
+    super.dispose();
   }
   
   static const _userTypes = [
@@ -576,13 +594,6 @@ class _LoginLayoutState extends State<LoginLayout> {
     }
   }
 }
-
-  @override
-  void dispose() {
-    usernameController.dispose();
-    passwordController.dispose();
-    super.dispose();
-  }
 
   Future<void> _autoLogin() async {
     final SharedPreferences prefs = await SharedPreferences.getInstance();

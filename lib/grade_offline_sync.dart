@@ -8,6 +8,7 @@ import 'SQLITE.dart';
 import 'common_functions.dart';
 import 'grade_local_patch.dart';
 import 'static_classes.dart';
+import 'teacher_session_cache.dart';
 
 /// Local-only prefix on studyHistory entries until Firestore sync completes.
 class GradeOfflineSync {
@@ -16,6 +17,8 @@ class GradeOfflineSync {
   static const pendingMarker = '~';
   static StreamSubscription<ConnectivityResult>? _connectivitySub;
   static final ValueNotifier<int> pendingCount = ValueNotifier(0);
+  static final ValueNotifier<Set<String>> syncedStudentIds =
+      ValueNotifier<Set<String>>({});
 
   static void init() {
     if (kIsWeb) return;
@@ -51,6 +54,75 @@ class GradeOfflineSync {
   static String pendingNorr(String dateWithPrefix) {
     final normalized = fromPendingEntry(dateWithPrefix);
     return normalized.split('-').first;
+  }
+
+  static Student normalizeStudent(Student student) {
+    return Student(
+      studentInfo: Map<String, dynamic>.from(student.studentInfo),
+      studentParts: normalizePartsMap(student.studentParts),
+      studentAttendances:
+          Map<String, dynamic>.from(student.studentAttendances),
+      studentHomeworks: Map<String, dynamic>.from(student.studentHomeworks),
+      studentRecap: Map<String, dynamic>.from(student.studentRecap),
+    );
+  }
+
+  static Future<Map<String, dynamic>> loadStudentPartsFromSqlite(
+    String studentId,
+  ) async {
+    if (kIsWeb || studentId.isEmpty) return {};
+
+    final partsRecords = await sqlDatabaseHelper.getStudentParts(studentId);
+    if (partsRecords.isEmpty) return {};
+
+    final partsMap = <String, dynamic>{};
+    for (final part in partsRecords) {
+      final partID = part['partID']?.toString() ?? '';
+      if (partID.isEmpty) continue;
+      final pages = await sqlDatabaseHelper.getPagesForPart(studentId, partID);
+      final pagesMap = <String, dynamic>{};
+      for (final page in pages) {
+        final pageID = page['pageID']?.toString() ?? '';
+        if (pageID.isEmpty) continue;
+        final history = _historyList(page['studyHistory'])
+            .map(fromPendingEntry)
+            .toList();
+        pagesMap[pageID] = {
+          'pageID': pageID,
+          'lastData': page['lastData']?.toString() ?? '',
+          'pagenumber': page['pagenumber']?.toString() ?? pageID,
+          'toAya': page['toAya']?.toString() ?? '',
+          'studyHistory': history,
+        };
+      }
+      partsMap[partID] = {'partID': partID, 'pages': pagesMap};
+    }
+    return normalizePartsMap(partsMap);
+  }
+
+  static Future<void> patchTeacherCacheStudent({
+    required String branch,
+    required String teacherName,
+    required String studentId,
+    required Map<String, dynamic> parts,
+  }) async {
+    if (parts.isEmpty) return;
+    final cached = TeacherSessionCache.read(branch, teacherName);
+    final existing = TeacherSessionCache.findStudent(cached, studentId);
+    if (existing == null) return;
+
+    TeacherSessionCache.patchStudent(
+      branch,
+      teacherName,
+      Student(
+        studentInfo: Map<String, dynamic>.from(existing.studentInfo),
+        studentParts: parts,
+        studentAttendances:
+            Map<String, dynamic>.from(existing.studentAttendances),
+        studentHomeworks: Map<String, dynamic>.from(existing.studentHomeworks),
+        studentRecap: Map<String, dynamic>.from(existing.studentRecap),
+      ),
+    );
   }
 
   static Future<void> refreshPendingCount() async {
@@ -245,6 +317,11 @@ class GradeOfflineSync {
     }
 
     await refreshPendingCount();
+
+    if (touchedStudents.isNotEmpty) {
+      syncedStudentIds.value = Set<String>.from(touchedStudents);
+    }
+
     return synced;
   }
 
@@ -344,6 +421,7 @@ class GradeOfflineSync {
           dateWithPrefix: dateWithPrefix,
           pageCount: pageCount.toString(),
           showSuccessToast: false,
+          allowAlreadyApplied: true,
         );
       }
     } catch (_) {

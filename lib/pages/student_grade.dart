@@ -535,12 +535,61 @@ class _GradesPageState extends State<GradesPage> {
 
   Future<void> _bootstrapOfflineSync() async {
     await GradeOfflineSync.refreshPendingCount();
-    if (!await hasNetworkConnection()) return;
-    final synced = await GradeOfflineSync.syncAll();
-    if (!mounted || synced == 0) return;
-    if (globalcurrentusertype == 'teacher') {
-      await _initializeTeacherGradeData();
+    if (!await hasNetworkConnection()) {
+      if (GradeOfflineSync.pendingCount.value == 0) {
+        await _applyPostOfflineSync();
+      }
+      return;
     }
+    await GradeOfflineSync.syncAll();
+    if (!mounted) return;
+    if (GradeOfflineSync.pendingCount.value == 0) {
+      await _applyPostOfflineSync();
+    }
+  }
+
+  Future<void> _applyPostOfflineSync() async {
+    if (!mounted) return;
+    final studentId = student.studentInfo['studentID']?.toString() ?? '';
+    if (studentId.isEmpty) return;
+
+    final sqliteParts =
+        await GradeOfflineSync.loadStudentPartsFromSqlite(studentId);
+    final normalizedParts = sqliteParts.isNotEmpty
+        ? sqliteParts
+        : GradeOfflineSync.normalizePartsMap(student.studentParts);
+
+    final normalized = GradeOfflineSync.normalizeStudent(
+      Student(
+        studentInfo: Map<String, dynamic>.from(student.studentInfo),
+        studentParts: normalizedParts,
+        studentAttendances:
+            Map<String, dynamic>.from(student.studentAttendances),
+        studentHomeworks: Map<String, dynamic>.from(student.studentHomeworks),
+        studentRecap: Map<String, dynamic>.from(student.studentRecap),
+      ),
+    );
+
+    if (!mounted) return;
+    setState(() => student = normalized);
+
+    StudentSessionCache.patchFromStudent(
+      widget.branch,
+      widget.studentName,
+      normalized,
+    );
+    if (globalcurrentusertype == 'teacher') {
+      final teacherName =
+          student.studentInfo['teacherName']?.toString() ?? '';
+      _syncTeacherCache(normalized, teacherName);
+    }
+  }
+
+  void _onStudentsSynced() {
+    final studentId = student.studentInfo['studentID']?.toString() ?? '';
+    if (studentId.isEmpty) return;
+    if (!GradeOfflineSync.syncedStudentIds.value.contains(studentId)) return;
+    unawaited(_applyPostOfflineSync());
   }
 
   Widget _pendingSyncBanner() {
@@ -591,6 +640,7 @@ class _GradesPageState extends State<GradesPage> {
     }
     _initializeStudentData();
     if (!kIsWeb) {
+      GradeOfflineSync.syncedStudentIds.addListener(_onStudentsSynced);
       unawaited(_bootstrapOfflineSync());
     }
 
@@ -865,6 +915,9 @@ class _GradesPageState extends State<GradesPage> {
 
   @override
   void dispose() {
+    if (!kIsWeb) {
+      GradeOfflineSync.syncedStudentIds.removeListener(_onStudentsSynced);
+    }
     _ammascrollcontroller.dispose();
     _tabarakscrollcontroller.dispose();
     _otherpartscrollcontroller.dispose();

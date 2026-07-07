@@ -1506,6 +1506,7 @@ Map<String, Map<String, Map<String, double>>> getGroupedCounts(Map<String, dynam
   required String dateWithPrefix,
   required String pageCount,
   bool showSuccessToast = true,
+  bool allowAlreadyApplied = false,
 }) async {
 
   final pageDoc = await pageDocRef.get();
@@ -1571,6 +1572,7 @@ Map<String, Map<String, Map<String, double>>> getGroupedCounts(Map<String, dynam
       }
       return true;
     } else {
+      if (allowAlreadyApplied) return true;
       if (showSuccessToast) {
         showToast("التاريخ غير موجود في السجل");
       }
@@ -1578,6 +1580,7 @@ Map<String, Map<String, Map<String, double>>> getGroupedCounts(Map<String, dynam
     }
 
   } else {
+    if (allowAlreadyApplied) return true;
     if (showSuccessToast) {
       showToast("المستند غير موجود");
     }

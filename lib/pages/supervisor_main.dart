@@ -223,6 +223,7 @@ class _SupervisorPageState extends State<SupervisorPage> {
     if (!force && _recapReadyInSession) return Future.value();
     if (_activeRecapSync != null) return _activeRecapSync!;
     if (!force && !_supervisorNeedsRecap(_supervisor.teachersList)) {
+      _recapReadyInSession = true;
       return Future.value();
     }
     _activeRecapSync = _runRecapSync(force: force).whenComplete(() {
@@ -282,9 +283,8 @@ class _SupervisorPageState extends State<SupervisorPage> {
       await _hydrateRecapFromSqlite();
     }
 
-    if (!_recapReadyInSession &&
-        _supervisorNeedsRecap(_supervisorFromCacheOrState().teachersList)) {
-      await _ensureRecapSynced();
+    if (!_recapReadyInSession) {
+      await _ensureRecapSynced(force: true);
       if (!mounted) return;
     }
 
@@ -374,13 +374,14 @@ class _SupervisorPageState extends State<SupervisorPage> {
       showToast('لا يوجد اتصال بالإنترنت');
       return;
     }
-      await _syncFromServer(
+    _recapReadyInSession = false;
+    await _syncFromServer(
       showSuccessToast: false,
       clearLocal: false,
       force: true,
-      refreshRecap: false,
+      refreshRecap: true,
     );
-    _recapReadyInSession = false;
+    await _ensureRecapSynced(force: true);
     if (mounted) showToast('تم تحديث البيانات');
   }
 

@@ -112,8 +112,54 @@ class DirStatisticsPageState extends State<DirStatisticsPage> {
       ageFilter: selectedAgeFilter,
       levelFilter: selectedLevelFilter,
       branchFilter: selectedBranch,
+      sectionFilter: selectedSection,
     );
     if (notify && mounted) setState(() {});
+  }
+
+  bool _isSectionValueValid(String? value) {
+    if (value == null || value == 'All') return true;
+    if (selectedBranch != 'All') {
+      return (sectionNames[selectedBranch] ?? []).contains(value);
+    }
+    return value.contains(kDirectorSectionKeySep);
+  }
+
+  List<DropdownMenuItem<String>> _sectionDropdownItems() {
+    return [
+      const DropdownMenuItem(value: 'All', child: Text('كل الحلقات')),
+      if (selectedBranch == 'All')
+        for (final branch in branchNames)
+          for (final section in sectionNames[branch] ?? [])
+            DropdownMenuItem(
+              value: directorSectionFilterKey(branch, section),
+              child: Text('$branch — $section'),
+            )
+      else if (selectedBranch != null && sectionNames.containsKey(selectedBranch))
+        ...sectionNames[selectedBranch]!
+            .map((section) => DropdownMenuItem(value: section, child: Text(section))),
+    ];
+  }
+
+  void _onBranchChanged(String? value, {bool refreshDetailed = false}) {
+    if (value == null) return;
+    setState(() {
+      selectedBranch = value;
+      if (!_isSectionValueValid(selectedSection)) {
+        selectedSection = 'All';
+      }
+      _showAllDataNumbers(selectedBranch, selectedSection);
+      if (refreshDetailed) _refreshDetailedRows(notify: false);
+    });
+  }
+
+  void _onSectionChanged(String? value, {bool refreshDetailed = false}) {
+    if (value == null) return;
+    setState(() {
+      selectedSection = value;
+      _showAllDataNumbers(selectedBranch, selectedSection);
+      if (refreshDetailed) _refreshDetailedRows(notify: false);
+    });
   }
 
   void _onSearchChanged(String query) {
@@ -121,42 +167,6 @@ class DirStatisticsPageState extends State<DirStatisticsPage> {
     _searchDebounce?.cancel();
     _searchDebounce = Timer(const Duration(milliseconds: 250), () {
       if (mounted) _refreshDetailedRows();
-    });
-  }
-
-  List<DropdownMenuItem<String>> _sectionDropdownItems() {
-    return [
-      const DropdownMenuItem(value: 'All', child: Text('كل الحلقات')),
-      if (selectedBranch == 'All')
-        ...sectionNames.values
-            .expand((sections) => sections)
-            .toSet()
-            .map((section) => DropdownMenuItem(value: section, child: Text(section)))
-      else if (selectedBranch != null && sectionNames.containsKey(selectedBranch))
-        ...sectionNames[selectedBranch]!
-            .map((section) => DropdownMenuItem(value: section, child: Text(section))),
-    ];
-  }
-
-  void _onBranchChanged(String? value) {
-    if (value == null) return;
-    setState(() {
-      selectedBranch = value;
-      final availableSections = selectedBranch == 'All'
-          ? sectionNames.values.expand((sections) => sections).toSet().toList()
-          : (sectionNames[selectedBranch] ?? []);
-      if (!availableSections.contains(selectedSection)) {
-        selectedSection = 'All';
-      }
-      _showAllDataNumbers(selectedBranch, selectedSection);
-    });
-  }
-
-  void _onSectionChanged(String? value) {
-    if (value == null) return;
-    setState(() {
-      selectedSection = value;
-      _showAllDataNumbers(selectedBranch, selectedSection);
     });
   }
 
@@ -233,7 +243,7 @@ class DirStatisticsPageState extends State<DirStatisticsPage> {
           child: DropdownButtonHideUnderline(
             child: DropdownButton<String>(
               isExpanded: true,
-              value: selectedSection,
+              value: _isSectionValueValid(selectedSection) ? selectedSection : 'All',
               items: _sectionDropdownItems(),
               onChanged: _onSectionChanged,
             ),
@@ -288,11 +298,19 @@ class DirStatisticsPageState extends State<DirStatisticsPage> {
                   (b) => DropdownMenuItem(value: b, child: Text(b)),
                 ),
               ],
-              onChanged: (value) {
-                if (value == null) return;
-                selectedBranch = value;
-                _refreshDetailedRows();
-              },
+              onChanged: (value) => _onBranchChanged(value, refreshDetailed: true),
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        RoleStatisticsFilterField(
+          label: 'الحلقة',
+          child: DropdownButtonHideUnderline(
+            child: DropdownButton<String>(
+              isExpanded: true,
+              value: _isSectionValueValid(selectedSection) ? selectedSection : 'All',
+              items: _sectionDropdownItems(),
+              onChanged: (value) => _onSectionChanged(value, refreshDetailed: true),
             ),
           ),
         ),
@@ -357,25 +375,18 @@ class DirStatisticsPageState extends State<DirStatisticsPage> {
     final filteredStudents = <Student>[];
 
     for (final supervisor in widget.director.supervisorsList) {
-      final isSelectedBranch = selectedBranch != 'All' &&
-          supervisor.supervisorInfo['branchName'] == selectedBranch;
+      final branchName =
+          supervisor.supervisorInfo['branchName']?.toString() ?? '';
 
       for (final teacher in supervisor.teachersList) {
         for (final student in teacher.studentsList) {
-          if (selectedBranch == 'All' && selectedSection == 'All') {
-            filteredStudents.add(student);
-          } else if (selectedBranch == 'All' &&
-              selectedSection != 'All' &&
-              student.studentInfo['sectionName'] == selectedSection) {
-            filteredStudents.add(student);
-          } else if (selectedBranch != 'All' &&
-              selectedSection != 'All' &&
-              student.studentInfo['sectionName'] == selectedSection &&
-              isSelectedBranch) {
-            filteredStudents.add(student);
-          } else if (selectedBranch != 'All' &&
-              selectedSection == 'All' &&
-              isSelectedBranch) {
+          if (matchesDirectorSectionFilter(
+            studentBranch: branchName,
+            studentSection:
+                student.studentInfo['sectionName']?.toString() ?? '',
+            branchFilter: selectedBranch,
+            sectionFilter: selectedSection,
+          )) {
             filteredStudents.add(student);
           }
         }
@@ -423,6 +434,7 @@ class DirStatisticsPageState extends State<DirStatisticsPage> {
               ageFilter: selectedAgeFilter,
               levelFilter: selectedLevelFilter,
               branchFilter: selectedBranch,
+              sectionFilter: selectedSection,
             );
       for (final row in rows) {
         sheet.appendRow([

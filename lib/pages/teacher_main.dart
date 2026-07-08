@@ -399,7 +399,8 @@ class _TeacherPageState extends State<TeacherPage> {
   }
 
   void _showAttendanceDialog() {
-    if (studentsNames.isEmpty) {
+    final studentList = _teacher.studentsList;
+    if (studentList.isEmpty) {
       showToast('لا يوجد طلاب في الحلقة');
       return;
     }
@@ -514,15 +515,20 @@ class _TeacherPageState extends State<TeacherPage> {
                       },
                     ),
                     const Divider(),
-                    ...studentsNames.asMap().entries.map((entry) {
+                    ...studentList.asMap().entries.map((entry) {
                       final index = entry.key;
-                      final name = entry.value;
+                      final student = entry.value;
+                      final name =
+                          student.studentInfo['studentName']?.toString() ?? 'طالب';
                       return CheckboxListTile(
                         contentPadding: EdgeInsets.zero,
                         title: Text(name),
-                        value: selectedFlags[index],
+                        value: index < selectedFlags.length
+                            ? selectedFlags[index]
+                            : false,
                         onChanged: (value) {
                           setDialogState(() {
+                            if (index >= selectedFlags.length) return;
                             selectedFlags[index] = value ?? false;
                             if (value != true) selectAll = false;
                           });
@@ -541,13 +547,46 @@ class _TeacherPageState extends State<TeacherPage> {
                   onPressed: () async {
                     final names = <String>[];
                     for (var i = 0; i < selectedFlags.length; i++) {
-                      if (selectedFlags[i]) names.add(studentsNames[i]);
+                      if (!selectedFlags[i] || i >= studentList.length) continue;
+                      final name =
+                          studentList[i].studentInfo['studentName']?.toString();
+                      if (name != null && name.isNotEmpty) names.add(name);
                     }
                     if (names.isEmpty) {
                       showToast('يرجى اختيار الطلاب أولاً');
                       return;
                     }
-                    if (!mounted) return;
+
+                    final absentCount = studentList.length - names.length;
+                    if (absentCount > 0) {
+                      final confirmed = await showDialog<bool>(
+                        context: dialogContext,
+                        builder: (confirmContext) => AlertDialog(
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          title: const Text('تأكيد الحضور'),
+                          content: Text(
+                            'لم يتم اختيار $absentCount طالب/طلاب — سيتم تسجيلهم كغائبين.\nهل تريد المتابعة؟',
+                          ),
+                          actions: [
+                            TextButton(
+                              onPressed: () =>
+                                  Navigator.of(confirmContext).pop(false),
+                              child: const Text('إلغاء'),
+                            ),
+                            FilledButton(
+                              onPressed: () =>
+                                  Navigator.of(confirmContext).pop(true),
+                              child: const Text('متابعة'),
+                            ),
+                          ],
+                        ),
+                      );
+                      if (confirmed != true) return;
+                    }
+
+                    if (!pageContext.mounted) return;
                     Navigator.of(dialogContext).pop();
                     await processAttendance(
                       pageContext,

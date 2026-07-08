@@ -266,6 +266,7 @@ class AppDialogs {
   static Future<void> showLoading(
     BuildContext context, {
     String message = 'جاري التحميل...',
+    String? subtitle,
   }) async {
     if (!context.mounted) return;
 
@@ -311,6 +312,18 @@ class AppDialogs {
                           height: 1.4,
                         ),
                       ),
+                      if (subtitle != null) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          subtitle,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            color: AppColors.textMuted,
+                            fontSize: 13,
+                            height: 1.35,
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),

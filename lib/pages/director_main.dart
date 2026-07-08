@@ -73,14 +73,48 @@ class _DirectorPageState extends State<DirectorPage> {
     super.dispose();
   }
 
+  Future<void> _hydrateRecapFromSqlite() async {
+    if (kIsWeb || _director.supervisorsList.isEmpty) return;
+
+    final hydratedSupervisors = <Supervisor>[];
+    for (final supervisor in _director.supervisorsList) {
+      final hydratedTeachers =
+          await hydrateTeachersRecapFromSqlite(supervisor.teachersList);
+      hydratedSupervisors.add(
+        Supervisor(
+          teachersList: hydratedTeachers,
+          supervisorInfo: supervisor.supervisorInfo,
+        ),
+      );
+    }
+
+    if (!mounted) return;
+
+    setState(() {
+      _director = Director(
+        directorInfo: _director.directorInfo,
+        supervisorsList: hydratedSupervisors,
+      );
+      if (!_directorNeedsRecap(hydratedSupervisors)) {
+        _recapReadyInSession = true;
+      }
+    });
+
+    DirectorSessionCache.write(widget.directorName, _director);
+  }
+
+  void _startBackgroundRecapPrefetch() {
+    if (_recapReadyInSession || _director.supervisorsList.isEmpty) return;
+    unawaited(_ensureRecapSynced());
+  }
+
   Future<void> _initializeDirectorData() async {
     try {
       final cached = DirectorSessionCache.read(widget.directorName);
       if (cached != null && cached.supervisorsList.isNotEmpty) {
         setState(() => _director = cached);
-        if (!_directorNeedsRecap(cached.supervisorsList)) {
-          _recapReadyInSession = true;
-        }
+        await _hydrateRecapFromSqlite();
+        _startBackgroundRecapPrefetch();
         unawaited(_backgroundLightSync());
         return;
       }
@@ -94,6 +128,8 @@ class _DirectorPageState extends State<DirectorPage> {
       if (director.supervisorsList.isNotEmpty) {
         DirectorSessionCache.write(widget.directorName, director);
         setState(() => _director = director);
+        await _hydrateRecapFromSqlite();
+        _startBackgroundRecapPrefetch();
         unawaited(_backgroundLightSync());
         return;
       }
@@ -114,6 +150,8 @@ class _DirectorPageState extends State<DirectorPage> {
 
       DirectorSessionCache.write(widget.directorName, director);
       setState(() => _director = director);
+      await _hydrateRecapFromSqlite();
+      _startBackgroundRecapPrefetch();
       await _lastUpdate.markSynced();
     } catch (e) {
       showToast("خطأ في تحديث البيانات: $e");
@@ -159,13 +197,14 @@ class _DirectorPageState extends State<DirectorPage> {
       showToast('لا يوجد اتصال بالإنترنت');
       return;
     }
+    _recapReadyInSession = false;
     await _syncFromServer(
       showSuccessToast: false,
       clearLocal: false,
       force: true,
-      refreshRecap: false,
+      refreshRecap: true,
     );
-    _recapReadyInSession = false;
+    await _ensureRecapSynced(force: true);
     if (mounted) showToast('تم تحديث البيانات');
   }
 
@@ -251,6 +290,7 @@ class _DirectorPageState extends State<DirectorPage> {
     if (!force && _recapReadyInSession) return Future.value();
     if (_activeRecapSync != null) return _activeRecapSync!;
     if (!force && !_directorNeedsRecap(_director.supervisorsList)) {
+      _recapReadyInSession = true;
       return Future.value();
     }
     _activeRecapSync = _runRecapSync(force: force).whenComplete(() {
@@ -295,9 +335,12 @@ class _DirectorPageState extends State<DirectorPage> {
   }) async {
     if (!mounted || _recapStatsBusy) return;
 
-    if (!_recapReadyInSession &&
-        _directorNeedsRecap(_directorFromCacheOrState().supervisorsList)) {
-      await _ensureRecapSynced();
+    if (!kIsWeb) {
+      await _hydrateRecapFromSqlite();
+    }
+
+    if (!_recapReadyInSession) {
+      await _ensureRecapSynced(force: true);
       if (!mounted) return;
     }
 

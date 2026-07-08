@@ -189,7 +189,7 @@ class _SupTOPPageState extends State<SupTOPPage> {
         level: pagesToJiz2(pages).toString(),
         teacher: student.studentInfo['teacherName']?.toString() ?? 'N/A',
         section: student.studentInfo['sectionName']?.toString() ?? 'N/A',
-        age: calculateAge(student.studentInfo['birthday']).toString(),
+        age: safeCalculateAge(student.studentInfo['birthday']).toString(),
         phone: phone,
       );
     }).toList();

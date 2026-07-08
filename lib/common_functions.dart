@@ -198,21 +198,35 @@ void showToast(String message) {
   );
 }
 
-int calculateAge(String birthDateStr) {
-  List<String> parts;
-  parts = birthDateStr.replaceAll('/', '-').split('-');
-  int day = int.parse(parts[2]);
-  int month = int.parse(parts[1]);
-  int year = int.parse(parts[0]);
-  DateTime birthDate = DateTime(year, month, day);
+int safeCalculateAge(dynamic birthDateRaw, {int fallback = 0}) {
+  if (birthDateRaw == null) return fallback;
+  final birthDateStr = birthDateRaw.toString().trim();
+  if (birthDateStr.isEmpty) return fallback;
 
-  DateTime currentDate = DateTime.now();
-  int age = currentDate.year - birthDate.year;
-  if (currentDate.month < birthDate.month ||
-      (currentDate.month == birthDate.month && currentDate.day < birthDate.day)) {
-    age--;
+  try {
+    final parts = birthDateStr.replaceAll('/', '-').split('-');
+    if (parts.length < 3) return fallback;
+
+    final day = int.parse(parts[2].trim());
+    final month = int.parse(parts[1].trim());
+    final year = int.parse(parts[0].trim());
+    final birthDate = DateTime(year, month, day);
+
+    final currentDate = DateTime.now();
+    var age = currentDate.year - birthDate.year;
+    if (currentDate.month < birthDate.month ||
+        (currentDate.month == birthDate.month &&
+            currentDate.day < birthDate.day)) {
+      age--;
+    }
+    return age < 0 ? fallback : age;
+  } catch (_) {
+    return fallback;
   }
-  return age;
+}
+
+int calculateAge(String birthDateStr) {
+  return safeCalculateAge(birthDateStr);
 }
 
 // Offline login logout
@@ -298,7 +312,7 @@ Future<String?> getSection({
 
 ///////////////////////////////////// Sup/Dir statistics numbers
 bool filterByAge(Map<String, dynamic> studentInfo, String ageFilter) {
-  int age = calculateAge(studentInfo['birthday']); // Calculate the student's age
+  final age = safeCalculateAge(studentInfo['birthday']);
   switch (ageFilter) {
     case 'أقل من 6 سنوات':
       return age < 6;
@@ -313,7 +327,7 @@ bool filterByAge(Map<String, dynamic> studentInfo, String ageFilter) {
     case 'أقل من 20 سنة':
       return age < 20;
     case 'أكثر من 20 سنة':
-      return age > 20;
+      return age >= 20;
     default: // 'الكل'
       return true; // Show all students
   }
@@ -375,10 +389,16 @@ List <int> recap2levels(
       return;
     }
 
+    if (monthsData is! Map) return;
+
     // Iterate over all months for the current year
     monthsData.forEach((month, textData) {
+      if (textData == null) return;
+      final text = textData.toString();
+
       // Normalize the month to handle "1", "01", etc.
-      String normalizedMonth = month.padLeft(2, '0');
+      final monthKey = month.toString();
+      String normalizedMonth = monthKey.padLeft(2, '0');
 
       // Include all months if "كل الأشهر" is selected, otherwise filter by selected month
       if (selectedMonthNumber != null && normalizedMonth != selectedMonthNumber) {
@@ -386,20 +406,16 @@ List <int> recap2levels(
       }
 
       // Check if the textData contains the 'N' value
-      RegExp regExp = RegExp(r'N-([\d.]+)');
-      var match = regExp.firstMatch(textData);
+      final regExp = RegExp(r'N-([\d.]+)');
+      final match = regExp.firstMatch(text);
       if (match != null) {
         totalN += double.parse(match.group(1)!).ceil();
       }
-      
-       // Check if the textData contains the 'N' value
-      RegExp regExpR =RegExp(r'R-([\d.]+)');
-      var matchR = regExpR.firstMatch(textData);
 
+      final regExpR = RegExp(r'R-([\d.]+)');
+      final matchR = regExpR.firstMatch(text);
       if (matchR != null) {
-        // If a match is found, extract the number and add it to the total
         totalR += double.parse(matchR.group(1)!).ceil();
-
       }
     });
   });
@@ -2276,76 +2292,15 @@ void showLoadingDialog(
   String message = 'جاري التحميل...',
   String? subtitle,
 }) {
-  showDialog(
-    context: context,
-    barrierDismissible: false,
-    barrierColor: Colors.black.withValues(alpha: 0.45),
-    builder: (BuildContext dialogContext) {
-      return PopScope(
-        canPop: false,
-        child: Dialog(
-          backgroundColor: Colors.transparent,
-          elevation: 0,
-          insetPadding: const EdgeInsets.symmetric(horizontal: 40),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 32),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(20),
-              boxShadow: [
-                BoxShadow(
-                  color: AppColors.primary.withValues(alpha: 0.18),
-                  blurRadius: 24,
-                  offset: const Offset(0, 8),
-                ),
-              ],
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                SizedBox(
-                  width: 52,
-                  height: 52,
-                  child: CircularProgressIndicator(
-                    color: AppColors.primary,
-                    strokeWidth: 3.5,
-                    backgroundColor: AppColors.infoBanner,
-                  ),
-                ),
-                const SizedBox(height: 22),
-                Text(
-                  message,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    fontSize: 17,
-                    fontWeight: FontWeight.bold,
-                    color: AppColors.primaryDarker,
-                  ),
-                ),
-                if (subtitle != null) ...[
-                  const SizedBox(height: 8),
-                  Text(
-                    subtitle,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: Colors.grey.shade600,
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ),
-      );
-    },
-  );
+  unawaited(AppDialogs.showLoading(
+    context,
+    message: message,
+    subtitle: subtitle,
+  ));
 }
 
 void hideLoadingDialog(BuildContext context) {
-  final navigator = Navigator.of(context, rootNavigator: true);
-  if (!navigator.canPop()) return;
-  navigator.pop();
+  AppDialogs.hideLoading(context);
 }
 
 /// Closes grade-edit overlays without popping the grades page route.

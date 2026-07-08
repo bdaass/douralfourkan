@@ -505,6 +505,7 @@ class RoleStatisticsStudentIndex {
     required String ageFilter,
     required String levelFilter,
     String? branchFilter,
+    String? sectionFilter,
   }) {
     final filtered = _entries.where((entry) {
       final info = entry.student.studentInfo;
@@ -517,12 +518,22 @@ class RoleStatisticsStudentIndex {
       final matchesBranch = branchFilter == null ||
           branchFilter == 'All' ||
           entry.branch == branchFilter;
+      final matchesSection = matchesDirectorSectionFilter(
+        studentBranch: entry.branch,
+        studentSection: section,
+        branchFilter: branchFilter,
+        sectionFilter: sectionFilter,
+      );
       final matchesAge = filterByAge(info, ageFilter);
       final matchesLevel = filterByLevel(entry.pages, levelFilter);
-      return matchesSearch && matchesBranch && matchesAge && matchesLevel;
+      return matchesSearch &&
+          matchesBranch &&
+          matchesSection &&
+          matchesAge &&
+          matchesLevel;
     }).toList();
 
-    filtered.sort((a, b) => a.pages.compareTo(b.pages));
+    filtered.sort((a, b) => b.pages.compareTo(a.pages));
 
     return filtered.asMap().entries.map((entry) {
       final index = entry.key;
@@ -535,7 +546,7 @@ class RoleStatisticsStudentIndex {
         level: item.pages == 0 ? '0' : pagesToJiz2(item.pages).toString(),
         teacher: info['teacherName']?.toString() ?? 'N/A',
         section: info['sectionName']?.toString() ?? 'N/A',
-        age: calculateAge(info['birthday']).toString(),
+        age: safeCalculateAge(info['birthday']).toString(),
         phone: phone,
         branch: item.branch,
       );
@@ -553,6 +564,40 @@ class _IndexedStudent {
     required this.pages,
     this.branch,
   });
+}
+
+/// Composite section key when filtering across branches: `branch§§section`.
+const String kDirectorSectionKeySep = '§§';
+
+bool matchesDirectorSectionFilter({
+  required String? studentBranch,
+  required String studentSection,
+  String? branchFilter,
+  String? sectionFilter,
+}) {
+  final branch = branchFilter ?? 'All';
+  final section = sectionFilter ?? 'All';
+
+  if (section == 'All') {
+    return branch == 'All' || studentBranch == branch;
+  }
+
+  if (branch != 'All') {
+    return studentBranch == branch && studentSection == section;
+  }
+
+  if (section.contains(kDirectorSectionKeySep)) {
+    final sepIndex = section.indexOf(kDirectorSectionKeySep);
+    final filterBranch = section.substring(0, sepIndex);
+    final filterSection = section.substring(sepIndex + kDirectorSectionKeySep.length);
+    return studentBranch == filterBranch && studentSection == filterSection;
+  }
+
+  return false;
+}
+
+String directorSectionFilterKey(String branch, String section) {
+  return '$branch$kDirectorSectionKeySep$section';
 }
 
 /// Keeps both statistics tabs mounted for instant switching.

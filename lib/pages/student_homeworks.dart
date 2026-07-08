@@ -28,6 +28,7 @@ class HomeworksPage extends StatefulWidget {
 
 class HomeworksPageState extends State<HomeworksPage> {
   late Student student;
+  late Map<String, dynamic> studentHomeworks;
   late ScrollController _homeworksscrollcontroller;
   bool _loadingHomeworks = false;
 
@@ -83,13 +84,15 @@ class HomeworksPageState extends State<HomeworksPage> {
     }
   }
 
-  Future<void> _pullRefresh() async {
-    if (globalcurrentusertype != 'student') return;
+  Future<void> _reloadHomeworks({bool showErrors = true}) async {
     final info = student.studentInfo;
     final section = info['sectionName']?.toString() ?? '';
     final studentId = info['studentID']?.toString() ?? '';
     final studentName = info['studentName']?.toString() ?? '';
     if (section.isEmpty || studentId.isEmpty || studentName.isEmpty) return;
+
+    if (!mounted) return;
+    setState(() => _loadingHomeworks = true);
 
     try {
       final loaded = await fetchAndSaveHomeworks(
@@ -101,15 +104,32 @@ class HomeworksPageState extends State<HomeworksPage> {
       setState(() {
         studentHomeworks = loaded;
         student.studentHomeworks = loaded;
+        _loadingHomeworks = false;
       });
-      StudentSessionCache.patchFromStudent(
-        globalcurrentuserbranch,
-        studentName,
-        student,
-      );
+
+      if (globalcurrentusertype == 'teacher') {
+        TeacherSessionCache.patchStudentData(
+          globalcurrentuserbranch,
+          globalcurrentusername,
+          studentId,
+          homeworks: loaded,
+        );
+      } else if (globalcurrentusertype == 'student') {
+        StudentSessionCache.patchFromStudent(
+          globalcurrentuserbranch,
+          studentName,
+          student,
+        );
+      }
     } catch (e) {
-      showToast('تعذّر تحديث الواجبات');
+      if (!mounted) return;
+      setState(() => _loadingHomeworks = false);
+      if (showErrors) showToast('تعذّر تحديث الواجبات');
     }
+  }
+
+  Future<void> _pullRefresh() async {
+    await _reloadHomeworks(showErrors: true);
   }
 
   @override
@@ -168,8 +188,10 @@ class HomeworksPageState extends State<HomeworksPage> {
                           width: double.infinity,
                           child: FilledButton(
                             onPressed: () async {
-                              final added = await addHomework(context);
-                              if (added && mounted) await _pullRefresh();
+                              final added = await _addHomework(context);
+                              if (added && mounted) {
+                                await _reloadHomeworks(showErrors: false);
+                              }
                             },
                             style: FilledButton.styleFrom(
                               backgroundColor: Colors.teal,
@@ -285,18 +307,23 @@ List<Widget> _buildHomeworkList(BuildContext context, Student student) {
 
         if (globalcurrentusertype == 'teacher') {
           homeworkWidget = Dismissible(
-            key: Key(homeworkID),
-            direction: DismissDirection.horizontal,
-            onDismissed: (direction) async {
-              final updated =
-                  await deleteHomeworkEntry(student, '$date-$homeworkID');
-              if (!mounted) return;
+            key: Key('$date-$homeworkID'),
+            direction: DismissDirection.endToStart,
+            confirmDismiss: (direction) async {
+              final updated = await deleteHomeworkEntry(
+                student,
+                date: date,
+                homeworkId: homeworkID,
+              );
+              if (!mounted) return false;
               if (updated != null) {
                 setState(() {
                   studentHomeworks = updated;
                   student.studentHomeworks = updated;
                 });
+                return true;
               }
+              return false;
             },
             background: Container(
               color: Colors.red,
@@ -353,47 +380,40 @@ List<Widget> _buildHomeworkList(BuildContext context, Student student) {
   return homeworkWidgets;
 }
 
-// Delete homework from Realtime Database and return refreshed local data.
-Future<Map<String, dynamic>?> deleteHomeworkEntry(
-  Student student,
-  String homeworkID,
-) async {
-  final parts = homeworkID.split('-');
+  Future<Map<String, dynamic>?> deleteHomeworkEntry(
+    Student targetStudent, {
+    required String date,
+    required String homeworkId,
+  }) async {
+    try {
+      final databaseReference =
+          realtimedatabase.FirebaseDatabase.instance.ref();
 
-  try {
-    final databaseReference =
-        realtimedatabase.FirebaseDatabase.instance.ref();
+      final idParts = homeworkId.split('-');
+      final rtDbKey = idParts.length >= 4 ? idParts[3] : homeworkId;
 
-    String date = '${parts[0]}-${parts[1]}-${parts[2]}';
-    String key = parts[3];
-    if (parts.length > 4) {
-      key = parts[6];
+      final path =
+          'homeworks/branches/$globalcurrentuserbranch/sections/${targetStudent.studentInfo['sectionName']}/students/${targetStudent.studentInfo['studentID']}/${targetStudent.studentInfo['studentName']}/$date/$rtDbKey';
+
+      await databaseReference.child(path).remove();
+
+      final updatedHomeworks = await fetchAndSaveHomeworks(
+        studentid: targetStudent.studentInfo['studentID'],
+        studentname: targetStudent.studentInfo['studentName'],
+        sectionName: targetStudent.studentInfo['sectionName'],
+      );
+
+      showToast('تم مسح الواجب بنجاح');
+      return updatedHomeworks;
+    } catch (error) {
+      showToast('تعذّر حذف الواجب: $error');
+      return null;
     }
-
-    final path =
-        'homeworks/branches/$globalcurrentuserbranch/sections/${student.studentInfo['sectionName']}/students/${student.studentInfo['studentID']}/${student.studentInfo['studentName']}/$date/$key';
-
-    await databaseReference.child(path).remove();
-
-    final updatedHomeworks = await fetchAndSaveHomeworks(
-      studentid: student.studentInfo['studentID'],
-      studentname: student.studentInfo['studentName'],
-      sectionName: student.studentInfo['sectionName'],
-    );
-
-    showToast('تم مسح الواجب بنجاح');
-    return updatedHomeworks;
-  } catch (error) {
-    showToast('Failed to delete homework: $error');
-    return null;
   }
-}
 
-// add new homework — returns true when a homework was sent
-Future<bool> addHomework(BuildContext context) async {
-  final texthomeworkController = TextEditingController();
+  Future<bool> _addHomework(BuildContext context) async {
+    final texthomeworkController = TextEditingController();
 
-  try {
     final added = await showDialog<bool>(
       context: context,
       builder: (dialogContext) {
@@ -474,7 +494,7 @@ Future<bool> addHomework(BuildContext context) async {
                     Navigator.pop(dialogContext, true);
                   }
                 } catch (error) {
-                  showToast('Failed to add homework: $error');
+                  showToast('تعذّر إرسال الواجب: $error');
                 }
               },
               child: const Text('إرسال'),
@@ -487,10 +507,9 @@ Future<bool> addHomework(BuildContext context) async {
         );
       },
     );
-    return added == true;
-  } finally {
+
     texthomeworkController.dispose();
+    return added == true;
   }
-}
 
 }

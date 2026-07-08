@@ -25,6 +25,24 @@ class SupervisorPendingRequestsPage extends StatefulWidget {
 class _SupervisorPendingRequestsPageState
     extends State<SupervisorPendingRequestsPage> {
   String? _processingId;
+  late final Stream<List<Map<String, dynamic>>> _studentRequestsStream;
+  late final Stream<List<DashboardRegistration>> _registrationRequestsStream;
+  late final Stream<List<DashboardAdminRequest>> _adminRequestsStream;
+
+  @override
+  void initState() {
+    super.initState();
+    _studentRequestsStream =
+        StudentRequestService.watchPendingRequests(widget.branch);
+    _registrationRequestsStream =
+        DashboardRegistrationService.watchPendingRegistrationsForBranch(
+      widget.branch,
+    );
+    _adminRequestsStream =
+        DashboardRegistrationService.watchPendingAdminRequestsForBranch(
+      widget.branch,
+    );
+  }
 
   Future<void> _approve(String requestId) async {
     final connectivity = await Connectivity().checkConnectivity();
@@ -147,7 +165,7 @@ class _SupervisorPendingRequestsPageState
 
   Widget _buildStudentRequestsTab() {
     return StreamBuilder<List<Map<String, dynamic>>>(
-      stream: StudentRequestService.watchPendingRequests(widget.branch),
+      stream: _studentRequestsStream,
       initialData: const [],
       builder: (context, snapshot) {
         if (snapshot.hasError) {
@@ -206,9 +224,7 @@ class _SupervisorPendingRequestsPageState
 
   Widget _buildRegistrationRequestsTab() {
     return StreamBuilder<List<DashboardRegistration>>(
-      stream: DashboardRegistrationService.watchPendingRegistrationsForBranch(
-        widget.branch,
-      ),
+      stream: _registrationRequestsStream,
       builder: (context, snapshot) {
         if (snapshot.hasError) {
           return const Center(
@@ -271,9 +287,7 @@ class _SupervisorPendingRequestsPageState
 
   Widget _buildAdminRequestsTab() {
     return StreamBuilder<List<DashboardAdminRequest>>(
-      stream: DashboardRegistrationService.watchPendingAdminRequestsForBranch(
-        widget.branch,
-      ),
+      stream: _adminRequestsStream,
       builder: (context, snapshot) {
         if (snapshot.hasError) {
           return const Center(

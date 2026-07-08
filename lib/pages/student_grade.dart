@@ -59,6 +59,7 @@ class _GradesPageState extends State<GradesPage> {
   late String ismodeButtonSelected; // Declare a variable to hold the value
   late Student student;
   bool _isLoading = false; // To track loading sta
+  int _studentDataLoadId = 0;
 
   late ScrollController _ammascrollcontroller;
   late ScrollController _tabarakscrollcontroller;
@@ -672,6 +673,7 @@ class _GradesPageState extends State<GradesPage> {
   }
   
   Future<void> _initializeStudentData() async {
+    final loadId = ++_studentDataLoadId;
     try {
       // Teachers: use cache when it has grades; otherwise load parts from storage/server.
       if (globalcurrentusertype == 'teacher') {
@@ -701,9 +703,11 @@ class _GradesPageState extends State<GradesPage> {
       );
 
       if (info.isEmpty) {
+        if (!mounted || loadId != _studentDataLoadId) return;
         setState(() => _isLoading = true);
 
         final studentSection = await getSection(username: widget.studentName);
+        if (!mounted || loadId != _studentDataLoadId) return;
         if (studentSection == null) {
           showToast('حدث خطأ');
           return;
@@ -716,12 +720,14 @@ class _GradesPageState extends State<GradesPage> {
           mode: StudentSyncMode.full,
           clearLocal: false,
         );
+        if (!mounted || loadId != _studentDataLoadId) return;
         await _refreshAndRestartTimer();
 
         studentHomeworks = Map<String, dynamic>.from(
           studentInformation['studentHomeworks'] ?? {},
         );
       } else if (parts.isEmpty) {
+        if (!mounted || loadId != _studentDataLoadId) return;
         setState(() => _isLoading = true);
 
         final section = info['sectionName']?.toString() ?? '';
@@ -734,10 +740,11 @@ class _GradesPageState extends State<GradesPage> {
             sqlDatabaseHelper: sqlDatabaseHelper,
           );
         }
+        if (!mounted || loadId != _studentDataLoadId) return;
       }
 
       if (studentInformation.isEmpty) {
-        showToast('حدث خطأ');
+        if (mounted) showToast('حدث خطأ');
         return;
       }
 
@@ -759,8 +766,10 @@ class _GradesPageState extends State<GradesPage> {
             sectionName: studentInformation['studentInfo']['sectionName'],
           );
         }
+        if (!mounted || loadId != _studentDataLoadId) return;
       }
 
+      if (!mounted || loadId != _studentDataLoadId) return;
       setState(() {
         student = Student(
           studentInfo: processedStudentInfo,
@@ -778,9 +787,13 @@ class _GradesPageState extends State<GradesPage> {
         _syncTeacherCache(student, globalcurrentusername);
       }
     } catch (e) {
-      showToast('خطأ في تحديث البيانات: $e');
+      if (mounted && loadId == _studentDataLoadId) {
+        showToast('خطأ في تحديث البيانات: $e');
+      }
     } finally {
-      if (mounted) setState(() => _isLoading = false);
+      if (mounted && loadId == _studentDataLoadId) {
+        setState(() => _isLoading = false);
+      }
     }
   }
 
@@ -915,6 +928,7 @@ class _GradesPageState extends State<GradesPage> {
 
   @override
   void dispose() {
+    _studentDataLoadId++;
     if (!kIsWeb) {
       GradeOfflineSync.syncedStudentIds.removeListener(_onStudentsSynced);
     }

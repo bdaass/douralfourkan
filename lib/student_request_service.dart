@@ -322,6 +322,9 @@ class StudentRequestService {
   ) {
     final controller = StreamController<List<Map<String, dynamic>>>.broadcast();
     _lastPendingRequests[branch] = const [];
+    if (!controller.isClosed) {
+      controller.add(const []);
+    }
 
     _requestsRef(branch)
         .where('status', isEqualTo: 'pending')
@@ -340,21 +343,10 @@ class StudentRequestService {
   }
 
   static Stream<List<Map<String, dynamic>>> watchPendingRequests(String branch) {
-    final source = _pendingStreams.putIfAbsent(
+    return _pendingStreams.putIfAbsent(
       branch,
       () => _createPendingRequestsStream(branch),
     );
-    final cached = _lastPendingRequests[branch];
-    if (cached == null) return source;
-
-    return Stream<List<Map<String, dynamic>>>.multi((multi) {
-      multi.add(List<Map<String, dynamic>>.from(cached));
-      final sub = source.listen(
-        multi.add,
-        onError: multi.addError,
-      );
-      multi.onCancel = sub.cancel;
-    });
   }
 
   static Stream<List<Map<String, dynamic>>> watchTeacherRequests({

@@ -1,0 +1,14 @@
+{
+  "rules": {
+    ".read": true,
+    "homeworks": {
+      ".write": "auth != null && (auth.token.role === 'teacher' || auth.token.role === 'supervisor' || auth.token.role === 'director')"
+    },
+    "branches": {
+      ".write": "auth != null && (auth.token.role === 'teacher' || auth.token.role === 'supervisor' || auth.token.role === 'director')"
+    },
+    "$other": {
+      ".write": false
+    }
+  }
+}

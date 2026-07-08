@@ -21,8 +21,10 @@ dependencies:
 
   # Firebase
   firebase_core: ^3.8.0
+  firebase_auth: ^5.3.4
   firebase_database: ^11.2.0
   cloud_firestore: ^5.6.0
+  cloud_functions: ^5.2.0
   firebase_messaging: ^15.2.0
   firebase_storage: ^12.4.0
 

@@ -2,13 +2,29 @@ rules_version = '2';
 
 service firebase.storage {
   match /b/{bucket}/o {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isStaff() {
+      return isSignedIn()
+        && request.auth.token.role in ['teacher', 'supervisor', 'director'];
+    }
+
+    function isDashboardManager() {
+      return isStaff()
+        || (isSignedIn() && request.auth.token.role == 'admin');
+    }
+
     match /branch_images/{fileName} {
       allow read: if true;
-      allow write: if true;
+      allow write: if isDashboardManager();
     }
+
     match /news_images/{newsId}/{fileName} {
       allow read: if true;
-      allow write: if true;
+      allow write: if isDashboardManager();
     }
   }
 }

@@ -1,13 +1,197 @@
 const {onDocumentCreated} = require("firebase-functions/v2/firestore");
 const {onSchedule} = require("firebase-functions/v2/scheduler");
+const {onCall, HttpsError} = require("firebase-functions/v2/https");
 const {initializeApp} = require("firebase-admin/app");
 const {getFirestore, FieldValue, Timestamp} = require("firebase-admin/firestore");
 const {getMessaging} = require("firebase-admin/messaging");
+const {getAuth} = require("firebase-admin/auth");
+const crypto = require("crypto");
 
 initializeApp();
 
 const db = getFirestore();
 const messaging = getMessaging();
+const auth = getAuth();
+
+const ALL_ROLES = new Set([
+  "teacher",
+  "supervisor",
+  "director",
+  "student",
+  "admin",
+]);
+
+function normalizeBranch(branch) {
+  if (!branch || branch === "NaN") return "";
+  return String(branch).trim();
+}
+
+function buildUserKey(role, branch, username) {
+  return `${role}::${normalizeBranch(branch)}::${username}`;
+}
+
+function stableUid(userKey) {
+  return crypto.createHash("sha256").update(userKey).digest("hex").slice(0, 28);
+}
+
+async function findBranchUserRecord(branch, username, collection) {
+  const prefix = `branches/${branch}/sections/`;
+  const snapshot = await db
+      .collectionGroup(collection)
+      .where("name", "==", username)
+      .limit(15)
+      .get();
+
+  for (const doc of snapshot.docs) {
+    const path = doc.ref.path;
+    if (!path.startsWith(prefix)) continue;
+    const remainder = path.substring(prefix.length);
+    const section = remainder.split("/")[0];
+    if (!section) continue;
+    return {section, docId: doc.id, data: doc.data()};
+  }
+
+  const sectionsSnap = await db
+      .collection("branches")
+      .doc(branch)
+      .collection("sections")
+      .get();
+
+  for (const sectionDoc of sectionsSnap.docs) {
+    const query = await db
+        .collection("branches")
+        .doc(branch)
+        .collection("sections")
+        .doc(sectionDoc.id)
+        .collection(collection)
+        .where("name", "==", username)
+        .limit(1)
+        .get();
+    if (query.empty) continue;
+    const doc = query.docs[0];
+    return {
+      section: sectionDoc.id,
+      docId: doc.id,
+      data: doc.data(),
+    };
+  }
+
+  return null;
+}
+
+async function validateRoleCredentials(role, username, password, branch) {
+  const cleanUser = String(username || "").trim();
+  const cleanPass = String(password || "").trim();
+  if (!cleanUser || !cleanPass) {
+    throw new HttpsError("invalid-argument", "Missing username or password.");
+  }
+
+  if (role === "teacher" || role === "student") {
+    const cleanBranch = normalizeBranch(branch);
+    if (!cleanBranch) {
+      throw new HttpsError("invalid-argument", "Branch is required.");
+    }
+    const collection = role === "teacher" ? "teachers" : "students";
+    const record = await findBranchUserRecord(cleanBranch, cleanUser, collection);
+    if (!record) {
+      throw new HttpsError("not-found", "User not found.");
+    }
+    if (record.data.password?.toString() !== cleanPass) {
+      throw new HttpsError("permission-denied", "Wrong password.");
+    }
+    return {
+      branch: cleanBranch,
+      section: record.section,
+      docId: record.docId,
+    };
+  }
+
+  if (role === "supervisor") {
+    const cleanBranch = normalizeBranch(branch);
+    if (!cleanBranch) {
+      throw new HttpsError("invalid-argument", "Branch is required.");
+    }
+    const snap = await db
+        .collection("branches")
+        .doc(cleanBranch)
+        .collection("supervisors")
+        .where("name", "==", cleanUser)
+        .limit(1)
+        .get();
+    if (snap.empty) {
+      throw new HttpsError("not-found", "User not found.");
+    }
+    const data = snap.docs[0].data();
+    if (data.password?.toString() !== cleanPass) {
+      throw new HttpsError("permission-denied", "Wrong password.");
+    }
+    return {branch: cleanBranch, section: "", docId: snap.docs[0].id};
+  }
+
+  if (role === "director") {
+    const snap = await db
+        .collection("directors")
+        .where("name", "==", cleanUser)
+        .limit(1)
+        .get();
+    if (snap.empty) {
+      throw new HttpsError("not-found", "User not found.");
+    }
+    const data = snap.docs[0].data();
+    if (data.password?.toString() !== cleanPass) {
+      throw new HttpsError("permission-denied", "Wrong password.");
+    }
+    return {branch: "", section: "", docId: snap.docs[0].id};
+  }
+
+  if (role === "admin") {
+    const snap = await db
+        .collection("admin")
+        .where("name", "==", cleanUser)
+        .limit(1)
+        .get();
+    if (snap.empty) {
+      throw new HttpsError("not-found", "User not found.");
+    }
+    const data = snap.docs[0].data();
+    if (data.password?.toString() !== cleanPass) {
+      throw new HttpsError("permission-denied", "Wrong password.");
+    }
+    return {branch: "", section: "", docId: snap.docs[0].id};
+  }
+
+  throw new HttpsError("invalid-argument", "Unsupported role.");
+}
+
+/**
+ * Username/password login → Firebase custom token with role claims.
+ * Enables Firestore rules: read open, writes for staff roles only.
+ */
+exports.signInWithRole = onCall(async (request) => {
+  const role = String(request.data?.role || "").trim();
+  const username = String(request.data?.username || "").trim();
+  const password = String(request.data?.password || "").trim();
+  const branch = normalizeBranch(request.data?.branch);
+
+  if (!ALL_ROLES.has(role)) {
+    throw new HttpsError("invalid-argument", "Invalid role.");
+  }
+
+  const validated = await validateRoleCredentials(role, username, password, branch);
+  const userKey = buildUserKey(role, validated.branch, username);
+  const uid = stableUid(userKey);
+  const claims = {
+    role,
+    username,
+    branch: validated.branch,
+    section: validated.section || "",
+    userKey,
+    docId: validated.docId || "",
+  };
+
+  const token = await auth.createCustomToken(uid, claims);
+  return {token, role, userKey};
+});
 
 const MESSAGE_RETENTION_DAYS = 60;
 const NOTIFICATION_RETENTION_DAYS = 30;

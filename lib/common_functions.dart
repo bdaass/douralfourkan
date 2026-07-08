@@ -15,6 +15,7 @@ import 'static_classes.dart';
 import 'SQLITE.dart';
 import 'grade_offline_sync.dart';
 import 'firebase_lookup.dart';
+import 'firebase_auth_session.dart';
 import 'teacher_session_cache.dart';
 import 'supervisor_session_cache.dart';
 import 'student_session_cache.dart';
@@ -783,6 +784,7 @@ Future<bool?> showLogoutConfirmation(String studentID) async {
             TextButton(
               onPressed: () async {
                 await removeAccountCredentials();
+                await FirebaseAuthSession.signOut();
                 TeacherSessionCache.clearAll();
                 SupervisorSessionCache.clearAll();
                 DirectorSessionCache.clearAll();

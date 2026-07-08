@@ -5,6 +5,7 @@ import 'package:cloud_firestore/cloud_firestore.dart' as firestore;
 import 'dart:async';
 import '../app_theme.dart';
 import '../common_functions.dart';
+import '../firebase_auth_session.dart';
 import '../firebase_lookup.dart';
 import '../responsive_layout.dart';
 import '../static_classes.dart';
@@ -228,19 +229,6 @@ class _LoginLayoutState extends State<LoginLayout> {
     final username = usernameController.text.trim();
     final password = passwordController.text.trim();
 
-    if ((username == "guest") && (password == "guest")) {
-      Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (context) => StudentPage(
-            studentName: "guest",
-            branch: "البيرة",
-          ),
-        ),
-      );
-      return;
-    }
-
     setState(() {
     if ((selectedUserType != 'مسؤول بيانات' && selectedUserType != 'مدير') && selectedBranch == null) {
       errorText = 'يرجى اختيار الفرع';
@@ -290,6 +278,30 @@ class _LoginLayoutState extends State<LoginLayout> {
     }
    });
   }
+
+  Future<bool> _establishAuthSession({
+    required String role,
+    required String username,
+    required String password,
+    required String branch,
+    String? section,
+  }) async {
+    final authed = await FirebaseAuthSession.signIn(
+      role: role,
+      username: username,
+      password: password,
+      branch: branch,
+      section: section,
+    );
+    if (!authed && mounted) {
+      showToast('تعذر تأمين جلسة الدخول — تحقق من الاتصال');
+      setState(() {
+        _isLoading = false;
+        errorText = 'تعذر تأمين جلسة الدخول';
+      });
+    }
+    return authed;
+  }
   
   // check admin credentials
 
@@ -308,6 +320,14 @@ class _LoginLayoutState extends State<LoginLayout> {
       String storedPassword = adminDoc['password'];  // Access 'password' field
 
       if (storedPassword == password) {
+        final authed = await _establishAuthSession(
+          role: 'admin',
+          username: username,
+          password: password,
+          branch: 'NaN',
+        );
+        if (!authed) return;
+
         saveAccountCredentials(username, password, "admin", "NaN");
         globalcurrentusertype = 'admin';
         globalcurrentusername = username;
@@ -361,8 +381,17 @@ class _LoginLayoutState extends State<LoginLayout> {
       String storedPassword = adminDoc['password'];  // Access 'password' field
 
       if (storedPassword == password) {
-        // If passwords match, show success message
+        final authed = await _establishAuthSession(
+          role: 'director',
+          username: username,
+          password: password,
+          branch: 'NaN',
+        );
+        if (!authed) return;
+
         saveAccountCredentials(username, password, "director", "NaN");
+        globalcurrentusertype = 'director';
+        globalcurrentusername = username;
         showToast('تم تسجيل الدخول بنجاح');
         setState(() {
           errorText = ''; // Clear error message if login is successful
@@ -434,6 +463,15 @@ class _LoginLayoutState extends State<LoginLayout> {
       docId: result.docId,
     );
 
+    final authed = await _establishAuthSession(
+      role: 'student',
+      username: username,
+      password: password,
+      branch: branch,
+      section: result.section,
+    );
+    if (!authed) return;
+
     setState(() {
       errorText = '';
       _isLoading = false;
@@ -492,6 +530,15 @@ class _LoginLayoutState extends State<LoginLayout> {
       section: result.section,
     );
 
+    final authed = await _establishAuthSession(
+      role: 'teacher',
+      username: username,
+      password: password,
+      branch: branch,
+      section: result.section,
+    );
+    if (!authed) return;
+
     setState(() {
       errorText = '';
       _isLoading = false;
@@ -544,8 +591,14 @@ class _LoginLayoutState extends State<LoginLayout> {
 
         if (fireName == username) {
           if (firePassword == password) {
-            // Successful login
-            //showToast('تم تسجيل الدخول بنجاح');
+            final authed = await _establishAuthSession(
+              role: 'supervisor',
+              username: username,
+              password: password,
+              branch: branch,
+            );
+            if (!authed) return;
+
             saveAccountCredentials(username, password, "supervisor", branch);
 
             setState(() {
@@ -607,25 +660,43 @@ class _LoginLayoutState extends State<LoginLayout> {
 
     final String? savedSection = prefs.getString('userSection');
 
-    // Check if credentials are saved for a student
-    if (savedUsername != null && savedPassword != null && savedBranch != null) {
+    if (savedUsername == null ||
+        savedPassword == null ||
+        savedBranch == null ||
+        userType == null) {
+      return;
+    }
 
-      if (userType == 'student'){
-        showToast('تسجيل الدخول تلقائياً...');
-            Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (context) => StudentPage(
-              studentName: savedUsername,
-              branch: savedBranch,
-              initialSection: savedSection,
-            ),
+    final authed = await FirebaseAuthSession.signIn(
+      role: userType,
+      username: savedUsername,
+      password: savedPassword,
+      branch: savedBranch,
+      section: savedSection,
+    );
+    if (!authed) {
+      await removeAccountCredentials();
+      return;
+    }
+
+    if (!mounted) return;
+
+    if (userType == 'student') {
+      showToast('تسجيل الدخول تلقائياً...');
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (context) => StudentPage(
+            studentName: savedUsername,
+            branch: savedBranch,
+            initialSection: savedSection,
           ),
+        ),
       );
-      }else if(userType == 'admin'){
-         showToast('تسجيل الدخول تلقائياً...');
-         globalcurrentusertype = 'admin';
-         globalcurrentusername = savedUsername;
+    } else if (userType == 'admin') {
+      showToast('تسجيل الدخول تلقائياً...');
+      globalcurrentusertype = 'admin';
+      globalcurrentusername = savedUsername;
       Navigator.pushAndRemoveUntil(
         context,
         MaterialPageRoute(
@@ -633,34 +704,33 @@ class _LoginLayoutState extends State<LoginLayout> {
         ),
         (route) => false,
       );
-      }
-      else if(userType == 'teacher'){
-         showToast('تسجيل الدخول تلقائياً...');
-              Navigator.push(
+    } else if (userType == 'teacher') {
+      showToast('تسجيل الدخول تلقائياً...');
+      Navigator.push(
         context,
         MaterialPageRoute(
           builder: (context) => TeacherPage(
             teacherName: savedUsername,
-            branch : savedBranch,
+            branch: savedBranch,
             initialSection: savedSection,
           ),
         ),
       );
-      }
-      else if(userType == 'supervisor'){
+    } else if (userType == 'supervisor') {
       showToast('تسجيل الدخول تلقائياً...');
       Navigator.push(
         context,
         MaterialPageRoute(
           builder: (context) => SupervisorPage(
             supervisorName: savedUsername,
-            branch : savedBranch,
+            branch: savedBranch,
           ),
         ),
       );
-      }
-      else if(userType == 'director'){
+    } else if (userType == 'director') {
       showToast('تسجيل الدخول تلقائياً...');
+      globalcurrentusertype = 'director';
+      globalcurrentusername = savedUsername;
       Navigator.push(
         context,
         MaterialPageRoute(
@@ -669,7 +739,6 @@ class _LoginLayoutState extends State<LoginLayout> {
           ),
         ),
       );
-      }
     }
   }
 }

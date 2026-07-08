@@ -2,89 +2,191 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
-    // The app uses custom username/password login (not Firebase Auth).
-    // These rules reduce accidental damage; migrate to Auth-based rules for full security.
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function role() {
+      return isSignedIn() ? request.auth.token.role : '';
+    }
+
+    // Teachers, supervisors, and directors manage school data.
+    function isStaff() {
+      return isSignedIn() && role() in ['teacher', 'supervisor', 'director'];
+    }
+
+    // Admin manages public dashboard content only.
+    function isAdmin() {
+      return isSignedIn() && role() == 'admin';
+    }
+
+    function isDashboardManager() {
+      return isStaff() || isAdmin();
+    }
+
+    function userKeyMatches(docKey) {
+      return isSignedIn() && request.auth.token.userKey == docKey;
+    }
+
+    function onlyPasswordChanged() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['password']);
+    }
+
+    function isOwnStudent(branch, section) {
+      return isSignedIn()
+        && role() == 'student'
+        && request.auth.token.branch == branch
+        && request.auth.token.section == section
+        && resource.data.name == request.auth.token.username;
+    }
+
+    function isOwnTeacher(branch, section) {
+      return isSignedIn()
+        && role() == 'teacher'
+        && request.auth.token.branch == branch
+        && request.auth.token.section == section
+        && resource.data.name == request.auth.token.username;
+    }
+
+    function isOwnSupervisor(branch) {
+      return isSignedIn()
+        && role() == 'supervisor'
+        && request.auth.token.branch == branch
+        && resource.data.name == request.auth.token.username;
+    }
+
+    function isOwnDirector() {
+      return isSignedIn()
+        && role() == 'director'
+        && resource.data.name == request.auth.token.username;
+    }
+
+    function isOwnAdmin() {
+      return isSignedIn()
+        && role() == 'admin'
+        && resource.data.name == request.auth.token.username;
+    }
 
     match /announcements/{announcementId} {
       allow read: if true;
-      allow create: if true;
+      allow create: if isStaff();
       allow update: if false;
-      allow delete: if true;
+      allow delete: if isStaff();
     }
 
     match /message_state/{userKey} {
-      allow read, write: if true;
+      allow read: if true;
+      allow write: if userKeyMatches(userKey);
     }
 
     match /device_tokens/{userKey} {
-      allow read, write: if true;
+      allow read: if true;
+      allow write: if userKeyMatches(userKey);
     }
 
     match /user_notifications/{userKey}/items/{itemId} {
       allow read: if true;
-      allow create: if true;
+      allow create: if isStaff();
       allow update, delete: if false;
     }
 
     match /dashboard_huffaz/{docId} {
       allow read: if true;
-      allow write: if true;
+      allow write: if isDashboardManager();
     }
 
     match /dashboard_news/{docId} {
       allow read: if true;
-      allow write: if true;
+      allow write: if isDashboardManager();
     }
 
     match /dashboard_branches/{docId} {
       allow read: if true;
-      allow write: if true;
+      allow write: if isDashboardManager();
     }
 
     match /dashboard_about/{docId} {
       allow read: if true;
-      allow write: if true;
+      allow write: if isDashboardManager();
     }
 
     match /dashboard_registrations/{docId} {
       allow read: if true;
       allow create: if true;
-      allow update, delete: if true;
+      allow update, delete: if isDashboardManager();
     }
 
     match /dashboard_admin_requests/{docId} {
       allow read: if true;
-      allow create: if true;
-      allow update, delete: if true;
+      allow create: if isStaff();
+      allow update, delete: if isDashboardManager();
     }
 
     match /dashboard_messages/{docId} {
       allow read: if true;
       allow create: if true;
-      allow update, delete: if true;
+      allow update, delete: if isDashboardManager();
     }
 
     match /brancheslist/{docId} {
       allow read: if true;
-      allow write: if true;
+      allow write: if isDashboardManager();
     }
 
-    match /branches/{branchId} {
-      allow read, write: if true;
-
-      match /{document=**} {
-        allow read, write: if true;
-      }
+    match /student_requests/{docId} {
+      allow read: if true;
+      allow write: if isStaff();
     }
 
     match /admin/{docId} {
       allow read: if true;
-      allow write: if false;
+      allow create, delete: if false;
+      allow update: if isOwnAdmin() && onlyPasswordChanged();
     }
 
     match /directors/{docId} {
       allow read: if true;
-      allow write: if false;
+      allow create, delete: if false;
+      allow update: if isStaff() || (isOwnDirector() && onlyPasswordChanged());
+    }
+
+    match /branches/{branchId} {
+      allow read: if true;
+      allow write: if isStaff();
+
+      match /supervisors/{supervisorId} {
+        allow read: if true;
+        allow create, delete: if isStaff();
+        allow update: if isStaff() || (isOwnSupervisor(branchId) && onlyPasswordChanged());
+      }
+
+      match /sections/{sectionId} {
+        allow read: if true;
+        allow write: if isStaff();
+
+        match /students/{studentId} {
+          allow read: if true;
+          allow create, delete: if isStaff();
+          allow update: if isStaff() || (isOwnStudent(branchId, sectionId) && onlyPasswordChanged());
+        }
+
+        match /teachers/{teacherId} {
+          allow read: if true;
+          allow create, delete: if isStaff();
+          allow update: if isStaff() || (isOwnTeacher(branchId, sectionId) && onlyPasswordChanged());
+        }
+
+        match /{subCollection}/{docId} {
+          allow read: if true;
+          allow write: if isStaff();
+        }
+      }
+
+      match /{document=**} {
+        allow read: if true;
+        allow write: if isStaff();
+      }
     }
 
     match /{document=**} {

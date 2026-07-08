@@ -10,11 +10,13 @@ import '../widget/supervisor_topmenu.dart';
 class SupSectionsPage extends StatefulWidget {
   final String supervisorName;
   final Supervisor supervisor;
+  final String branch;
 
   const SupSectionsPage({
     super.key,
     required this.supervisorName,
     required this.supervisor,
+    required this.branch,
   });
 
   @override
@@ -179,6 +181,7 @@ Positioned(
                                 builder: (context) => SupDetailedSectionPage(
                                   supervisorName : widget.supervisorName, // Available in the widget
                                   supervisor : widget.supervisor,
+                                  branch: widget.branch,
                                   sectionName : teacher.teacherInfo['sectionName'],
                                   teacherName : teacher.teacherInfo['teacherName'],
                                   directorName: "",

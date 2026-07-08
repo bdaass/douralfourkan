@@ -50,6 +50,7 @@ class _DirectorPageState extends State<DirectorPage> {
   Future<void>? _activeServerSync;
 
   final _lastUpdate = LastUpdateController();
+  bool _recapReadyInSession = false;
 
   @override
   void initState() {
@@ -77,6 +78,9 @@ class _DirectorPageState extends State<DirectorPage> {
       final cached = DirectorSessionCache.read(widget.directorName);
       if (cached != null && cached.supervisorsList.isNotEmpty) {
         setState(() => _director = cached);
+        if (!_directorNeedsRecap(cached.supervisorsList)) {
+          _recapReadyInSession = true;
+        }
         unawaited(_backgroundLightSync());
         return;
       }
@@ -97,8 +101,8 @@ class _DirectorPageState extends State<DirectorPage> {
       setState(() => _isLoading = true);
 
       director = await downloadDirectorDatabase(
-        mode: DirectorSyncMode.full,
-        clearLocal: !kIsWeb,
+        mode: DirectorSyncMode.light,
+        clearLocal: false,
         showCompletionToast: false,
       );
 
@@ -129,7 +133,7 @@ class _DirectorPageState extends State<DirectorPage> {
         existingDirectorInfo: _director.directorInfo,
         clearLocal: false,
         showCompletionToast: false,
-        refreshRecap: force || isSyncStale(_lastUpdate.lastUpdateTime),
+        refreshRecap: false,
       );
       DirectorSessionCache.write(widget.directorName, director);
       if (!mounted) return;
@@ -142,7 +146,12 @@ class _DirectorPageState extends State<DirectorPage> {
     final cached = DirectorSessionCache.read(widget.directorName);
     if (cached == null || !mounted) return;
     if (cached.supervisorsList.isEmpty) return;
-    setState(() => _director = cached);
+    setState(() {
+      _director = cached;
+      if (!_directorNeedsRecap(cached.supervisorsList)) {
+        _recapReadyInSession = true;
+      }
+    });
   }
 
   Future<void> _pullToRefresh() async {
@@ -154,8 +163,9 @@ class _DirectorPageState extends State<DirectorPage> {
       showSuccessToast: false,
       clearLocal: false,
       force: true,
-      refreshRecap: true,
+      refreshRecap: false,
     );
+    _recapReadyInSession = false;
     if (mounted) showToast('تم تحديث البيانات');
   }
 
@@ -238,6 +248,7 @@ class _DirectorPageState extends State<DirectorPage> {
   }
 
   Future<void> _ensureRecapSynced({bool force = false}) {
+    if (!force && _recapReadyInSession) return Future.value();
     if (_activeRecapSync != null) return _activeRecapSync!;
     if (!force && !_directorNeedsRecap(_director.supervisorsList)) {
       return Future.value();
@@ -268,11 +279,11 @@ class _DirectorPageState extends State<DirectorPage> {
 
       if (!mounted) return;
       setState(() => _director = director);
+      _recapReadyInSession = true;
     } catch (_) {
       // Keep roster visible even if recap sync fails.
     } finally {
       _isRecapSyncing = false;
-      if (mounted) setState(() {});
     }
   }
 
@@ -281,22 +292,31 @@ class _DirectorPageState extends State<DirectorPage> {
     bool refreshRosterOnReturn = false,
   }) async {
     if (!mounted) return;
-    unawaited(AppDialogs.showLoading(context, message: 'جاري تحميل بيانات الختم...'));
-    try {
-      await _ensureRecapSynced();
-      if (!mounted) return;
-      final director = _directorFromCacheOrState();
-      AppDialogs.hideLoading(context);
-      if (!mounted) return;
-      await Navigator.push(
+
+    if (!_recapReadyInSession &&
+        _directorNeedsRecap(_directorFromCacheOrState().supervisorsList)) {
+      await AppDialogs.showLoading(
         context,
-        MaterialPageRoute(builder: (context) => pageBuilder(director)),
+        message: 'جاري تحميل بيانات الختم...',
       );
-      if (refreshRosterOnReturn && mounted) {
-        unawaited(_backgroundLightSync(force: true));
+      try {
+        await _ensureRecapSynced();
+      } finally {
+        if (mounted) AppDialogs.hideLoading(context);
       }
-    } catch (_) {
-      if (mounted) AppDialogs.hideLoading(context);
+    }
+
+    if (!mounted) return;
+    final director = _directorFromCacheOrState();
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (context) => pageBuilder(director)),
+    );
+
+    if (!mounted) return;
+    _reloadFromCache();
+    if (refreshRosterOnReturn) {
+      unawaited(_backgroundLightSync());
     }
   }
 
@@ -350,8 +370,14 @@ class _DirectorPageState extends State<DirectorPage> {
           };
 
           // Fetch student names and details for this teacher
-          List<String> studentsNames = await sqlDatabaseHelper.getstudentsNAMES(sectionName);
-          List<Student> studentsList = await sqlDatabaseHelper.getStudentsforsupervisor(sectionName);
+          List<Student> studentsList = await sqlDatabaseHelper.getStudentsforsupervisor(
+            sectionName,
+            includeRecap: false,
+          );
+          final studentsNames = studentsList
+              .map((s) => s.studentInfo['studentName']?.toString() ?? '')
+              .where((n) => n.isNotEmpty)
+              .toList();
 
           // Add teacher to the list
           teachersList.add(Teacher(

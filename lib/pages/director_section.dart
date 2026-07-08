@@ -235,6 +235,7 @@ class _DirSectionsPageState extends State<DirSectionsPage> {
                                             builder: (context) => SupDetailedSectionPage(
                                             supervisorName: teacherSupervisor.supervisorInfo['supervisorName'] ?? "N/A", 
                                             supervisor: teacherSupervisor, // Pass correct supervisor
+                                            branch: teacherSupervisor.supervisorInfo['branchName']?.toString(),
                                             sectionName : teacher.teacherInfo['sectionName'],
                                             teacherName : teacher.teacherInfo['teacherName'],
                                             directorName: widget.directorName,

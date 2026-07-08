@@ -50,6 +50,7 @@ class _SupervisorPageState extends State<SupervisorPage> {
 
   final _lastUpdate = LastUpdateController();
   late final Stream<List<Map<String, dynamic>>> _pendingRequestsStream;
+  bool _recapReadyInSession = false;
 
   @override
   void initState() {
@@ -89,6 +90,8 @@ class _SupervisorPageState extends State<SupervisorPage> {
               supervisorInfo: cached['supervisorInfo'],
             );
           });
+          await _hydrateRecapFromSqlite();
+          _startBackgroundRecapPrefetch();
           unawaited(_backgroundLightSync());
           return;
         }
@@ -102,17 +105,22 @@ class _SupervisorPageState extends State<SupervisorPage> {
       if (supervisorInformation != null) {
         final teachers = supervisorInformation['teachersList'] as List? ?? [];
         if (teachers.isNotEmpty) {
-          SupervisorSessionCache.write(
-            widget.branch,
-            widget.supervisorName,
-            supervisorInformation,
-          );
           setState(() {
             _supervisor = Supervisor(
               teachersList: List<Teacher>.from(teachers),
               supervisorInfo: supervisorInformation?['supervisorInfo'],
             );
           });
+          await _hydrateRecapFromSqlite();
+          SupervisorSessionCache.write(
+            widget.branch,
+            widget.supervisorName,
+            {
+              'teachersList': _supervisor.teachersList,
+              'supervisorInfo': _supervisor.supervisorInfo,
+            },
+          );
+          _startBackgroundRecapPrefetch();
           unawaited(_backgroundLightSync());
           return;
         }
@@ -121,7 +129,7 @@ class _SupervisorPageState extends State<SupervisorPage> {
       setState(() => _isLoading = true);
 
       supervisorInformation = await downloadSupervisorDatabase(
-        mode: SupervisorSyncMode.full,
+        mode: SupervisorSyncMode.light,
         showCompletionToast: false,
       );
 
@@ -143,12 +151,46 @@ class _SupervisorPageState extends State<SupervisorPage> {
         );
         _isLoading = false;
       });
+      await _hydrateRecapFromSqlite();
+      _startBackgroundRecapPrefetch();
       await _lastUpdate.markSynced();
     } catch (e) {
       showToast('خطأ في تحديث البيانات: $e');
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
+  }
+
+  Future<void> _hydrateRecapFromSqlite() async {
+    if (kIsWeb || _supervisor.teachersList.isEmpty) return;
+
+    final hydrated =
+        await hydrateTeachersRecapFromSqlite(_supervisor.teachersList);
+    if (!mounted) return;
+
+    setState(() {
+      _supervisor = Supervisor(
+        teachersList: hydrated,
+        supervisorInfo: _supervisor.supervisorInfo,
+      );
+      if (!_supervisorNeedsRecap(hydrated)) {
+        _recapReadyInSession = true;
+      }
+    });
+
+    SupervisorSessionCache.write(
+      widget.branch,
+      widget.supervisorName,
+      {
+        'teachersList': hydrated,
+        'supervisorInfo': _supervisor.supervisorInfo,
+      },
+    );
+  }
+
+  void _startBackgroundRecapPrefetch() {
+    if (_recapReadyInSession || _supervisor.teachersList.isEmpty) return;
+    unawaited(_ensureRecapSynced());
   }
 
   bool _supervisorNeedsRecap(List<Teacher> teachers) {
@@ -178,6 +220,7 @@ class _SupervisorPageState extends State<SupervisorPage> {
   }
 
   Future<void> _ensureRecapSynced({bool force = false}) {
+    if (!force && _recapReadyInSession) return Future.value();
     if (_activeRecapSync != null) return _activeRecapSync!;
     if (!force && !_supervisorNeedsRecap(_supervisor.teachersList)) {
       return Future.value();
@@ -199,6 +242,7 @@ class _SupervisorPageState extends State<SupervisorPage> {
       final supervisorInformation = await downloadSupervisorDatabase(
         mode: SupervisorSyncMode.recapOnly,
         existingTeachers: _supervisor.teachersList,
+        existingSupervisorInfo: _supervisor.supervisorInfo,
         showCompletionToast: false,
         forceRecapRefresh: force,
       );
@@ -218,11 +262,11 @@ class _SupervisorPageState extends State<SupervisorPage> {
           supervisorInfo: supervisorInformation['supervisorInfo'],
         );
       });
+      _recapReadyInSession = true;
     } catch (_) {
       // Keep roster visible even if recap sync fails.
     } finally {
       _isRecapSyncing = false;
-      if (mounted) setState(() {});
     }
   }
 
@@ -231,23 +275,54 @@ class _SupervisorPageState extends State<SupervisorPage> {
     bool refreshRosterOnReturn = false,
   }) async {
     if (!mounted) return;
-    unawaited(AppDialogs.showLoading(context, message: 'جاري تحميل بيانات الختم...'));
-    try {
-      await _ensureRecapSynced();
-      if (!mounted) return;
-      final supervisor = _supervisorFromCacheOrState();
-      AppDialogs.hideLoading(context);
-      if (!mounted) return;
-      await Navigator.push(
-        context,
-        MaterialPageRoute(builder: (context) => pageBuilder(supervisor)),
-      );
-      if (refreshRosterOnReturn && mounted) {
-        unawaited(_backgroundLightSync(force: true));
-      }
-    } catch (_) {
-      if (mounted) AppDialogs.hideLoading(context);
+
+    if (!kIsWeb) {
+      await _hydrateRecapFromSqlite();
     }
+
+    if (!_recapReadyInSession &&
+        _supervisorNeedsRecap(_supervisorFromCacheOrState().teachersList)) {
+      await AppDialogs.showLoading(
+        context,
+        message: 'جاري تحميل بيانات الختم...',
+      );
+      try {
+        await _ensureRecapSynced();
+      } finally {
+        if (mounted) AppDialogs.hideLoading(context);
+      }
+    }
+
+    if (!mounted) return;
+    final supervisor = _supervisorFromCacheOrState();
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (context) => pageBuilder(supervisor)),
+    );
+
+    if (!mounted) return;
+    _reloadFromCache();
+    if (refreshRosterOnReturn) {
+      unawaited(_backgroundLightSync());
+    }
+  }
+
+  Future<void> _openSectionsPage() async {
+    if (!mounted) return;
+    final supervisor = _supervisorFromCacheOrState();
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => SupSectionsPage(
+          supervisorName: widget.supervisorName,
+          supervisor: supervisor,
+          branch: widget.branch,
+        ),
+      ),
+    );
+    if (!mounted) return;
+    _reloadFromCache();
+    unawaited(_backgroundLightSync());
   }
 
   Future<void> _backgroundLightSync({bool force = false}) async {
@@ -260,7 +335,7 @@ class _SupervisorPageState extends State<SupervisorPage> {
         existingTeachers: _supervisor.teachersList,
         clearLocal: false,
         showCompletionToast: false,
-        refreshRecap: force || isSyncStale(_lastUpdate.lastUpdateTime),
+        refreshRecap: false,
       );
       SupervisorSessionCache.write(
         widget.branch,
@@ -292,6 +367,9 @@ class _SupervisorPageState extends State<SupervisorPage> {
         teachersList: teachersList,
         supervisorInfo: cached['supervisorInfo'],
       );
+      if (!_supervisorNeedsRecap(teachersList)) {
+        _recapReadyInSession = true;
+      }
     });
   }
 
@@ -301,12 +379,13 @@ class _SupervisorPageState extends State<SupervisorPage> {
       showToast('لا يوجد اتصال بالإنترنت');
       return;
     }
-    await _syncFromServer(
+      await _syncFromServer(
       showSuccessToast: false,
       clearLocal: false,
       force: true,
-      refreshRecap: true,
+      refreshRecap: false,
     );
+    _recapReadyInSession = false;
     if (mounted) showToast('تم تحديث البيانات');
   }
 
@@ -414,10 +493,15 @@ class _SupervisorPageState extends State<SupervisorPage> {
               'sectionName': sectionName,
             };
 
-            final studentsNames =
-                await sqlDatabaseHelper.getstudentsNAMES(sectionName);
             final studentsList =
-                await sqlDatabaseHelper.getStudentsforsupervisor(sectionName);
+                await sqlDatabaseHelper.getStudentsforsupervisor(
+              sectionName,
+              includeRecap: false,
+            );
+            final studentsNames = studentsList
+                .map((s) => s.studentInfo['studentName']?.toString() ?? '')
+                .where((n) => n.isNotEmpty)
+                .toList();
 
             teachersList.add(Teacher(
               teacherInfo: teacherInfo,
@@ -528,6 +612,7 @@ class _SupervisorPageState extends State<SupervisorPage> {
                                     context.responsive.gridColumns;
                                 return StreamBuilder<List<Map<String, dynamic>>>(
                                   stream: _pendingRequestsStream,
+                                  initialData: const [],
                                   builder: (context, snapshot) {
                                     final pendingCount =
                                         snapshot.data?.length ?? 0;
@@ -569,18 +654,11 @@ class _SupervisorPageState extends State<SupervisorPage> {
                                           icon: Icons.people_alt_rounded,
                                           label: 'الحلقات',
                                           color: const Color(0xFF29B6F6),
-                                          onTap: () => _openRecapDependentPage(
-                                            (supervisor) => SupSectionsPage(
-                                              supervisorName:
-                                                  widget.supervisorName,
-                                              supervisor: supervisor,
-                                            ),
-                                            refreshRosterOnReturn: true,
-                                          ),
+                                          onTap: _openSectionsPage,
                                         ),
                                         RoleActionTile(
                                           icon: Icons.pending_actions_rounded,
-                                          label: 'طلبات الطلاب',
+                                          label: 'اعتماد الطلبات',
                                           color: const Color(0xFFFF9800),
                                           badgeCount: pendingCount,
                                           onTap: () async {

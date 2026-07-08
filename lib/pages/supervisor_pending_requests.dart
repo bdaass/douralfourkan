@@ -118,7 +118,7 @@ class _SupervisorPendingRequestsPageState
         length: 3,
         child: Scaffold(
           appBar: AppBar(
-            title: const Text('الطلبات'),
+            title: const Text('اعتماد الطلبات'),
             backgroundColor: const Color(0xFF00796B),
             foregroundColor: Colors.white,
             bottom: const TabBar(
@@ -127,9 +127,9 @@ class _SupervisorPendingRequestsPageState
               indicatorColor: Colors.white,
               isScrollable: true,
               tabs: [
-                Tab(text: 'طلاب'),
-                Tab(text: 'تسجيل'),
-                Tab(text: 'إدارية'),
+                Tab(text: 'طلبات المعلمين'),
+                Tab(text: 'تسجيل من الموقع'),
+                Tab(text: 'طلبات الحلقات'),
               ],
             ),
           ),
@@ -148,30 +148,43 @@ class _SupervisorPendingRequestsPageState
   Widget _buildStudentRequestsTab() {
     return StreamBuilder<List<Map<String, dynamic>>>(
       stream: StudentRequestService.watchPendingRequests(widget.branch),
+      initialData: const [],
       builder: (context, snapshot) {
-        if (snapshot.connectionState == ConnectionState.waiting) {
-          return const Center(child: CircularProgressIndicator());
-        }
-
         if (snapshot.hasError) {
           return Center(
             child: Padding(
               padding: const EdgeInsets.all(24),
               child: Text(
-                'تعذر تحميل الطلبات.\nقد تحتاج إلى إنشاء فهرس Firestore لهذا الاستعلام.',
+                'تعذر تحميل طلبات المعلمين.\nقد تحتاج إلى إنشاء فهرس Firestore لهذا الاستعلام.',
                 textAlign: TextAlign.center,
               ),
             ),
           );
         }
 
-        final requests = snapshot.data ?? [];
+        if (!snapshot.hasData) {
+          if (snapshot.connectionState == ConnectionState.waiting) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          return const Center(
+            child: Padding(
+              padding: EdgeInsets.all(24),
+              child: Text(
+                'لا توجد طلبات من المعلمين',
+                style: TextStyle(fontSize: 18),
+                textAlign: TextAlign.center,
+              ),
+            ),
+          );
+        }
+
+        final requests = snapshot.data!;
         if (requests.isEmpty) {
           return const Center(
             child: Padding(
               padding: EdgeInsets.all(24),
               child: Text(
-                'لا توجد طلبات طلاب بانتظار الموافقة',
+                'لا توجد طلبات من المعلمين',
                 style: TextStyle(fontSize: 18),
                 textAlign: TextAlign.center,
               ),
@@ -197,29 +210,41 @@ class _SupervisorPendingRequestsPageState
         widget.branch,
       ),
       builder: (context, snapshot) {
-        if (snapshot.connectionState == ConnectionState.waiting) {
-          return const Center(child: CircularProgressIndicator());
-        }
-
         if (snapshot.hasError) {
           return const Center(
             child: Padding(
               padding: EdgeInsets.all(24),
               child: Text(
-                'تعذر تحميل طلبات التسجيل',
+                'تعذر تحميل طلبات التسجيل من الموقع',
                 textAlign: TextAlign.center,
               ),
             ),
           );
         }
 
-        final requests = snapshot.data ?? [];
+        if (!snapshot.hasData) {
+          if (snapshot.connectionState == ConnectionState.waiting) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          return const Center(
+            child: Padding(
+              padding: EdgeInsets.all(24),
+              child: Text(
+                'لا توجد طلبات تسجيل من الموقع',
+                style: TextStyle(fontSize: 18),
+                textAlign: TextAlign.center,
+              ),
+            ),
+          );
+        }
+
+        final requests = snapshot.data!;
         if (requests.isEmpty) {
           return const Center(
             child: Padding(
               padding: EdgeInsets.all(24),
               child: Text(
-                'لا توجد طلبات تسجيل بانتظار تحديد الحلقة',
+                'لا توجد طلبات تسجيل من الموقع',
                 style: TextStyle(fontSize: 18),
                 textAlign: TextAlign.center,
               ),
@@ -250,29 +275,41 @@ class _SupervisorPendingRequestsPageState
         widget.branch,
       ),
       builder: (context, snapshot) {
-        if (snapshot.connectionState == ConnectionState.waiting) {
-          return const Center(child: CircularProgressIndicator());
-        }
-
         if (snapshot.hasError) {
           return const Center(
             child: Padding(
               padding: EdgeInsets.all(24),
               child: Text(
-                'تعذر تحميل الطلبات الإدارية',
+                'تعذر تحميل طلبات الحلقات',
                 textAlign: TextAlign.center,
               ),
             ),
           );
         }
 
-        final requests = snapshot.data ?? [];
+        if (!snapshot.hasData) {
+          if (snapshot.connectionState == ConnectionState.waiting) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          return const Center(
+            child: Padding(
+              padding: EdgeInsets.all(24),
+              child: Text(
+                'لا توجد طلبات حلقات بانتظار الاعتماد',
+                style: TextStyle(fontSize: 18),
+                textAlign: TextAlign.center,
+              ),
+            ),
+          );
+        }
+
+        final requests = snapshot.data!;
         if (requests.isEmpty) {
           return const Center(
             child: Padding(
               padding: EdgeInsets.all(24),
               child: Text(
-                'لا توجد طلبات إدارية لهذا الفرع',
+                'لا توجد طلبات حلقات بانتظار الاعتماد',
                 style: TextStyle(fontSize: 18),
                 textAlign: TextAlign.center,
               ),

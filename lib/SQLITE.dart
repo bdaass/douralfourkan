@@ -770,7 +770,10 @@ showToast('خطأ في جلب أسماء الطلاب حسب القسم: $e');
   }
 }
 
-  Future<List<Student>> getStudentsforsupervisor(String sectionName) async {
+  Future<List<Student>> getStudentsforsupervisor(
+    String sectionName, {
+    bool includeRecap = true,
+  }) async {
   final db = await sqldatabase;
 
   try {
@@ -783,7 +786,6 @@ showToast('خطأ في جلب أسماء الطلاب حسب القسم: $e');
 
     // If no students are found, return an empty list
     if (studentRecords.isEmpty) {
-      showToast('لم يتم العثور على طلاب في الحلقة $sectionName.');
       return [];
     }
 
@@ -791,7 +793,9 @@ showToast('خطأ في جلب أسماء الطلاب حسب القسم: $e');
     List<Student> students = [];
     final studentIds =
         studentRecords.map((r) => r['studentID']?.toString() ?? '').where((id) => id.isNotEmpty).toList();
-    final recapsByStudent = await getRecapsGroupedByStudent(studentIds);
+    final recapsByStudent = includeRecap
+        ? await getRecapsGroupedByStudent(studentIds)
+        : const <String, Map<String, dynamic>>{};
 
     // Loop through each student record
     for (final studentInfo in studentRecords) {

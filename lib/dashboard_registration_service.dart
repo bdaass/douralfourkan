@@ -166,22 +166,27 @@ class DashboardRegistrationService {
   static Stream<List<DashboardRegistration>> watchPendingRegistrationsForBranch(
     String branch,
   ) {
-    return _registrations.snapshots().map(
-      (snap) {
-        final pending = snap.docs
-            .map(DashboardRegistration.fromDoc)
-            .where(
-              (reg) =>
-                  reg.status == 'pending_supervisor' && reg.branch == branch,
-            )
-            .toList();
-        pending.sort(
-          (a, b) => (b.requestedAt ?? DateTime.fromMillisecondsSinceEpoch(0))
-              .compareTo(a.requestedAt ?? DateTime.fromMillisecondsSinceEpoch(0)),
-        );
-        return pending.take(30).toList();
-      },
-    );
+    return _pendingRegistrationsForBranchStream(branch);
+  }
+
+  static Stream<List<DashboardRegistration>> _pendingRegistrationsForBranchStream(
+    String branch,
+  ) async* {
+    yield <DashboardRegistration>[];
+
+    await for (final snap in _registrations.snapshots()) {
+      final pending = snap.docs
+          .map(DashboardRegistration.fromDoc)
+          .where(
+            (reg) => reg.status == 'pending_supervisor' && reg.branch == branch,
+          )
+          .toList();
+      pending.sort(
+        (a, b) => (b.requestedAt ?? DateTime.fromMillisecondsSinceEpoch(0))
+            .compareTo(a.requestedAt ?? DateTime.fromMillisecondsSinceEpoch(0)),
+      );
+      yield pending.take(30).toList();
+    }
   }
 
   static Future<String?> approveRegistration(DashboardRegistration reg) async {
@@ -428,8 +433,16 @@ class DashboardRegistrationService {
   static Stream<List<DashboardAdminRequest>> watchPendingAdminRequestsForBranch(
     String branch,
   ) {
-    return _adminRequests.snapshots().map(
-      (snap) => _sortAdminRequestsByDate(
+    return _pendingAdminRequestsForBranchStream(branch);
+  }
+
+  static Stream<List<DashboardAdminRequest>> _pendingAdminRequestsForBranchStream(
+    String branch,
+  ) async* {
+    yield <DashboardAdminRequest>[];
+
+    await for (final snap in _adminRequests.snapshots()) {
+      yield _sortAdminRequestsByDate(
         snap.docs
             .map(DashboardAdminRequest.fromDoc)
             .where(
@@ -438,8 +451,8 @@ class DashboardRegistrationService {
                   request.branch == branch,
             )
             .toList(),
-      ),
-    );
+      );
+    }
   }
 
   static Future<void> markAdminRequestHandled(String id) async {

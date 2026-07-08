@@ -1,13 +1,16 @@
-
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../common_functions.dart';
 import '../static_classes.dart';
 import '../widget/supervisor_topmenu.dart';
 import 'modify_password.dart';
 
+import '../supervisor_session_cache.dart';
+
 class SupDetailedSectionPage extends StatefulWidget {
   final String supervisorName;
   final Supervisor supervisor;
+  final String? branch;
   final String sectionName;
   final String teacherName;
   final String directorName;
@@ -18,6 +21,7 @@ class SupDetailedSectionPage extends StatefulWidget {
     super.key,
     required this.supervisorName,
     required this.supervisor,
+    this.branch,
     required this.sectionName,
     required this.teacherName,
     required this.directorName,
@@ -33,6 +37,8 @@ class _SupDetailedSectionPageState extends State<SupDetailedSectionPage> {
 
   List<Teacher> teachersList = [];
   String selectedOption = "absence"; // Default selection
+  late Supervisor _supervisor;
+  bool _recapLoading = true;
 
   String searchQuery = '';
   String selectedMonth = getArabicMonths()[DateTime.now().month - 1]; // Current month in Arabic
@@ -41,7 +47,37 @@ class _SupDetailedSectionPageState extends State<SupDetailedSectionPage> {
   @override
   void initState() {
     super.initState();
+    _supervisor = widget.supervisor;
+    unawaited(_loadSectionRecap());
    }
+
+  Future<void> _loadSectionRecap() async {
+    try {
+      final teachers = await syncSupervisorSectionRecap(
+        teachers: _supervisor.teachersList,
+        sectionName: widget.sectionName,
+        supervisorInfo: _supervisor.supervisorInfo,
+      );
+      if (!mounted) return;
+      _supervisor = Supervisor(
+        teachersList: teachers,
+        supervisorInfo: _supervisor.supervisorInfo,
+      );
+      final branch = widget.branch;
+      if (branch != null && branch.isNotEmpty) {
+        SupervisorSessionCache.write(
+          branch,
+          widget.supervisorName,
+          {
+            'teachersList': teachers,
+            'supervisorInfo': _supervisor.supervisorInfo,
+          },
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _recapLoading = false);
+    }
+  }
 
 @override
 Widget build(BuildContext context) {
@@ -318,7 +354,7 @@ Widget build(BuildContext context) {
                   // Table data rows with search filter, sorting, and selected month/year applied
                   ...() {
                     // Combine all students into a single list
-                  final students = widget.supervisor.teachersList
+                  final students = _supervisor.teachersList
                     .expand((teacher) => teacher.studentsList)
                     .where((student) {
                       // Check if the student's section matches the widget's section name
@@ -445,7 +481,7 @@ Widget build(BuildContext context) {
                         // Table data rows with search filter, sorting, and selected month/year applied
                         ...() {
                           // Combine all students into a single list
-                          final students = widget.supervisor.teachersList
+                          final students = _supervisor.teachersList
                               .expand((teacher) => teacher.studentsList)
                               .where((student) {
                                String sectionName = student.studentInfo['sectionName']?.toString() ?? '';
@@ -544,15 +580,19 @@ Widget build(BuildContext context) {
             ],
           ),
 
-]
-        ,
+        ],
       ),
     ),
   ),
 ),
 
-
-
+          if (_recapLoading)
+            const Positioned.fill(
+              child: ColoredBox(
+                color: Color(0x33000000),
+                child: Center(child: CircularProgressIndicator()),
+              ),
+            ),
 
         ],
       ),

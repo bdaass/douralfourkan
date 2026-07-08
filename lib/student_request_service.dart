@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart' as firestore;
 import 'package:firebase_database/firebase_database.dart' as realtimedatabase;
 import 'package:flutter/material.dart' show Color, IconData, Icons;
@@ -294,30 +296,64 @@ class StudentRequestService {
 
   static final Map<String, Stream<List<Map<String, dynamic>>>> _pendingStreams =
       {};
+  static final Map<String, List<Map<String, dynamic>>> _lastPendingRequests = {};
+
+  static List<Map<String, dynamic>> _mapPendingRequestSnapshot(
+    firestore.QuerySnapshot<Object?> snapshot,
+  ) {
+    final requests = snapshot.docs.map((doc) {
+      final data = doc.data() as Map<String, dynamic>;
+      return {
+        'id': doc.id,
+        ...data,
+      };
+    }).toList();
+    requests.sort((a, b) {
+      final aDate = _requestDate(a['requestedAt']);
+      final bDate = _requestDate(b['requestedAt']);
+      if (aDate == null || bDate == null) return 0;
+      return bDate.compareTo(aDate);
+    });
+    return requests;
+  }
+
+  static Stream<List<Map<String, dynamic>>> _createPendingRequestsStream(
+    String branch,
+  ) {
+    final controller = StreamController<List<Map<String, dynamic>>>.broadcast();
+    _lastPendingRequests[branch] = const [];
+
+    _requestsRef(branch)
+        .where('status', isEqualTo: 'pending')
+        .limit(50)
+        .snapshots()
+        .map(_mapPendingRequestSnapshot)
+        .listen(
+          (requests) {
+            _lastPendingRequests[branch] = requests;
+            if (!controller.isClosed) controller.add(requests);
+          },
+          onError: controller.addError,
+        );
+
+    return controller.stream;
+  }
 
   static Stream<List<Map<String, dynamic>>> watchPendingRequests(String branch) {
-    return _pendingStreams.putIfAbsent(branch, () {
-      return _requestsRef(branch)
-          .where('status', isEqualTo: 'pending')
-          .orderBy('requestedAt', descending: true)
-          .limit(50)
-          .snapshots()
-          .map((snapshot) {
-            final requests = snapshot.docs.map((doc) {
-              final data = doc.data() as Map<String, dynamic>;
-              return {
-                'id': doc.id,
-                ...data,
-              };
-            }).toList();
-            requests.sort((a, b) {
-              final aDate = _requestDate(a['requestedAt']);
-              final bDate = _requestDate(b['requestedAt']);
-              if (aDate == null || bDate == null) return 0;
-              return bDate.compareTo(aDate);
-            });
-            return requests;
-          });
+    final source = _pendingStreams.putIfAbsent(
+      branch,
+      () => _createPendingRequestsStream(branch),
+    );
+    final cached = _lastPendingRequests[branch];
+    if (cached == null) return source;
+
+    return Stream<List<Map<String, dynamic>>>.multi((multi) {
+      multi.add(List<Map<String, dynamic>>.from(cached));
+      final sub = source.listen(
+        multi.add,
+        onError: multi.addError,
+      );
+      multi.onCancel = sub.cancel;
     });
   }
 

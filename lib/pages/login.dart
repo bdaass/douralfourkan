@@ -225,7 +225,10 @@ class _LoginLayoutState extends State<LoginLayout> {
   }
 
   void validateInputs() async {
-    if ((usernameController.text == "guest") && (passwordController.text == "guest")) {
+    final username = usernameController.text.trim();
+    final password = passwordController.text.trim();
+
+    if ((username == "guest") && (password == "guest")) {
       Navigator.push(
         context,
         MaterialPageRoute(
@@ -243,7 +246,7 @@ class _LoginLayoutState extends State<LoginLayout> {
       errorText = 'يرجى اختيار الفرع';
     } else if (selectedUserType == null) {
       errorText = 'يرجى اختيار نوع المستخدم';
-    } else if (usernameController.text.isEmpty || passwordController.text.isEmpty) {
+    } else if (username.isEmpty || password.isEmpty) {
       errorText = 'يرجى إدخال اسم المستخدم وكلمة المرور';
     } else {
       errorText = '';
@@ -252,15 +255,15 @@ class _LoginLayoutState extends State<LoginLayout> {
 
       // Perform credential checks based on the selected user type
       if (selectedUserType == 'مسؤول بيانات') {
-        checkAdminCredentials(usernameController.text, passwordController.text);
+        checkAdminCredentials(username, password);
       } 
       else  if (selectedUserType == 'مدير') {
-        checkDirectorCredentials(usernameController.text, passwordController.text);
+        checkDirectorCredentials(username, password);
       } 
       else if (selectedUserType == 'طالب') {
           checkStudentsCredentials(
-            usernameController.text,
-            passwordController.text,
+            username,
+            password,
             selectedBranch.toString(),
             context,
           );
@@ -268,8 +271,8 @@ class _LoginLayoutState extends State<LoginLayout> {
       else if (selectedUserType == 'أستاذ') {
         
           checkTeachersCredentials(
-            usernameController.text,
-            passwordController.text,
+            username,
+            password,
             selectedBranch.toString(),
             context,
           );
@@ -277,8 +280,8 @@ class _LoginLayoutState extends State<LoginLayout> {
         }
       else if (selectedUserType == 'مشرف') {
           checkSupervisorsCredentials(
-            usernameController.text,
-            passwordController.text,
+            username,
+            password,
             selectedBranch.toString(),
             context,
           );
@@ -597,8 +600,8 @@ class _LoginLayoutState extends State<LoginLayout> {
 
   Future<void> _autoLogin() async {
     final SharedPreferences prefs = await SharedPreferences.getInstance();
-    final String? savedUsername = prefs.getString('username');
-    final String? savedPassword = prefs.getString('password');
+    final String? savedUsername = prefs.getString('username')?.trim();
+    final String? savedPassword = prefs.getString('password')?.trim();
     final String? savedBranch = prefs.getString('userBranch');
     final String? userType = prefs.getString('userType');
 

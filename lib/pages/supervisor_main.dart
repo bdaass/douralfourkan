@@ -232,7 +232,6 @@ class _SupervisorPageState extends State<SupervisorPage> {
   }
 
   Future<void> _runRecapSync({bool force = false}) async {
-    if (_isRecapSyncing) return;
     if (!force && !_supervisorNeedsRecap(_supervisor.teachersList)) return;
 
     _isRecapSyncing = true;
@@ -267,14 +266,17 @@ class _SupervisorPageState extends State<SupervisorPage> {
       // Keep roster visible even if recap sync fails.
     } finally {
       _isRecapSyncing = false;
+      if (mounted) setState(() {});
     }
   }
+
+  bool get _recapStatsBusy => _isRecapSyncing;
 
   Future<void> _openRecapDependentPage(
     Widget Function(Supervisor supervisor) pageBuilder, {
     bool refreshRosterOnReturn = false,
   }) async {
-    if (!mounted) return;
+    if (!mounted || _recapStatsBusy) return;
 
     if (!kIsWeb) {
       await _hydrateRecapFromSqlite();
@@ -282,15 +284,8 @@ class _SupervisorPageState extends State<SupervisorPage> {
 
     if (!_recapReadyInSession &&
         _supervisorNeedsRecap(_supervisorFromCacheOrState().teachersList)) {
-      await AppDialogs.showLoading(
-        context,
-        message: 'جاري تحميل بيانات الختم...',
-      );
-      try {
-        await _ensureRecapSynced();
-      } finally {
-        if (mounted) AppDialogs.hideLoading(context);
-      }
+      await _ensureRecapSynced();
+      if (!mounted) return;
     }
 
     if (!mounted) return;
@@ -604,6 +599,7 @@ class _SupervisorPageState extends State<SupervisorPage> {
                             subtitle: 'إحصائيات ومتابعة الفرع',
                             icon: Icons.grid_view_rounded,
                           ),
+                          if (_isRecapSyncing) const RoleRecapLoadingNote(),
                           Padding(
                             padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
                             child: LayoutBuilder(
@@ -630,6 +626,8 @@ class _SupervisorPageState extends State<SupervisorPage> {
                                           icon: Icons.bar_chart_rounded,
                                           label: 'إحصائيات عامة',
                                           color: AppColors.primary,
+                                          enabled: !_recapStatsBusy,
+                                          showBusy: _recapStatsBusy,
                                           onTap: () => _openRecapDependentPage(
                                             (supervisor) => SupStatisticsPage(
                                               supervisorName:
@@ -642,6 +640,8 @@ class _SupervisorPageState extends State<SupervisorPage> {
                                           icon: Icons.workspace_premium_rounded,
                                           label: 'الأوائل',
                                           color: const Color(0xFFFFB300),
+                                          enabled: !_recapStatsBusy,
+                                          showBusy: _recapStatsBusy,
                                           onTap: () => _openRecapDependentPage(
                                             (supervisor) => SupTOPPage(
                                               supervisorName:

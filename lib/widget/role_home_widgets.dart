@@ -302,7 +302,7 @@ class RoleSyncBar extends StatelessWidget {
     final r = context.responsive;
     final busy = isLoading || isRecapSyncing;
     final statusText = isRecapSyncing
-        ? 'جاري تحميل الإحصائيات...'
+        ? 'جاري تجهيز بيانات الختم والإحصائيات...'
         : isLoading
             ? 'جاري التحديث...'
             : 'آخر تحديث: $updateText';
@@ -443,8 +443,10 @@ class RoleActionTile extends StatelessWidget {
   final IconData icon;
   final String label;
   final Color color;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
   final int? badgeCount;
+  final bool enabled;
+  final bool showBusy;
 
   const RoleActionTile({
     super.key,
@@ -453,28 +455,34 @@ class RoleActionTile extends StatelessWidget {
     required this.color,
     required this.onTap,
     this.badgeCount,
+    this.enabled = true,
+    this.showBusy = false,
   });
 
   @override
   Widget build(BuildContext context) {
     final r = context.responsive;
     final onWeb = WebLayout.isWebsite(context);
+    final isInteractive = enabled && onTap != null;
+    final tileColor = isInteractive ? color : Colors.grey.shade400;
 
-    return Material(
+    return Opacity(
+      opacity: isInteractive ? 1 : 0.55,
+      child: Material(
       color: Colors.transparent,
       child: InkWell(
-        onTap: onTap,
+        onTap: isInteractive ? onTap : null,
         borderRadius: BorderRadius.circular(AppDecorations.tileRadius),
         child: Ink(
           decoration: onWeb
-              ? AppDecorations.surfaceCard(accent: color)
+              ? AppDecorations.surfaceCard(accent: tileColor)
               : BoxDecoration(
                   color: AppColors.surface,
                   borderRadius: BorderRadius.circular(AppDecorations.tileRadius),
                   border: Border.all(color: const Color(0xFFE2E8F0)),
                   boxShadow: [
                     BoxShadow(
-                      color: color.withValues(alpha: 0.12),
+                      color: tileColor.withValues(alpha: isInteractive ? 0.12 : 0.05),
                       blurRadius: 14,
                       offset: const Offset(0, 6),
                     ),
@@ -489,7 +497,7 @@ class RoleActionTile extends StatelessWidget {
                   Container(
                     height: 4,
                     decoration: BoxDecoration(
-                      color: color,
+                      color: tileColor,
                       borderRadius: const BorderRadius.vertical(
                         top: Radius.circular(AppDecorations.tileRadius),
                       ),
@@ -507,12 +515,21 @@ class RoleActionTile extends StatelessWidget {
                       children: [
                         Container(
                           padding: EdgeInsets.all(onWeb ? 10 : 14),
-                          decoration: AppDecorations.iconTile(color),
-                          child: Icon(
-                            icon,
-                            color: color,
-                            size: onWeb ? 26 : r.sp(30, desktop: 34),
-                          ),
+                          decoration: AppDecorations.iconTile(tileColor),
+                          child: showBusy
+                              ? SizedBox(
+                                  width: onWeb ? 26 : r.sp(30, desktop: 34),
+                                  height: onWeb ? 26 : r.sp(30, desktop: 34),
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2.5,
+                                    color: tileColor,
+                                  ),
+                                )
+                              : Icon(
+                                  icon,
+                                  color: tileColor,
+                                  size: onWeb ? 26 : r.sp(30, desktop: 34),
+                                ),
                         ),
                         SizedBox(height: onWeb ? 10 : 14),
                         Text(
@@ -563,6 +580,55 @@ class RoleActionTile extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    ),
+    );
+  }
+}
+
+/// Inline hint shown while recap data is syncing for stats/toplist pages.
+class RoleRecapLoadingNote extends StatelessWidget {
+  const RoleRecapLoadingNote({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final r = context.responsive;
+    return Container(
+      margin: EdgeInsets.fromLTRB(r.horizontalPadding, 0, r.horizontalPadding, 12),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: [
+            AppColors.primary.withValues(alpha: 0.08),
+            const Color(0xFFFFB300).withValues(alpha: 0.08),
+          ],
+        ),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: AppColors.primary.withValues(alpha: 0.2)),
+      ),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 22,
+            height: 22,
+            child: CircularProgressIndicator(
+              strokeWidth: 2.5,
+              color: AppColors.primary,
+            ),
+          ),
+          const SizedBox(width: 14),
+          const Expanded(
+            child: Text(
+              'جاري تجهيز بيانات الختم والإحصائيات...',
+              style: TextStyle(
+                color: AppColors.primaryDark,
+                fontWeight: FontWeight.w700,
+                fontSize: 14,
+                height: 1.4,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

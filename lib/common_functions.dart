@@ -1969,16 +1969,27 @@ Future<void> syncAttendanceRecapForMonth({
   required firestore.DocumentReference attendanceYearDocRef,
   required int month,
 }) async {
-  final monthString = month.toString().padLeft(2, '0');
   final snap = await attendanceYearDocRef.get();
   final rawData = snap.data();
   final attendanceMap = rawData is Map
       ? Map<String, dynamic>.from(rawData)
       : <String, dynamic>{};
+  await syncAttendanceRecapForMonthFromMap(
+    recapDocRef: recapDocRef,
+    attendanceYearMap: attendanceMap,
+    month: month,
+  );
+}
 
+Future<void> syncAttendanceRecapForMonthFromMap({
+  required firestore.DocumentReference recapDocRef,
+  required Map<String, dynamic> attendanceYearMap,
+  required int month,
+}) async {
+  final monthString = month.toString().padLeft(2, '0');
   var present = 0;
   var absent = 0;
-  _countAttendanceForMonth(attendanceMap, month, onCounted: (p, a) {
+  _countAttendanceForMonth(attendanceYearMap, month, onCounted: (p, a) {
     present = p;
     absent = a;
   });

@@ -404,6 +404,8 @@ class _TeacherPageState extends State<TeacherPage> {
       return;
     }
 
+    final pageContext = context;
+
     showDialog(
       context: context,
       builder: (BuildContext dialogContext) {
@@ -545,8 +547,14 @@ class _TeacherPageState extends State<TeacherPage> {
                       showToast('يرجى اختيار الطلاب أولاً');
                       return;
                     }
+                    if (!mounted) return;
                     Navigator.of(dialogContext).pop();
-                    await processAttendance(_teacher, names, selectedDate);
+                    await processAttendance(
+                      pageContext,
+                      _teacher,
+                      names,
+                      selectedDate,
+                    );
                   },
                   child: const Text('تأكيد'),
                 ),
@@ -901,28 +909,31 @@ class _TeacherPageState extends State<TeacherPage> {
   }
 
   Future<void> processAttendance(
+    BuildContext pageContext,
     Teacher teacher,
     List<String> selectedStudents,
     DateTime date,
   ) async {
-  final connectivityResult = await Connectivity().checkConnectivity();
-  if (connectivityResult == ConnectivityResult.none) {
-    showToast('غير متصل بالانترنت');
-    return;
-  }
+    final connectivityResult = await Connectivity().checkConnectivity();
+    if (connectivityResult == ConnectivityResult.none) {
+      showToast('غير متصل بالانترنت');
+      return;
+    }
 
-  final year = date.year.toString();
-  final monthDay = '${date.day}-${date.month}';
-  final sqliteBatch = <Map<String, dynamic>>[];
+    if (!pageContext.mounted) return;
 
-  if (navigatorKey.currentContext != null) {
-    unawaited(AppDialogs.showLoading(
-      navigatorKey.currentContext!,
+    await AppDialogs.showLoading(
+      pageContext,
       message: 'جاري تسجيل الحضور...',
-    ));
-  }
+    );
 
-  try {
+    final year = date.year.toString();
+    final monthDay = '${date.day}-${date.month}';
+    final sqliteBatch = <Map<String, dynamic>>[];
+    final attendanceWrites = <Map<String, dynamic>>[];
+    final recapJobs = <Future<void>>[];
+
+    try {
     for (final student in teacher.studentsList) {
       final studentInfo = student.studentInfo;
       if (!studentInfo.containsKey('studentName') ||
@@ -942,10 +953,10 @@ class _TeacherPageState extends State<TeacherPage> {
 
       try {
         final attendanceDocRef = firestore1.doc(path);
-        await attendanceDocRef.set(
-          {monthDay: isPresent},
-          firestore.SetOptions(merge: true),
-        );
+        attendanceWrites.add({
+          'ref': attendanceDocRef,
+          'data': {monthDay: isPresent},
+        });
 
         final yearMap = student.studentAttendances.putIfAbsent(
           year,
@@ -964,11 +975,12 @@ class _TeacherPageState extends State<TeacherPage> {
             .collection('recap')
             .doc(year);
 
-        await updateAttendanceRecap(
-          recapDocRef,
-          date.month,
-          isPresent,
-          attendanceYearDocRef: attendanceDocRef,
+        recapJobs.add(
+          syncAttendanceRecapForMonthFromMap(
+            recapDocRef: recapDocRef,
+            attendanceYearMap: Map<String, dynamic>.from(yearMap),
+            month: date.month,
+          ),
         );
 
         if (!kIsWeb) {
@@ -983,6 +995,24 @@ class _TeacherPageState extends State<TeacherPage> {
       } catch (e) {
         showToast('فشل تحديث حضور $studentName: $e');
       }
+    }
+
+    const batchSize = 400;
+    for (var i = 0; i < attendanceWrites.length; i += batchSize) {
+      final chunk = attendanceWrites.skip(i).take(batchSize).toList();
+      final batch = firestore1.batch();
+      for (final write in chunk) {
+        batch.set(
+          write['ref'] as firestore.DocumentReference,
+          write['data'] as Map<String, dynamic>,
+          firestore.SetOptions(merge: true),
+        );
+      }
+      await batch.commit();
+    }
+
+    if (recapJobs.isNotEmpty) {
+      await Future.wait(recapJobs);
     }
 
     if (!kIsWeb && sqliteBatch.isNotEmpty) {
@@ -1005,10 +1035,10 @@ class _TeacherPageState extends State<TeacherPage> {
         );
       });
     }
-  } finally {
-    if (navigatorKey.currentContext != null) {
-      AppDialogs.hideLoading(navigatorKey.currentContext!);
+    } catch (e) {
+      showToast('فشل تسجيل الحضور: $e');
+    } finally {
+      AppDialogs.hideLoading(pageContext);
     }
-  }
   }
 }

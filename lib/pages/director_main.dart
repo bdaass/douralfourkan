@@ -260,7 +260,6 @@ class _DirectorPageState extends State<DirectorPage> {
   }
 
   Future<void> _runRecapSync({bool force = false}) async {
-    if (_isRecapSyncing) return;
     if (!force && !_directorNeedsRecap(_director.supervisorsList)) return;
 
     _isRecapSyncing = true;
@@ -284,26 +283,22 @@ class _DirectorPageState extends State<DirectorPage> {
       // Keep roster visible even if recap sync fails.
     } finally {
       _isRecapSyncing = false;
+      if (mounted) setState(() {});
     }
   }
+
+  bool get _recapStatsBusy => _isRecapSyncing;
 
   Future<void> _openRecapDependentPage(
     Widget Function(Director director) pageBuilder, {
     bool refreshRosterOnReturn = false,
   }) async {
-    if (!mounted) return;
+    if (!mounted || _recapStatsBusy) return;
 
     if (!_recapReadyInSession &&
         _directorNeedsRecap(_directorFromCacheOrState().supervisorsList)) {
-      await AppDialogs.showLoading(
-        context,
-        message: 'جاري تحميل بيانات الختم...',
-      );
-      try {
-        await _ensureRecapSynced();
-      } finally {
-        if (mounted) AppDialogs.hideLoading(context);
-      }
+      await _ensureRecapSynced();
+      if (!mounted) return;
     }
 
     if (!mounted) return;
@@ -504,6 +499,7 @@ class _DirectorPageState extends State<DirectorPage> {
                             subtitle: 'إحصائيات ومتابعة الفروع',
                             icon: Icons.grid_view_rounded,
                           ),
+                          if (_isRecapSyncing) const RoleRecapLoadingNote(),
                           Padding(
                             padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
                             child: LayoutBuilder(
@@ -523,6 +519,8 @@ class _DirectorPageState extends State<DirectorPage> {
                                       icon: Icons.bar_chart_rounded,
                                       label: 'إحصائيات عامة',
                                       color: AppColors.primary,
+                                      enabled: !_recapStatsBusy,
+                                      showBusy: _recapStatsBusy,
                                       onTap: () => _openRecapDependentPage(
                                         (director) => DirStatisticsPage(
                                           directorName: directorName,
@@ -534,6 +532,8 @@ class _DirectorPageState extends State<DirectorPage> {
                                       icon: Icons.workspace_premium_rounded,
                                       label: 'الأوائل',
                                       color: const Color(0xFFFFB300),
+                                      enabled: !_recapStatsBusy,
+                                      showBusy: _recapStatsBusy,
                                       onTap: () => _openRecapDependentPage(
                                         (director) => DirTOPPage(
                                           directorName: directorName,

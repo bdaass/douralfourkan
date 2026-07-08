@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
@@ -257,56 +259,89 @@ class AppTheme {
 class AppDialogs {
   AppDialogs._();
 
+  static BuildContext? _loadingDialogContext;
+
+  /// Shows a blocking loading overlay. Completes once the dialog is on-screen
+  /// (not when it is dismissed — use [hideLoading] for that).
   static Future<void> showLoading(
     BuildContext context, {
     String message = 'جاري التحميل...',
-  }) {
-    return showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      useRootNavigator: true,
-      builder: (ctx) => PopScope(
-        canPop: false,
-        child: Center(
-          child: Material(
-            color: Colors.transparent,
-            child: Container(
-              margin: const EdgeInsets.symmetric(horizontal: 36),
-              padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
-              decoration: AppDecorations.surfaceCard(accent: AppColors.primary),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const SizedBox(
-                    width: 38,
-                    height: 38,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 3,
-                      color: AppColors.primary,
-                    ),
+  }) async {
+    if (!context.mounted) return;
+
+    final shown = Completer<void>();
+    unawaited(
+      showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        useRootNavigator: true,
+        builder: (ctx) {
+          _loadingDialogContext = ctx;
+          if (!shown.isCompleted) shown.complete();
+          return PopScope(
+            canPop: false,
+            child: Center(
+              child: Material(
+                color: Colors.transparent,
+                child: Container(
+                  margin: const EdgeInsets.symmetric(horizontal: 36),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
+                  decoration:
+                      AppDecorations.surfaceCard(accent: AppColors.primary),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const SizedBox(
+                        width: 38,
+                        height: 38,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 3,
+                          color: AppColors.primary,
+                        ),
+                      ),
+                      const SizedBox(height: 18),
+                      Text(
+                        message,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          color: AppColors.primaryDark,
+                          fontWeight: FontWeight.w600,
+                          fontSize: 15,
+                          height: 1.4,
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 18),
-                  Text(
-                    message,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      color: AppColors.primaryDark,
-                      fontWeight: FontWeight.w600,
-                      fontSize: 15,
-                      height: 1.4,
-                    ),
-                  ),
-                ],
+                ),
               ),
             ),
-          ),
-        ),
-      ),
+          );
+        },
+      ).whenComplete(() => _loadingDialogContext = null),
     );
+    await shown.future;
   }
 
-  static void hideLoading(BuildContext context) {
-    Navigator.of(context, rootNavigator: true).maybePop();
+  static void hideLoading([BuildContext? fallbackContext]) {
+    final loadingContext = _loadingDialogContext;
+    if (loadingContext != null) {
+      try {
+        final navigator = Navigator.of(loadingContext, rootNavigator: true);
+        if (navigator.canPop()) {
+          navigator.pop();
+        }
+      } catch (_) {
+        // Overlay may already be gone.
+      }
+      _loadingDialogContext = null;
+      return;
+    }
+    if (fallbackContext == null || !fallbackContext.mounted) return;
+    final navigator = Navigator.of(fallbackContext, rootNavigator: true);
+    if (navigator.canPop()) {
+      navigator.pop();
+    }
   }
 
   static Future<bool> confirm(

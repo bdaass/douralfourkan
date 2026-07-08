@@ -5,6 +5,16 @@ import 'package:firebase_database/firebase_database.dart' as realtimedatabase;
 import 'package:flutter/material.dart' show Color, IconData, Icons;
 
 class StudentRequestService {
+  static bool _isValidPathSegment(String value) => value.trim().isNotEmpty;
+
+  static String _requireBranch(String branch) {
+    final trimmed = branch.trim();
+    if (!_isValidPathSegment(trimmed)) {
+      throw ArgumentError('Branch name is required');
+    }
+    return trimmed;
+  }
+
   static DateTime? _requestDate(dynamic value) {
     if (value is firestore.Timestamp) return value.toDate();
     return null;
@@ -13,7 +23,7 @@ class StudentRequestService {
   static firestore.CollectionReference _requestsRef(String branch) {
     return firestore.FirebaseFirestore.instance
         .collection('branches')
-        .doc(branch)
+        .doc(_requireBranch(branch))
         .collection('student_requests');
   }
 
@@ -57,6 +67,8 @@ class StudentRequestService {
     required String birthday,
     required String gender,
   }) async {
+    if (!_isValidPathSegment(branch)) return 'اسم الفرع مطلوب';
+    if (!_isValidPathSegment(section)) return 'اسم الحلقة مطلوب';
     if (studentName.trim().isEmpty) return 'الاسم مطلوب للطالب';
     if (birthday.trim().isEmpty) return 'تاريخ الميلاد مطلوب للطالب';
     if (phone.trim().isEmpty) return 'رقم الهاتف مطلوب للطالب';
@@ -322,11 +334,8 @@ class StudentRequestService {
   ) {
     final controller = StreamController<List<Map<String, dynamic>>>.broadcast();
     _lastPendingRequests[branch] = const [];
-    if (!controller.isClosed) {
-      controller.add(const []);
-    }
 
-    _requestsRef(branch)
+    final subscription = _requestsRef(branch)
         .where('status', isEqualTo: 'pending')
         .limit(50)
         .snapshots()
@@ -336,17 +345,68 @@ class StudentRequestService {
             _lastPendingRequests[branch] = requests;
             if (!controller.isClosed) controller.add(requests);
           },
-          onError: controller.addError,
+          onError: (error, stackTrace) {
+            _pendingStreams.remove(branch);
+            if (!controller.isClosed) {
+              controller.addError(error, stackTrace);
+            }
+          },
         );
+
+    controller.onCancel = () {
+      if (!controller.hasListener) {
+        subscription.cancel();
+        _pendingStreams.remove(branch);
+      }
+    };
 
     return controller.stream;
   }
 
+  /// Replays the last snapshot to every new listener (broadcast alone does not).
+  static Stream<List<Map<String, dynamic>>> _replayPendingRequestsStream(
+    String branch,
+    Stream<List<Map<String, dynamic>>> shared,
+  ) {
+    return Stream<List<Map<String, dynamic>>>.multi((multi) {
+      multi.add(
+        List<Map<String, dynamic>>.from(
+          _lastPendingRequests[branch] ?? const [],
+        ),
+      );
+      final sub = shared.listen(
+        multi.add,
+        onError: multi.addError,
+      );
+      multi.onCancel = sub.cancel;
+    });
+  }
+
   static Stream<List<Map<String, dynamic>>> watchPendingRequests(String branch) {
-    return _pendingStreams.putIfAbsent(
-      branch,
-      () => _createPendingRequestsStream(branch),
+    final trimmed = branch.trim();
+    if (!_isValidPathSegment(trimmed)) {
+      return Stream.value(const <Map<String, dynamic>>[]);
+    }
+    final shared = _pendingStreams.putIfAbsent(
+      trimmed,
+      () => _createPendingRequestsStream(trimmed),
     );
+    return _replayPendingRequestsStream(trimmed, shared);
+  }
+
+  static Future<List<Map<String, dynamic>>> fetchPendingRequests(
+    String branch,
+  ) async {
+    final trimmed = branch.trim();
+    if (!_isValidPathSegment(trimmed)) return const [];
+
+    final snapshot = await _requestsRef(trimmed)
+        .where('status', isEqualTo: 'pending')
+        .limit(50)
+        .get();
+    final requests = _mapPendingRequestSnapshot(snapshot);
+    _lastPendingRequests[trimmed] = requests;
+    return requests;
   }
 
   static Stream<List<Map<String, dynamic>>> watchTeacherRequests({
@@ -381,11 +441,18 @@ class StudentRequestService {
     required String section,
     required String studentName,
   }) async {
+    final normalizedBranch = branch.trim();
+    final normalizedSection = section.trim();
+    if (!_isValidPathSegment(normalizedBranch) ||
+        !_isValidPathSegment(normalizedSection)) {
+      return false;
+    }
+
     final snapshot = await firestore.FirebaseFirestore.instance
         .collection('branches')
-        .doc(branch)
+        .doc(normalizedBranch)
         .collection('sections')
-        .doc(section)
+        .doc(normalizedSection)
         .collection('students')
         .where('name', isEqualTo: studentName)
         .limit(1)
@@ -401,18 +468,27 @@ class StudentRequestService {
     required String birthday,
     required String gender,
   }) async {
+    final normalizedBranch = branch.trim();
+    final normalizedSection = section.trim();
+    if (!_isValidPathSegment(normalizedBranch)) {
+      return 'اسم الفرع مطلوب';
+    }
+    if (!_isValidPathSegment(normalizedSection)) {
+      return 'اسم الحلقة مطلوب';
+    }
+
     final exists = await studentExistsInSection(
-      branch: branch,
-      section: section,
+      branch: normalizedBranch,
+      section: normalizedSection,
       studentName: name,
     );
     if (exists) return 'الطالب باسم $name موجود بالفعل.';
 
     await firestore.FirebaseFirestore.instance
         .collection('branches')
-        .doc(branch)
+        .doc(normalizedBranch)
         .collection('sections')
-        .doc(section)
+        .doc(normalizedSection)
         .collection('students')
         .add({
       'name': name,
@@ -558,9 +634,15 @@ class StudentRequestService {
     final data = doc.data() as Map<String, dynamic>;
     if (data['status'] != 'pending') throw Exception('تمت معالجة هذا الطلب مسبقاً');
 
-    final requestType = data['requestType'] as String;
-    final section = data['section'] as String;
-    final studentName = data['studentName'] as String;
+    final requestType = data['requestType']?.toString() ?? '';
+    final section = data['section']?.toString().trim() ?? '';
+    final studentName = data['studentName']?.toString().trim() ?? '';
+    if (section.isEmpty) {
+      throw Exception('الحلقة غير محددة في الطلب');
+    }
+    if (studentName.isEmpty) {
+      throw Exception('اسم الطالب غير محدد في الطلب');
+    }
 
     if (requestType == 'add') {
       final error = await addStudentDirect(

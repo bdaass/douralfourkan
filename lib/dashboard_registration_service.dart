@@ -185,9 +185,10 @@ class DashboardRegistrationService {
   static Stream<List<DashboardRegistration>> watchPendingRegistrationsForBranch(
     String branch,
   ) {
+    final trimmed = branch.trim();
     return _registrationBranchStreams.putIfAbsent(
-      branch,
-      () => _pendingRegistrationsForBranchStream(branch),
+      trimmed,
+      () => _pendingRegistrationsForBranchStream(trimmed),
     );
   }
 
@@ -478,9 +479,10 @@ class DashboardRegistrationService {
   static Stream<List<DashboardAdminRequest>> watchPendingAdminRequestsForBranch(
     String branch,
   ) {
+    final trimmed = branch.trim();
     return _adminBranchStreams.putIfAbsent(
-      branch,
-      () => _pendingAdminRequestsForBranchStream(branch),
+      trimmed,
+      () => _pendingAdminRequestsForBranchStream(trimmed),
     );
   }
 

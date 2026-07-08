@@ -96,9 +96,12 @@ Future<BranchUserRecord?> _findViaParallelSections({
   required String username,
   required String collection,
 }) async {
+  final normalizedBranch = branch.trim();
+  if (normalizedBranch.isEmpty) return null;
+
   final sectionsSnapshot = await firestore.FirebaseFirestore.instance
       .collection('branches')
-      .doc(branch)
+      .doc(normalizedBranch)
       .collection('sections')
       .get();
 
@@ -106,11 +109,14 @@ Future<BranchUserRecord?> _findViaParallelSections({
 
   final matches = await Future.wait(
     sectionsSnapshot.docs.map((sectionDoc) async {
+      final sectionName = sectionDoc.id.trim();
+      if (sectionName.isEmpty) return null;
+
       final query = await firestore.FirebaseFirestore.instance
           .collection('branches')
-          .doc(branch)
+          .doc(normalizedBranch)
           .collection('sections')
-          .doc(sectionDoc.id)
+          .doc(sectionName)
           .collection(collection)
           .where('name', isEqualTo: username)
           .limit(1)
@@ -119,7 +125,7 @@ Future<BranchUserRecord?> _findViaParallelSections({
       if (query.docs.isEmpty) return null;
       final doc = query.docs.first;
       return BranchUserRecord(
-        section: sectionDoc.id,
+        section: sectionName,
         docId: doc.id,
         data: doc.data(),
       );

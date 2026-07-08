@@ -835,13 +835,20 @@ class DashboardContentService {
   }
 
   static Future<List<String>> fetchSectionsForBranch(String branchName) async {
+    final branch = branchName.trim();
+    if (branch.isEmpty) return const [];
+
     try {
       final snap = await firestore.FirebaseFirestore.instance
           .collection('branches')
-          .doc(branchName)
+          .doc(branch)
           .collection('sections')
           .get();
-      return snap.docs.map((d) => d.id).toList()..sort();
+      return snap.docs
+          .map((d) => d.id.trim())
+          .where((name) => name.isNotEmpty)
+          .toList()
+        ..sort();
     } catch (_) {
       return const [];
     }

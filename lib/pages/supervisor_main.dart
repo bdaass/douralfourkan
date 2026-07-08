@@ -57,10 +57,11 @@ class _SupervisorPageState extends State<SupervisorPage> {
     super.initState();
     globalcurrentusertype = "supervisor";
 
-    globalcurrentuserbranch = widget.branch;
+    final branch = widget.branch.trim();
+    globalcurrentuserbranch = branch;
     globalcurrentusername = widget.supervisorName;
     _pendingRequestsStream =
-        StudentRequestService.watchPendingRequests(widget.branch);
+        StudentRequestService.watchPendingRequests(branch);
     unawaited(_lastUpdate.loadFromPrefs());
     _initializeSupervisorData();
     unawaited(NotificationService.bindUser(
@@ -686,7 +687,15 @@ class _SupervisorPageState extends State<SupervisorPage> {
                                                 ),
                                               ),
                                             );
-                                            if (mounted) _reloadFromCache();
+                                            if (mounted) {
+                                              _reloadFromCache();
+                                              unawaited(
+                                                _syncFromServer(
+                                                  showSuccessToast: false,
+                                                  force: true,
+                                                ),
+                                              );
+                                            }
                                           },
                                         ),
                                         StreamBuilder<int>(

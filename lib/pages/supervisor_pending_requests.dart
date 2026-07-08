@@ -4,6 +4,7 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import '../common_functions.dart';
 import '../dashboard_content_service.dart';
 import '../dashboard_registration_service.dart';
+import '../static_classes.dart';
 import '../student_request_service.dart';
 import '../web.dart';
 
@@ -32,15 +33,18 @@ class _SupervisorPendingRequestsPageState
   @override
   void initState() {
     super.initState();
+    final branch = widget.branch.trim();
+    globalcurrentuserbranch = branch;
+    globalcurrentusername = widget.supervisorName;
     _studentRequestsStream =
-        StudentRequestService.watchPendingRequests(widget.branch);
+        StudentRequestService.watchPendingRequests(branch);
     _registrationRequestsStream =
         DashboardRegistrationService.watchPendingRegistrationsForBranch(
-      widget.branch,
+      branch,
     );
     _adminRequestsStream =
         DashboardRegistrationService.watchPendingAdminRequestsForBranch(
-      widget.branch,
+      branch,
     );
   }
 

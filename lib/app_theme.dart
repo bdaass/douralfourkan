@@ -275,6 +275,7 @@ class AppDialogs {
       showDialog<void>(
         context: context,
         barrierDismissible: false,
+        barrierColor: Colors.black54,
         useRootNavigator: true,
         builder: (ctx) {
           _loadingDialogContext = ctx;
@@ -284,12 +285,23 @@ class AppDialogs {
             child: Center(
               child: Material(
                 color: Colors.transparent,
+                elevation: 8,
+                borderRadius: BorderRadius.circular(20),
                 child: Container(
                   margin: const EdgeInsets.symmetric(horizontal: 36),
                   padding:
                       const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
-                  decoration:
-                      AppDecorations.surfaceCard(accent: AppColors.primary),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(20),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.18),
+                        blurRadius: 24,
+                        offset: const Offset(0, 8),
+                      ),
+                    ],
+                  ),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -338,22 +350,16 @@ class AppDialogs {
 
   static void hideLoading([BuildContext? fallbackContext]) {
     final loadingContext = _loadingDialogContext;
-    if (loadingContext != null) {
-      try {
-        final navigator = Navigator.of(loadingContext, rootNavigator: true);
-        if (navigator.canPop()) {
-          navigator.pop();
-        }
-      } catch (_) {
-        // Overlay may already be gone.
+    if (loadingContext == null) return;
+
+    _loadingDialogContext = null;
+    try {
+      final navigator = Navigator.of(loadingContext, rootNavigator: true);
+      if (navigator.canPop()) {
+        navigator.pop();
       }
-      _loadingDialogContext = null;
-      return;
-    }
-    if (fallbackContext == null || !fallbackContext.mounted) return;
-    final navigator = Navigator.of(fallbackContext, rootNavigator: true);
-    if (navigator.canPop()) {
-      navigator.pop();
+    } catch (_) {
+      // Overlay may already be gone.
     }
   }
 

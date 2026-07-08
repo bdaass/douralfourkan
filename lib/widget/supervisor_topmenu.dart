@@ -37,29 +37,43 @@ class CustomToolbar extends StatelessWidget {
       );
     }
 
-    return Container(
-      height: 90,
-      width: double.infinity,
-      decoration: const BoxDecoration(
-        color: Color(0xFF00796B), // Teal color
-
-      ),
+    return ColoredBox(
+      color: const Color(0xFF00796B),
       child: SafeArea(
-        child: Column(
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        bottom: false,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: SizedBox(
+            height: 48,
+            child: Row(
               children: [
-                // Show the back button only if showBackArrow is true
                 if (showBackArrow && onBackPressed != null)
                   IconButton(
                     icon: const Icon(Icons.arrow_back, color: Colors.white),
                     onPressed: onBackPressed,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(
+                      minWidth: 44,
+                      minHeight: 44,
+                    ),
+                  )
+                else
+                  const SizedBox(width: 4),
+                Expanded(
+                  child: Text(
+                    roleLabel,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 22,
+                      fontWeight: FontWeight.bold,
+                    ),
                   ),
-                // Show the menu only if showMenu is true
+                ),
                 if (showMenu)
                   PopupMenuButton<String>(
                     icon: const Icon(Icons.menu, color: Colors.white, size: 25),
+                    padding: EdgeInsets.zero,
                     onSelected: (value) {
                       if (value == 'modify_password') {
                         modifyPassword(supervisorName);
@@ -69,20 +83,20 @@ class CustomToolbar extends StatelessWidget {
                     },
                     itemBuilder: (BuildContext context) {
                       return [
-                        PopupMenuItem<String>(
+                        const PopupMenuItem<String>(
                           value: 'modify_password',
                           child: Row(
-                            children: const [
+                            children: [
                               Icon(Icons.lock),
                               SizedBox(width: 8),
                               Text('تعديل كلمة المرور'),
                             ],
                           ),
                         ),
-                        PopupMenuItem<String>(
+                        const PopupMenuItem<String>(
                           value: 'logout',
                           child: Row(
-                            children: const [
+                            children: [
                               Icon(Icons.exit_to_app),
                               SizedBox(width: 8),
                               Text('تسجيل الخروج'),
@@ -91,19 +105,12 @@ class CustomToolbar extends StatelessWidget {
                         ),
                       ];
                     },
-                  ),
-                Text(
-                    (usertype == "supervisor") ? "مشرف" : "مدير", // Corrected "director" to "مدير"
-                     style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 25,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                const SizedBox(width: 50), // Horizontal spacing for balance
+                  )
+                else
+                  const SizedBox(width: 48),
               ],
             ),
-          ],
+          ),
         ),
       ),
     );

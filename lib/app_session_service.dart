@@ -122,56 +122,60 @@ class AppSessionService {
     return true;
   }
 
-  static Future<void> openRoleHome(BuildContext context) async {
+  static Future<void> openRoleHome(
+    BuildContext context, {
+    bool replace = false,
+  }) async {
     final session = _active ?? await readCachedSession();
     if (session == null || !context.mounted) return;
 
     applyGlobals(session);
 
-    switch (session.userType) {
-      case 'student':
-        await Navigator.push(
-          context,
-          MaterialPageRoute(
+    Route<void> routeForSession() {
+      switch (session.userType) {
+        case 'student':
+          return MaterialPageRoute(
             builder: (context) => StudentPage(
               studentName: session.username,
               branch: session.branch,
               initialSection: session.section,
             ),
-          ),
-        );
-      case 'teacher':
-        await Navigator.push(
-          context,
-          MaterialPageRoute(
+          );
+        case 'teacher':
+          return MaterialPageRoute(
             builder: (context) => TeacherPage(
               teacherName: session.username,
               branch: session.branch,
               initialSection: session.section,
             ),
-          ),
-        );
-      case 'supervisor':
-        await Navigator.push(
-          context,
-          MaterialPageRoute(
+          );
+        case 'supervisor':
+          return MaterialPageRoute(
             builder: (context) => SupervisorPage(
               supervisorName: session.username,
               branch: session.branch,
             ),
-          ),
-        );
-      case 'director':
-        await Navigator.push(
-          context,
-          MaterialPageRoute(
+          );
+        case 'director':
+          return MaterialPageRoute(
             builder: (context) => DirectorPage(
               directorName: session.username,
             ),
-          ),
-        );
-      default:
-        return;
+          );
+        default:
+          throw StateError('unsupported role');
+      }
+    }
+
+    try {
+      final route = routeForSession();
+      if (replace) {
+        await Navigator.pushReplacement(context, route);
+      } else {
+        await Navigator.push(context, route);
+      }
+    } on StateError {
+      return;
     }
   }
 }

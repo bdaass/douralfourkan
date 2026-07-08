@@ -399,10 +399,10 @@ class _LoginLayoutState extends State<LoginLayout> {
           // Navigate to the Director Page
                     _isLoading = false;
 
-          Navigator.push(
+          Navigator.pushReplacement(
             context,
             MaterialPageRoute(
-              builder: (context) => DirectorPage(directorName: username), // Pass the username here
+              builder: (context) => DirectorPage(directorName: username),
             ),
           );
         });
@@ -479,7 +479,7 @@ class _LoginLayoutState extends State<LoginLayout> {
     });
 
     if (context.mounted) {
-      Navigator.push(
+      Navigator.pushReplacement(
         context,
         MaterialPageRoute(
           builder: (context) => StudentPage(
@@ -546,7 +546,7 @@ class _LoginLayoutState extends State<LoginLayout> {
     });
 
     if (context.mounted) {
-      Navigator.push(
+      Navigator.pushReplacement(
         context,
         MaterialPageRoute(
           builder: (context) => TeacherPage(
@@ -613,7 +613,7 @@ class _LoginLayoutState extends State<LoginLayout> {
             // Navigate to TeacherPage
 
             if (context.mounted) {              
-              Navigator.push(
+              Navigator.pushReplacement(
                 context,
                 MaterialPageRoute(
                   builder: (context) => SupervisorPage(
@@ -670,6 +670,6 @@ class _LoginLayoutState extends State<LoginLayout> {
       return;
     }
 
-    await AppSessionService.openRoleHome(context);
+    await AppSessionService.openRoleHome(context, replace: true);
   }
 }

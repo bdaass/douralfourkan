@@ -279,21 +279,33 @@ class _SupervisorPageState extends State<SupervisorPage> {
   }) async {
     if (!mounted || _recapStatsBusy) return;
 
-    if (!kIsWeb) {
-      await _hydrateRecapFromSqlite();
-    }
-
-    if (!_recapReadyInSession) {
-      await _ensureRecapSynced(force: true);
-      if (!mounted) return;
-    }
-
-    if (!mounted) return;
-    final supervisor = _supervisorFromCacheOrState();
-    await Navigator.push(
-      context,
-      MaterialPageRoute(builder: (context) => pageBuilder(supervisor)),
+    final pageContext = context;
+    await AppDialogs.showLoading(
+      pageContext,
+      message: 'جاري تحميل الإحصائيات...',
+      subtitle: 'قد يستغرق بضع ثوانٍ',
     );
+
+    try {
+      if (!kIsWeb) {
+        await _hydrateRecapFromSqlite();
+      }
+
+      if (!_recapReadyInSession) {
+        await _ensureRecapSynced(force: true);
+      }
+
+      if (!mounted) return;
+      final supervisor = _supervisorFromCacheOrState();
+      AppDialogs.hideLoading();
+      await Navigator.push(
+        pageContext,
+        MaterialPageRoute(builder: (context) => pageBuilder(supervisor)),
+      );
+    } catch (_) {
+      AppDialogs.hideLoading();
+      if (mounted) showToast('تعذّر فتح الصفحة');
+    }
 
     if (!mounted) return;
     _reloadFromCache();

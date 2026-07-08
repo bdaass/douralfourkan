@@ -99,6 +99,21 @@ class DashboardAdminRequest {
         return type;
     }
   }
+
+  String get statusLabel {
+    switch (status) {
+      case 'pending_director':
+        return 'بانتظار موافقة المدير';
+      case 'pending_supervisor':
+        return 'بانتظار موافقة المشرف';
+      case 'approved':
+        return 'تمت الموافقة';
+      case 'rejected':
+        return 'مرفوض';
+      default:
+        return status;
+    }
+  }
 }
 
 class DashboardRegistrationService {
@@ -183,7 +198,9 @@ class DashboardRegistrationService {
       final pending = snap.docs
           .map(DashboardRegistration.fromDoc)
           .where(
-            (reg) => reg.status == 'pending_supervisor' && reg.branch == branch,
+            (reg) =>
+                reg.status == 'pending_supervisor' &&
+                _branchMatches(reg.branch, branch),
           )
           .toList();
       pending.sort(
@@ -274,17 +291,25 @@ class DashboardRegistrationService {
     final status =
         normalizedType == 'add_branch' ? 'pending_director' : 'pending_supervisor';
 
-    await _adminRequests.add({
-      'type': normalizedType,
-      'branch': branch.trim(),
-      if (section != null) 'section': section.trim(),
-      if (teacherName != null) 'teacherName': teacherName.trim(),
-      if (supervisorName != null) 'supervisorName': supervisorName.trim(),
-      if (details != null && details.isNotEmpty) 'details': details.trim(),
-      'status': status,
-      'requestedAt': firestore.FieldValue.serverTimestamp(),
-    });
-    return null;
+    try {
+      await _adminRequests.add({
+        'type': normalizedType,
+        'branch': branch.trim(),
+        if (section != null) 'section': section.trim(),
+        if (teacherName != null) 'teacherName': teacherName.trim(),
+        if (supervisorName != null) 'supervisorName': supervisorName.trim(),
+        if (details != null && details.isNotEmpty) 'details': details.trim(),
+        'status': status,
+        'requestedAt': firestore.FieldValue.serverTimestamp(),
+      });
+      return null;
+    } on firestore.FirebaseException catch (e) {
+      return 'تعذّر إرسال الطلب (${e.code})';
+    }
+  }
+
+  static bool _branchMatches(String requestBranch, String branch) {
+    return requestBranch.trim() == branch.trim();
   }
 
   static List<DashboardAdminRequest> _sortAdminRequestsByDate(
@@ -424,6 +449,21 @@ class DashboardRegistrationService {
     return null;
   }
 
+  static Stream<List<DashboardAdminRequest>> watchOpenAdminRequests() {
+    return _adminRequests.snapshots().map(
+      (snap) => _sortAdminRequestsByDate(
+        snap.docs
+            .map(DashboardAdminRequest.fromDoc)
+            .where(
+              (request) =>
+                  request.status == 'pending_director' ||
+                  request.status == 'pending_supervisor',
+            )
+            .toList(),
+      ),
+    );
+  }
+
   static Stream<List<DashboardAdminRequest>> watchAllPendingAdminRequests() {
     return _adminRequests.snapshots().map(
       (snap) => _sortAdminRequestsByDate(
@@ -454,7 +494,7 @@ class DashboardRegistrationService {
             .where(
               (request) =>
                   request.status == 'pending_supervisor' &&
-                  request.branch == branch,
+                  _branchMatches(request.branch, branch),
             )
             .toList(),
       ),

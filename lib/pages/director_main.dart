@@ -335,21 +335,33 @@ class _DirectorPageState extends State<DirectorPage> {
   }) async {
     if (!mounted || _recapStatsBusy) return;
 
-    if (!kIsWeb) {
-      await _hydrateRecapFromSqlite();
-    }
-
-    if (!_recapReadyInSession) {
-      await _ensureRecapSynced(force: true);
-      if (!mounted) return;
-    }
-
-    if (!mounted) return;
-    final director = _directorFromCacheOrState();
-    await Navigator.push(
-      context,
-      MaterialPageRoute(builder: (context) => pageBuilder(director)),
+    final pageContext = context;
+    await AppDialogs.showLoading(
+      pageContext,
+      message: 'جاري تحميل الإحصائيات...',
+      subtitle: 'قد يستغرق بضع ثوانٍ',
     );
+
+    try {
+      if (!kIsWeb) {
+        await _hydrateRecapFromSqlite();
+      }
+
+      if (!_recapReadyInSession) {
+        await _ensureRecapSynced(force: true);
+      }
+
+      if (!mounted) return;
+      final director = _directorFromCacheOrState();
+      AppDialogs.hideLoading();
+      await Navigator.push(
+        pageContext,
+        MaterialPageRoute(builder: (context) => pageBuilder(director)),
+      );
+    } catch (_) {
+      AppDialogs.hideLoading();
+      if (mounted) showToast('تعذّر فتح الصفحة');
+    }
 
     if (!mounted) return;
     _reloadFromCache();

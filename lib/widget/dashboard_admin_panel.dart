@@ -66,6 +66,24 @@ class DashboardAdminPanel extends StatelessWidget {
         ),
         SizedBox(height: r.sp(20, desktop: 24)),
         DashboardFoldableSection(
+          title: 'طلبات الفروع والحلقات المرسلة',
+          icon: Icons.pending_actions_outlined,
+          initiallyExpanded: true,
+          child: StreamBuilder<List<DashboardAdminRequest>>(
+            stream: DashboardRegistrationService.watchOpenAdminRequests(),
+            builder: (context, snapshot) {
+              final items = snapshot.data ?? [];
+              if (items.isEmpty) {
+                return _emptyBox(context, 'لا توجد طلبات معلّقة');
+              }
+              return Column(
+                children: items.map((req) => _adminRequestStatusCard(context, req)).toList(),
+              );
+            },
+          ),
+        ),
+        SizedBox(height: r.sp(20, desktop: 24)),
+        DashboardFoldableSection(
           title: 'إضافة فرع / حلقة',
           icon: Icons.add_business_outlined,
           initiallyExpanded: false,
@@ -260,17 +278,49 @@ class DashboardAdminPanel extends StatelessWidget {
   }
 
   Widget _emptyBox(BuildContext context, String message) {
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: Colors.grey.shade200),
-      ),
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 16),
       child: Center(
         child: Text(
           message,
           style: TextStyle(color: Colors.grey.shade600),
+        ),
+      ),
+    );
+  }
+
+  Widget _adminRequestStatusCard(BuildContext context, DashboardAdminRequest req) {
+    final r = context.responsive;
+    return Card(
+      margin: const EdgeInsets.only(bottom: 10),
+      child: Padding(
+        padding: EdgeInsets.all(r.sp(14, desktop: 16)),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              req.typeLabel,
+              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+            ),
+            const SizedBox(height: 6),
+            Text('الفرع: ${req.branch}'),
+            if (req.section != null && req.section!.isNotEmpty)
+              Text('الحلقة: ${req.section}'),
+            if (req.teacherName != null && req.teacherName!.isNotEmpty)
+              Text('المعلم: ${req.teacherName}'),
+            if (req.supervisorName != null && req.supervisorName!.isNotEmpty)
+              Text('المشرف: ${req.supervisorName}'),
+            const SizedBox(height: 8),
+            Text(
+              req.statusLabel,
+              style: TextStyle(
+                color: req.status == 'pending_director'
+                    ? Colors.deepOrange
+                    : AppColors.primary,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
         ),
       ),
     );

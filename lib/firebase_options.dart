@@ -53,9 +53,10 @@ class DefaultFirebaseOptions {
 
   static const FirebaseOptions android = FirebaseOptions(
     apiKey: 'AIzaSyBaapCuV_l3S69TRJmUmkSzbs-r3tYdH-s',
-    appId: '1:649887367442:android:100f7cf2e051c5a3cef3cb',
+    appId: '1:649887367442:android:44f8ff44f83272a1cef3cb',
     messagingSenderId: '649887367442',
     projectId: 'flutterdour',
+    authDomain: 'flutterdour.firebaseapp.com',
     databaseURL: 'https://flutterdour-default-rtdb.europe-west1.firebasedatabase.app',
     storageBucket: 'flutterdour.firebasestorage.app',
   );

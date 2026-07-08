@@ -286,21 +286,21 @@ class _LoginLayoutState extends State<LoginLayout> {
     required String branch,
     String? section,
   }) async {
-    final authed = await FirebaseAuthSession.signIn(
+    final result = await FirebaseAuthSession.signIn(
       role: role,
       username: username,
       password: password,
       branch: branch,
       section: section,
     );
-    if (!authed && mounted) {
-      showToast('تعذر تأمين جلسة الدخول — تحقق من الاتصال');
+    if (!result.success && mounted) {
+      showToast(result.errorMessage ?? 'تعذر تأمين جلسة الدخول — تحقق من الاتصال');
       setState(() {
         _isLoading = false;
-        errorText = 'تعذر تأمين جلسة الدخول';
+        errorText = result.errorMessage ?? 'تعذر تأمين جلسة الدخول';
       });
     }
-    return authed;
+    return result.success;
   }
   
   // check admin credentials
@@ -667,14 +667,14 @@ class _LoginLayoutState extends State<LoginLayout> {
       return;
     }
 
-    final authed = await FirebaseAuthSession.signIn(
+    final result = await FirebaseAuthSession.signIn(
       role: userType,
       username: savedUsername,
       password: savedPassword,
       branch: savedBranch,
       section: savedSection,
     );
-    if (!authed) {
+    if (!result.success) {
       await removeAccountCredentials();
       return;
     }

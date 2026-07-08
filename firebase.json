@@ -4,7 +4,7 @@
       "android": {
         "default": {
           "projectId": "flutterdour",
-          "appId": "1:649887367442:android:100f7cf2e051c5a3cef3cb",
+          "appId": "1:649887367442:android:44f8ff44f83272a1cef3cb",
           "fileOutput": "android/app/google-services.json"
         }
       },

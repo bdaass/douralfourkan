@@ -1,13 +1,39 @@
 const {onDocumentCreated} = require("firebase-functions/v2/firestore");
 const {onSchedule} = require("firebase-functions/v2/scheduler");
 const {onCall, HttpsError} = require("firebase-functions/v2/https");
-const {initializeApp} = require("firebase-admin/app");
+const {initializeApp, cert, getApps} = require("firebase-admin/app");
 const {getFirestore, FieldValue, Timestamp} = require("firebase-admin/firestore");
 const {getMessaging} = require("firebase-admin/messaging");
 const {getAuth} = require("firebase-admin/auth");
 const crypto = require("crypto");
+const fs = require("fs");
+const path = require("path");
 
-initializeApp();
+const projectId = process.env.GCLOUD_PROJECT || "flutterdour";
+const adminServiceAccountEmail =
+  "firebase-adminsdk-ko7bi@flutterdour.iam.gserviceaccount.com";
+
+function initAdminApp() {
+  if (getApps().length) return;
+
+  const keyPath = path.join(__dirname, "serviceAccountKey.json");
+  if (fs.existsSync(keyPath)) {
+    // Sign custom tokens locally with the private key (no IAM signBlob needed).
+    initializeApp({
+      credential: cert(require(keyPath)),
+    });
+    console.log("Firebase Admin initialized with serviceAccountKey.json");
+    return;
+  }
+
+  console.warn(
+      "serviceAccountKey.json missing in functions bundle; " +
+      "custom-token login will fail until it is deployed.",
+  );
+  initializeApp();
+}
+
+initAdminApp();
 
 const db = getFirestore();
 const messaging = getMessaging();
@@ -167,31 +193,49 @@ async function validateRoleCredentials(role, username, password, branch) {
  * Username/password login → Firebase custom token with role claims.
  * Enables Firestore rules: read open, writes for staff roles only.
  */
-exports.signInWithRole = onCall(async (request) => {
-  const role = String(request.data?.role || "").trim();
-  const username = String(request.data?.username || "").trim();
-  const password = String(request.data?.password || "").trim();
-  const branch = normalizeBranch(request.data?.branch);
+exports.signInWithRole = onCall(
+    {
+      serviceAccount: adminServiceAccountEmail,
+      cors: true,
+    },
+    async (request) => {
+      try {
+        const role = String(request.data?.role || "").trim();
+        const username = String(request.data?.username || "").trim();
+        const password = String(request.data?.password || "").trim();
+        const branch = normalizeBranch(request.data?.branch);
 
-  if (!ALL_ROLES.has(role)) {
-    throw new HttpsError("invalid-argument", "Invalid role.");
-  }
+        if (!ALL_ROLES.has(role)) {
+          throw new HttpsError("invalid-argument", "Invalid role.");
+        }
 
-  const validated = await validateRoleCredentials(role, username, password, branch);
-  const userKey = buildUserKey(role, validated.branch, username);
-  const uid = stableUid(userKey);
-  const claims = {
-    role,
-    username,
-    branch: validated.branch,
-    section: validated.section || "",
-    userKey,
-    docId: validated.docId || "",
-  };
+        const validated = await validateRoleCredentials(
+            role, username, password, branch,
+        );
+        const userKey = buildUserKey(role, validated.branch, username);
+        const uid = stableUid(userKey);
+        const claims = {
+          role,
+          username,
+          branch: validated.branch,
+          section: validated.section || "",
+          userKey,
+          docId: validated.docId || "",
+        };
 
-  const token = await auth.createCustomToken(uid, claims);
-  return {token, role, userKey};
-});
+        const token = await auth.createCustomToken(uid, claims);
+        return {token, role, userKey};
+      } catch (error) {
+        if (error instanceof HttpsError) throw error;
+        console.error("signInWithRole failed:", error);
+        throw new HttpsError(
+            "internal",
+            "Failed to create auth session.",
+            {code: error.code || "unknown"},
+        );
+      }
+    },
+);
 
 const MESSAGE_RETENTION_DAYS = 60;
 const NOTIFICATION_RETENTION_DAYS = 30;

@@ -1,0 +1,3 @@
+# Keep serviceAccountKey.json deployable for custom-token signing.
+node_modules/
+.git/

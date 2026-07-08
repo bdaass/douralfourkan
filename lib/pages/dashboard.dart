@@ -2,12 +2,13 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
+import '../app_session_service.dart';
 import '../app_theme.dart';
 import '../dashboard_content_service.dart';
 import '../common_functions.dart';
 import '../static_classes.dart';
+import '../notification_service.dart';
 import '../responsive_layout.dart';
 import '../web.dart';
 import '../widget/dashboard_admin_panel.dart';
@@ -31,6 +32,7 @@ class _DashboardPageState extends State<DashboardPage> {
   late Future<DashboardContent> _contentFuture;
   DashboardContent? _cachedContent;
   bool _isContentAdmin = false;
+  CachedUserSession? _accountSession;
   StreamSubscription<DashboardContent>? _cacheSubscription;
   StreamSubscription<List<String>>? _branchesSubscription;
   final _scrollController = ScrollController();
@@ -55,7 +57,17 @@ class _DashboardPageState extends State<DashboardPage> {
       unawaited(DashboardContentService.syncBranchesList(branches));
     });
     _isContentAdmin = globalcurrentusertype == 'admin';
-    _loadAdminSession();
+    unawaited(_restoreSession());
+  }
+
+  Future<void> _restoreSession() async {
+    final restored = await AppSessionService.restoreSession();
+    if (!mounted) return;
+    setState(() {
+      _accountSession = restored ? AppSessionService.activeSession : null;
+      _isContentAdmin = _accountSession?.isAdmin == true;
+    });
+    NotificationService.tryOpenPendingDestination();
   }
 
   @override
@@ -116,31 +128,29 @@ class _DashboardPageState extends State<DashboardPage> {
     });
   }
 
-  Future<void> _loadAdminSession() async {
-    final prefs = await SharedPreferences.getInstance();
-    final userType = prefs.getString('userType');
-    if (userType == 'admin') {
-      globalcurrentusertype = 'admin';
-      globalcurrentusername = prefs.getString('username') ?? '';
-      if (mounted) setState(() => _isContentAdmin = true);
-      return;
-    }
-    if (globalcurrentusertype != 'admin') {
-      globalcurrentusertype = '';
-      globalcurrentuserbranch = '';
-      globalcurrentusername = '';
-    }
-  }
-
   void _openLogin() {
     Navigator.push(
       context,
       MaterialPageRoute(builder: (context) => const LoginLayout()),
-    );
+    ).then((_) {
+      if (mounted) unawaited(_restoreSession());
+    });
+  }
+
+  Future<void> _openAccount() async {
+    await AppSessionService.openRoleHome(context);
+    if (mounted) await _restoreSession();
   }
 
   Future<void> _adminLogout() async {
     await logout('');
+    AppSessionService.clearActiveSession();
+    if (mounted) {
+      setState(() {
+        _accountSession = null;
+        _isContentAdmin = false;
+      });
+    }
   }
 
   void _refreshHuffazList() {
@@ -247,7 +257,10 @@ class _DashboardPageState extends State<DashboardPage> {
                         DashboardSiteHeader(
                           isContentAdmin: _isContentAdmin,
                           adminName: globalcurrentusername,
+                          hasAccountSession:
+                              _accountSession?.hasRoleHome == true,
                           onLogin: _openLogin,
+                          onOpenAccount: _openAccount,
                           onLogout: _adminLogout,
                           onNavTap: r.isWebsite ? _scrollToNavSection : null,
                         ),
@@ -321,7 +334,10 @@ class _DashboardPageState extends State<DashboardPage> {
                     DashboardSiteHeader(
                       isContentAdmin: _isContentAdmin,
                       adminName: globalcurrentusername,
+                      hasAccountSession:
+                          _accountSession?.hasRoleHome == true,
                       onLogin: _openLogin,
+                      onOpenAccount: _openAccount,
                       onLogout: _adminLogout,
                       onNavTap: r.isWebsite ? _scrollToNavSection : null,
                     ),
@@ -379,7 +395,14 @@ class _DashboardPageState extends State<DashboardPage> {
         children: [
           SizedBox(height: r.sp(16, desktop: 24)),
           WebHeroBanner(
-            onLogin: _isContentAdmin ? null : _openLogin,
+            onLogin: _isContentAdmin
+                ? null
+                : (_accountSession?.hasRoleHome == true
+                    ? _openAccount
+                    : _openLogin),
+            loginLabel: _accountSession?.hasRoleHome == true
+                ? 'الذهاب إلى حسابي'
+                : 'دخول المعلمين والطلاب',
           ),
           if (r.isDesktop)
             Row(
@@ -517,7 +540,7 @@ class _DashboardPageState extends State<DashboardPage> {
     BuildContext context,
     List<HuffazEntry> huffaz,
     List<String> branches, {
-    bool initiallyExpanded = true,
+    bool initiallyExpanded = false,
   }) {
     return DashboardHuffazSection(
       huffaz: huffaz,

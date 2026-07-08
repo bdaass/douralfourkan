@@ -188,8 +188,12 @@ class HomeworksPageState extends State<HomeworksPage> {
                           width: double.infinity,
                           child: FilledButton(
                             onPressed: () async {
-                              final added = await _addHomework(context);
-                              if (added && mounted) {
+                              final added = await showDialog<bool>(
+                                context: context,
+                                builder: (dialogContext) =>
+                                    _AddHomeworkDialog(student: student),
+                              );
+                              if (added == true && mounted) {
                                 await _reloadHomeworks(showErrors: false);
                               }
                             },
@@ -260,125 +264,124 @@ class HomeworksPageState extends State<HomeworksPage> {
     );
   }
 
-List<Widget> _buildHomeworkList(BuildContext context, Student student) {
-  final layout = StudentPageLayout.of(
-    context,
-    hasTeacherAction: globalcurrentusertype == 'teacher',
-  );
-  List<Widget> homeworkWidgets = [];
+  List<Widget> _buildHomeworkList(BuildContext context, Student student) {
+    final layout = StudentPageLayout.of(
+      context,
+      hasTeacherAction: globalcurrentusertype == 'teacher',
+    );
+    List<Widget> homeworkWidgets = [];
 
-  // Convert dates to a sorted list (from most recent to oldest)
-  List<String> sortedDates = student.studentHomeworks.keys.toList()
-    ..sort((a, b) => DateTime.parse(b).compareTo(DateTime.parse(a)));
+    final sortedDates = student.studentHomeworks.keys.toList()
+      ..sort((a, b) => DateTime.parse(b).compareTo(DateTime.parse(a)));
 
-  // Iterate through sorted dates
-  for (String date in sortedDates) {
-    var homeworkData = student.studentHomeworks[date];
-    
-    if (homeworkData is Map<String, dynamic> && homeworkData['homeworks'] is Map<String, dynamic>) {
-      Map<String, dynamic> homeworks = homeworkData['homeworks'];
-      List<Widget> homeworkDetailsWidgets = [];
+    for (final date in sortedDates) {
+      final homeworkData = student.studentHomeworks[date];
 
-      // Iterate over homeworks
-      homeworks.forEach((homeworkID, homeworkDetails) {
-        String homeworkText = homeworkDetails['homeworkText'] ?? 'No description';
+      if (homeworkData is Map<String, dynamic> &&
+          homeworkData['homeworks'] is Map<String, dynamic>) {
+        final homeworks =
+            homeworkData['homeworks'] as Map<String, dynamic>;
+        final homeworkDetailsWidgets = <Widget>[];
 
-        Widget homeworkWidget = Padding(
-          padding: EdgeInsets.symmetric(
-            vertical: 6,
-            horizontal: layout.isCompact ? 8 : 12,
-          ),
-          child: Container(
-            width: double.infinity,
-            decoration: BoxDecoration(
-              color: const Color.fromARGB(255, 173, 219, 208),
-              borderRadius: BorderRadius.circular(10),
+        homeworks.forEach((homeworkID, homeworkDetails) {
+          final homeworkText =
+              homeworkDetails['homeworkText'] ?? 'No description';
+
+          Widget homeworkWidget = Padding(
+            padding: EdgeInsets.symmetric(
+              vertical: 6,
+              horizontal: layout.isCompact ? 8 : 12,
             ),
-            child: Padding(
-              padding: EdgeInsets.all(layout.isCompact ? 12 : 14),
-              child: Text(
-                homeworkText,
-                style: TextStyle(fontSize: layout.bodyFontSize()),
-                textDirection: TextDirection.rtl,
+            child: Container(
+              width: double.infinity,
+              decoration: BoxDecoration(
+                color: const Color.fromARGB(255, 173, 219, 208),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Padding(
+                padding: EdgeInsets.all(layout.isCompact ? 12 : 14),
+                child: Text(
+                  homeworkText,
+                  style: TextStyle(fontSize: layout.bodyFontSize()),
+                  textDirection: TextDirection.rtl,
+                ),
+              ),
+            ),
+          );
+
+          if (globalcurrentusertype == 'teacher') {
+            homeworkWidget = Dismissible(
+              key: Key('$date-$homeworkID'),
+              direction: DismissDirection.endToStart,
+              confirmDismiss: (direction) async {
+                final updated = await deleteHomeworkEntry(
+                  student,
+                  date: date,
+                  homeworkId: homeworkID,
+                );
+                if (!mounted) return false;
+                if (updated != null) {
+                  setState(() {
+                    studentHomeworks = updated;
+                    student.studentHomeworks = updated;
+                  });
+                  return true;
+                }
+                return false;
+              },
+              background: Container(
+                color: Colors.red,
+                child: const Align(
+                  alignment: Alignment.centerLeft,
+                  child: Padding(
+                    padding: EdgeInsets.all(16.0),
+                    child: Icon(Icons.delete, color: Colors.white, size: 30),
+                  ),
+                ),
+              ),
+              child: homeworkWidget,
+            );
+          }
+
+          homeworkDetailsWidgets.add(homeworkWidget);
+        });
+
+        homeworkWidgets.add(
+          Padding(
+            padding: const EdgeInsets.all(8.0),
+            child: Card(
+              margin: const EdgeInsets.only(bottom: 8.0),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.all(8.0),
+                    child: Text(
+                      "${getDayNameInArabic("${date.split('-')[2]}-${date.split('-')[1]}", date.split('-')[0])} - ${date.split('-')[1]} - ${date.split('-')[0]}",
+                      style: TextStyle(
+                        fontSize: layout.titleFontSize(normal: 17, compact: 15),
+                        fontWeight: FontWeight.bold,
+                      ),
+                      textDirection: TextDirection.rtl,
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.all(8.0),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: homeworkDetailsWidgets,
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
         );
-
-        if (globalcurrentusertype == 'teacher') {
-          homeworkWidget = Dismissible(
-            key: Key('$date-$homeworkID'),
-            direction: DismissDirection.endToStart,
-            confirmDismiss: (direction) async {
-              final updated = await deleteHomeworkEntry(
-                student,
-                date: date,
-                homeworkId: homeworkID,
-              );
-              if (!mounted) return false;
-              if (updated != null) {
-                setState(() {
-                  studentHomeworks = updated;
-                  student.studentHomeworks = updated;
-                });
-                return true;
-              }
-              return false;
-            },
-            background: Container(
-              color: Colors.red,
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Padding(
-                  padding: const EdgeInsets.all(16.0),
-                  child: Icon(Icons.delete, color: Colors.white, size: 30),
-                ),
-              ),
-            ),
-            child: homeworkWidget,
-          );
-        }
-
-        homeworkDetailsWidgets.add(homeworkWidget);
-      });
-
-      // Add the card for this date
-      homeworkWidgets.add(
-        Padding(
-          padding: const EdgeInsets.all(8.0),
-          child: Card(
-            margin: const EdgeInsets.only(bottom: 8.0),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.all(8.0),
-                  child: Text(
-                    "${getDayNameInArabic("${date.split('-')[2]}-${date.split('-')[1]}", date.split('-')[0])} - ${date.split('-')[1]} - ${date.split('-')[0]}",
-                    style: TextStyle(
-                      fontSize: layout.titleFontSize(normal: 17, compact: 15),
-                      fontWeight: FontWeight.bold,
-                    ),
-                    textDirection: TextDirection.rtl,
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.all(8.0),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: homeworkDetailsWidgets,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
+      }
     }
-  }
 
-  return homeworkWidgets;
-}
+    return homeworkWidgets;
+  }
 
   Future<Map<String, dynamic>?> deleteHomeworkEntry(
     Student targetStudent, {
@@ -410,106 +413,129 @@ List<Widget> _buildHomeworkList(BuildContext context, Student student) {
       return null;
     }
   }
+}
 
-  Future<bool> _addHomework(BuildContext context) async {
-    final texthomeworkController = TextEditingController();
+class _AddHomeworkDialog extends StatefulWidget {
+  final Student student;
 
-    final added = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) {
-        return AlertDialog(
-          title: const Text('إرسال واجب/ملاحظة جديدة'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: texthomeworkController,
-                decoration: const InputDecoration(labelText: 'أدخل النص هنا'),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () async {
-                final text = texthomeworkController.text.trim();
-                if (text.isEmpty) {
-                  showToast('أدخل نص الواجب');
-                  return;
-                }
+  const _AddHomeworkDialog({required this.student});
 
-                final dateOfToday =
-                    DateTime.now().toIso8601String().split('T')[0];
-                final path =
-                    'homeworks/branches/$globalcurrentuserbranch/sections/${student.studentInfo['sectionName']}/students/${student.studentInfo['studentID']}/${student.studentInfo['studentName']}/$dateOfToday';
+  @override
+  State<_AddHomeworkDialog> createState() => _AddHomeworkDialogState();
+}
 
-                try {
-                  final databaseReference =
-                      realtimedatabase.FirebaseDatabase.instance.ref();
-                  final snapshot = await databaseReference.child(path).get();
+class _AddHomeworkDialogState extends State<_AddHomeworkDialog> {
+  late final TextEditingController _textController;
+  bool _saving = false;
 
-                  Map<dynamic, dynamic> homeworksForDate = {};
-                  if (snapshot.exists) {
-                    final value = snapshot.value;
-                    if (value is List<Object?>) {
-                      for (int i = 0; i < value.length; i++) {
-                        if (value[i] != null) {
-                          homeworksForDate[i.toString()] = value[i];
-                        }
-                      }
-                    } else if (value is Map<dynamic, dynamic>) {
-                      homeworksForDate = value;
-                    }
-                  }
-
-                  final nextKey = homeworksForDate.isEmpty
-                      ? 0
-                      : homeworksForDate.keys
-                              .map((key) => int.tryParse(key.toString()) ?? 0)
-                              .reduce((a, b) => a > b ? a : b) +
-                          1;
-
-                  homeworksForDate[nextKey.toString()] = text;
-                  await databaseReference.child(path).set(homeworksForDate);
-
-                  final studentName =
-                      student.studentInfo['studentName']?.toString() ?? '';
-                  final sectionName =
-                      student.studentInfo['sectionName']?.toString() ?? '';
-                  final teacherName = globalcurrentusername.isNotEmpty
-                      ? globalcurrentusername
-                      : (student.studentInfo['teacherName']?.toString() ??
-                          'الأستاذ');
-
-                  unawaited(NotificationService.notifyHomework(
-                    studentName: studentName,
-                    branch: globalcurrentuserbranch,
-                    section: sectionName,
-                    teacherName: teacherName,
-                    preview: text,
-                    studentId: student.studentInfo['studentID']?.toString(),
-                  ));
-
-                  showToast('لقد تم إرسال الواجب بنجاح');
-                  if (dialogContext.mounted) {
-                    Navigator.pop(dialogContext, true);
-                  }
-                } catch (error) {
-                  showToast('تعذّر إرسال الواجب: $error');
-                }
-              },
-              child: const Text('إرسال'),
-            ),
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text('إلغاء'),
-            ),
-          ],
-        );
-      },
-    );
-
-    texthomeworkController.dispose();
-    return added == true;
+  @override
+  void initState() {
+    super.initState();
+    _textController = TextEditingController();
   }
 
+  @override
+  void dispose() {
+    _textController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    final text = _textController.text.trim();
+    if (text.isEmpty) {
+      showToast('أدخل نص الواجب');
+      return;
+    }
+
+    setState(() => _saving = true);
+
+    final dateOfToday = DateTime.now().toIso8601String().split('T')[0];
+    final info = widget.student.studentInfo;
+    final path =
+        'homeworks/branches/$globalcurrentuserbranch/sections/${info['sectionName']}/students/${info['studentID']}/${info['studentName']}/$dateOfToday';
+
+    try {
+      final databaseReference =
+          realtimedatabase.FirebaseDatabase.instance.ref();
+      final snapshot = await databaseReference.child(path).get();
+
+      Map<dynamic, dynamic> homeworksForDate = {};
+      if (snapshot.exists) {
+        final value = snapshot.value;
+        if (value is List<Object?>) {
+          for (int i = 0; i < value.length; i++) {
+            if (value[i] != null) {
+              homeworksForDate[i.toString()] = value[i];
+            }
+          }
+        } else if (value is Map<dynamic, dynamic>) {
+          homeworksForDate = value;
+        }
+      }
+
+      final nextKey = homeworksForDate.isEmpty
+          ? 0
+          : homeworksForDate.keys
+                  .map((key) => int.tryParse(key.toString()) ?? 0)
+                  .reduce((a, b) => a > b ? a : b) +
+              1;
+
+      homeworksForDate[nextKey.toString()] = text;
+      await databaseReference.child(path).set(homeworksForDate);
+
+      final studentName = info['studentName']?.toString() ?? '';
+      final sectionName = info['sectionName']?.toString() ?? '';
+      final teacherName = globalcurrentusername.isNotEmpty
+          ? globalcurrentusername
+          : (info['teacherName']?.toString() ?? 'الأستاذ');
+
+      unawaited(NotificationService.notifyHomework(
+        studentName: studentName,
+        branch: globalcurrentuserbranch,
+        section: sectionName,
+        teacherName: teacherName,
+        preview: text,
+        studentId: info['studentID']?.toString(),
+      ));
+
+      showToast('لقد تم إرسال الواجب بنجاح');
+      if (mounted) Navigator.pop(context, true);
+    } catch (error) {
+      if (mounted) setState(() => _saving = false);
+      showToast('تعذّر إرسال الواجب: $error');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('إرسال واجب/ملاحظة جديدة'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            controller: _textController,
+            enabled: !_saving,
+            decoration: const InputDecoration(labelText: 'أدخل النص هنا'),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: _saving ? null : _submit,
+          child: _saving
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Text('إرسال'),
+        ),
+        TextButton(
+          onPressed: _saving ? null : () => Navigator.pop(context, false),
+          child: const Text('إلغاء'),
+        ),
+      ],
+    );
+  }
 }

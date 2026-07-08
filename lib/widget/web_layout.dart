@@ -169,8 +169,13 @@ class WebRoleBar extends StatelessWidget {
 /// Public site hero for the dashboard home page.
 class WebHeroBanner extends StatelessWidget {
   final VoidCallback? onLogin;
+  final String loginLabel;
 
-  const WebHeroBanner({super.key, this.onLogin});
+  const WebHeroBanner({
+    super.key,
+    this.onLogin,
+    this.loginLabel = 'دخول المعلمين والطلاب',
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -235,8 +240,8 @@ class WebHeroBanner extends StatelessWidget {
                         vertical: r.sp(14, desktop: 16),
                       ),
                     ),
-                    child: const Text(
-                      'دخول المعلمين والطلاب',
+                    child: Text(
+                      loginLabel,
                       style: TextStyle(fontWeight: FontWeight.bold),
                     ),
                   ),

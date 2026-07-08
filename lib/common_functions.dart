@@ -13,6 +13,7 @@ import 'dart:math' as math;
 import 'package:url_launcher/url_launcher.dart';
 import 'static_classes.dart';
 import 'SQLITE.dart';
+import 'app_session_service.dart';
 import 'grade_offline_sync.dart';
 import 'firebase_lookup.dart';
 import 'firebase_auth_session.dart';
@@ -796,6 +797,7 @@ Future<bool?> showLogoutConfirmation(String studentID) async {
                 globalcurrentusername = '';
                 globalcurrentuserbranch = '';
                 globalcurrentusertype = '';
+                AppSessionService.clearActiveSession();
 
                 await NotificationService.unbindUser();
                 MessagingService.clearInboxCache();

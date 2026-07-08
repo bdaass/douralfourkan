@@ -105,7 +105,9 @@ class _StatCard extends StatelessWidget {
 class DashboardSiteHeader extends StatelessWidget {
   final bool isContentAdmin;
   final String adminName;
+  final bool hasAccountSession;
   final VoidCallback onLogin;
+  final VoidCallback onOpenAccount;
   final VoidCallback onLogout;
   final ValueChanged<String>? onNavTap;
 
@@ -113,7 +115,9 @@ class DashboardSiteHeader extends StatelessWidget {
     super.key,
     required this.isContentAdmin,
     required this.adminName,
+    this.hasAccountSession = false,
     required this.onLogin,
+    required this.onOpenAccount,
     required this.onLogout,
     this.onNavTap,
   });
@@ -315,19 +319,37 @@ class DashboardSiteHeader extends StatelessWidget {
     AppResponsive r, {
     required bool compact,
   }) {
+    final VoidCallback action;
+    final IconData icon;
+    final String label;
+
+    if (isContentAdmin) {
+      action = onLogout;
+      icon = Icons.logout;
+      label = 'تسجيل الخروج';
+    } else if (hasAccountSession) {
+      action = onOpenAccount;
+      icon = Icons.account_circle_rounded;
+      label = 'حسابي';
+    } else {
+      action = onLogin;
+      icon = Icons.login;
+      label = 'تسجيل الدخول';
+    }
+
     return Padding(
       padding: EdgeInsets.symmetric(
         horizontal: compact ? 8 : 0,
         vertical: compact ? 8 : 0,
       ),
       child: FilledButton.icon(
-        onPressed: isContentAdmin ? onLogout : onLogin,
+        onPressed: action,
         icon: Icon(
-          isContentAdmin ? Icons.logout : Icons.login,
+          icon,
           size: compact ? 20 : 22,
         ),
         label: Text(
-          isContentAdmin ? 'تسجيل الخروج' : 'تسجيل الدخول',
+          label,
           style: TextStyle(fontSize: r.sp(14, desktop: 15)),
         ),
         style: FilledButton.styleFrom(

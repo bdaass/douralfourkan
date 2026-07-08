@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'firebase_options.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
+import 'app_session_service.dart';
 import 'app_theme.dart';
 import 'responsive_layout.dart';
 import 'common_functions.dart';
@@ -24,6 +25,7 @@ void main() async {
   enableOfflinePersistence();
   GradeOfflineSync.init();
   unawaited(NotificationService.init());
+  unawaited(_restoreSessionOnLaunch());
 
   if (!kIsWeb) {
     await SystemChrome.setPreferredOrientations([
@@ -32,6 +34,11 @@ void main() async {
     ]);
   }
   runApp(const MainApp());
+}
+
+Future<void> _restoreSessionOnLaunch() async {
+  await AppSessionService.restoreSession();
+  NotificationService.tryOpenPendingDestination();
 }
 
 class MainApp extends StatefulWidget {
@@ -57,6 +64,7 @@ class _MainAppState extends State<MainApp> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      unawaited(AppSessionService.restoreSession());
       unawaited(NotificationService.refreshFromBoundSession());
       unawaited(GradeOfflineSync.syncAll());
     }

@@ -377,11 +377,6 @@ class StudentPageState extends State<StudentPage> {
                               isRecapSyncing: false,
                               lastUpdateText: lastUpdateString,
                             ),
-                            const RoleSectionTitle(
-                              title: 'خدماتي',
-                              subtitle: 'اختر ما تريد متابعته',
-                              icon: Icons.dashboard_customize_rounded,
-                            ),
                             Padding(
                               padding: const EdgeInsets.fromLTRB(16, 0, 16, 32),
                               child: LayoutBuilder(

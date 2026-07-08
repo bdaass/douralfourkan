@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:cloud_firestore/cloud_firestore.dart' as firestore;
 import 'dart:async';
+import '../app_session_service.dart';
 import '../app_theme.dart';
 import '../common_functions.dart';
 import '../firebase_auth_session.dart';
@@ -652,93 +653,23 @@ class _LoginLayoutState extends State<LoginLayout> {
 }
 
   Future<void> _autoLogin() async {
-    final SharedPreferences prefs = await SharedPreferences.getInstance();
-    final String? savedUsername = prefs.getString('username')?.trim();
-    final String? savedPassword = prefs.getString('password')?.trim();
-    final String? savedBranch = prefs.getString('userBranch');
-    final String? userType = prefs.getString('userType');
+    final restored = await AppSessionService.restoreSession();
+    if (!restored || !mounted) return;
 
-    final String? savedSection = prefs.getString('userSection');
+    final session = AppSessionService.activeSession;
+    if (session == null) return;
 
-    if (savedUsername == null ||
-        savedPassword == null ||
-        savedBranch == null ||
-        userType == null) {
-      return;
-    }
+    showToast('تسجيل الدخول تلقائياً...');
 
-    final result = await FirebaseAuthSession.signIn(
-      role: userType,
-      username: savedUsername,
-      password: savedPassword,
-      branch: savedBranch,
-      section: savedSection,
-    );
-    if (!result.success) {
-      await removeAccountCredentials();
-      return;
-    }
-
-    if (!mounted) return;
-
-    if (userType == 'student') {
-      showToast('تسجيل الدخول تلقائياً...');
-      Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (context) => StudentPage(
-            studentName: savedUsername,
-            branch: savedBranch,
-            initialSection: savedSection,
-          ),
-        ),
-      );
-    } else if (userType == 'admin') {
-      showToast('تسجيل الدخول تلقائياً...');
-      globalcurrentusertype = 'admin';
-      globalcurrentusername = savedUsername;
+    if (session.isAdmin) {
       Navigator.pushAndRemoveUntil(
         context,
-        MaterialPageRoute(
-          builder: (context) => const DashboardPage(),
-        ),
+        MaterialPageRoute(builder: (context) => const DashboardPage()),
         (route) => false,
       );
-    } else if (userType == 'teacher') {
-      showToast('تسجيل الدخول تلقائياً...');
-      Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (context) => TeacherPage(
-            teacherName: savedUsername,
-            branch: savedBranch,
-            initialSection: savedSection,
-          ),
-        ),
-      );
-    } else if (userType == 'supervisor') {
-      showToast('تسجيل الدخول تلقائياً...');
-      Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (context) => SupervisorPage(
-            supervisorName: savedUsername,
-            branch: savedBranch,
-          ),
-        ),
-      );
-    } else if (userType == 'director') {
-      showToast('تسجيل الدخول تلقائياً...');
-      globalcurrentusertype = 'director';
-      globalcurrentusername = savedUsername;
-      Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (context) => DirectorPage(
-            directorName: savedUsername,
-          ),
-        ),
-      );
+      return;
     }
+
+    await AppSessionService.openRoleHome(context);
   }
 }

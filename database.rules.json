@@ -1,13 +1,21 @@
 {
   "rules": {
-    ".read": true,
     "homeworks": {
-      ".write": "auth != null && (auth.token.role === 'teacher' || auth.token.role === 'supervisor' || auth.token.role === 'director')"
+      "branches": {
+        "$branch": {
+          ".read": "auth != null && (auth.token.role === 'director' || auth.token.role === 'admin' || ((auth.token.role === 'supervisor' || auth.token.role === 'teacher' || auth.token.role === 'student') && auth.token.branch === $branch))",
+          ".write": "auth != null && (auth.token.role === 'director' || auth.token.role === 'admin' || ((auth.token.role === 'supervisor' || auth.token.role === 'teacher') && auth.token.branch === $branch))"
+        }
+      }
     },
     "branches": {
-      ".write": "auth != null && (auth.token.role === 'teacher' || auth.token.role === 'supervisor' || auth.token.role === 'director')"
+      "$branch": {
+        ".read": "auth != null && (auth.token.role === 'director' || auth.token.role === 'admin' || ((auth.token.role === 'supervisor' || auth.token.role === 'teacher') && auth.token.branch === $branch))",
+        ".write": "auth != null && (auth.token.role === 'director' || auth.token.role === 'admin' || ((auth.token.role === 'supervisor' || auth.token.role === 'teacher') && auth.token.branch === $branch))"
+      }
     },
     "$other": {
+      ".read": false,
       ".write": false
     }
   }

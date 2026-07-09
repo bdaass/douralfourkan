@@ -381,7 +381,7 @@ class _SupervisorPageState extends State<SupervisorPage> {
     });
   }
 
-  /// Pull: roster + recap in one pass (no duplicate supervisor fetch).
+  /// Pull: roster first, then one bulk recap pass (avoids double-fetch).
   Future<void> _pullToRefresh() async {
     if (!await hasNetworkConnection()) {
       showToast('لا يوجد اتصال بالإنترنت');
@@ -392,7 +392,7 @@ class _SupervisorPageState extends State<SupervisorPage> {
       showSuccessToast: false,
       clearLocal: false,
       force: true,
-      refreshRecap: true,
+      refreshRecap: false,
     );
     await _ensureRecapSynced(force: true);
     if (mounted) showToast('تم تحديث البيانات');

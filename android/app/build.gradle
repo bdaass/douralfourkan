@@ -15,17 +15,17 @@ android {
     //compileSdk = flutter.compileSdkVersion
     //ndkVersion = flutter.ndkVersion
     
-    compileSdk = 34  // Par exemple, spécifie le SDK souhaité
-    ndkVersion = "28.0.13004108" 
+    compileSdk = 36
+    ndkVersion = "28.0.13004108"
 
     compileOptions {
         coreLibraryDesugaringEnabled true
-        sourceCompatibility = JavaVersion.VERSION_1_8
-        targetCompatibility = JavaVersion.VERSION_1_8
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
 
     kotlinOptions {
-        jvmTarget = JavaVersion.VERSION_1_8
+        jvmTarget = JavaVersion.VERSION_17
     }
 
     defaultConfig {
@@ -36,8 +36,8 @@ android {
         
         //minSdk = flutter.minSdkVersion
         //targetSdk = flutter.targetSdkVersion
-        minSdkVersion = flutter.minSdkVersion         // ou 23 si tu veux être plus strict (Android 6.0)
-        targetSdk = 34      // requis par Google à partir du 31 août 2025
+        minSdkVersion = flutter.minSdkVersion
+        targetSdk = 35
 
         versionCode = flutter.versionCode
         versionName = flutter.versionName

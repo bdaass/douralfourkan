@@ -13,6 +13,7 @@ import 'director_toplist.dart';
 import 'director_section.dart';
 import 'modify_password.dart';
 import '../director_session_cache.dart';
+import '../supervisor_session_cache.dart';
 import '../widget/supervisor_topmenu.dart';
 import '../responsive_layout.dart';
 import '../widget/web_layout.dart';
@@ -76,17 +77,18 @@ class _DirectorPageState extends State<DirectorPage> {
   Future<void> _hydrateRecapFromSqlite() async {
     if (kIsWeb || _director.supervisorsList.isEmpty) return;
 
-    final hydratedSupervisors = <Supervisor>[];
-    for (final supervisor in _director.supervisorsList) {
-      final hydratedTeachers =
-          await hydrateTeachersRecapFromSqlite(supervisor.teachersList);
-      hydratedSupervisors.add(
-        Supervisor(
+    final hydratedSupervisors = await mapConcurrent(
+      _director.supervisorsList,
+      (supervisor) async {
+        final hydratedTeachers =
+            await hydrateTeachersRecapFromSqlite(supervisor.teachersList);
+        return Supervisor(
           teachersList: hydratedTeachers,
           supervisorInfo: supervisor.supervisorInfo,
-        ),
-      );
-    }
+        );
+      },
+      concurrency: directorFetchConcurrency,
+    );
 
     if (!mounted) return;
 
@@ -192,6 +194,7 @@ class _DirectorPageState extends State<DirectorPage> {
     });
   }
 
+  /// Pull: roster first, then one bulk recap pass (avoids double-fetch).
   Future<void> _pullToRefresh() async {
     if (!await hasNetworkConnection()) {
       showToast('لا يوجد اتصال بالإنترنت');
@@ -202,7 +205,7 @@ class _DirectorPageState extends State<DirectorPage> {
       showSuccessToast: false,
       clearLocal: false,
       force: true,
-      refreshRecap: true,
+      refreshRecap: false,
     );
     await _ensureRecapSynced(force: true);
     if (mounted) showToast('تم تحديث البيانات');

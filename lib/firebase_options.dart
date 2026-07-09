@@ -68,7 +68,7 @@ class DefaultFirebaseOptions {
     projectId: 'flutterdour',
     databaseURL: 'https://flutterdour-default-rtdb.europe-west1.firebasedatabase.app',
     storageBucket: 'flutterdour.firebasestorage.app',
-    iosBundleId: 'com.example.flutterdour',
+    iosBundleId: 'com.douralfourkan.firstapp',
   );
 
   static const FirebaseOptions macos = FirebaseOptions(
@@ -78,7 +78,7 @@ class DefaultFirebaseOptions {
     projectId: 'flutterdour',
     databaseURL: 'https://flutterdour-default-rtdb.europe-west1.firebasedatabase.app',
     storageBucket: 'flutterdour.firebasestorage.app',
-    iosBundleId: 'com.example.flutterdour',
+    iosBundleId: 'com.douralfourkan.firstapp',
   );
 
   static const FirebaseOptions windows = FirebaseOptions(

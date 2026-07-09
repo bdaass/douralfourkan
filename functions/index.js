@@ -83,23 +83,30 @@ async function findBranchUserRecord(branch, username, collection) {
       .collection("sections")
       .get();
 
-  for (const sectionDoc of sectionsSnap.docs) {
-    const query = await db
-        .collection("branches")
-        .doc(branch)
-        .collection("sections")
-        .doc(sectionDoc.id)
-        .collection(collection)
-        .where("name", "==", username)
-        .limit(1)
-        .get();
-    if (query.empty) continue;
-    const doc = query.docs[0];
-    return {
-      section: sectionDoc.id,
-      docId: doc.id,
-      data: doc.data(),
-    };
+  const sections = sectionsSnap.docs;
+  const concurrency = 8;
+  for (let i = 0; i < sections.length; i += concurrency) {
+    const chunk = sections.slice(i, i + concurrency);
+    const results = await Promise.all(chunk.map(async (sectionDoc) => {
+      const query = await db
+          .collection("branches")
+          .doc(branch)
+          .collection("sections")
+          .doc(sectionDoc.id)
+          .collection(collection)
+          .where("name", "==", username)
+          .limit(1)
+          .get();
+      if (query.empty) return null;
+      const doc = query.docs[0];
+      return {
+        section: sectionDoc.id,
+        docId: doc.id,
+        data: doc.data(),
+      };
+    }));
+    const hit = results.find((record) => record != null);
+    if (hit) return hit;
   }
 
   return null;
@@ -224,7 +231,14 @@ exports.signInWithRole = onCall(
         };
 
         const token = await auth.createCustomToken(uid, claims);
-        return {token, role, userKey};
+        return {
+          token,
+          role,
+          userKey,
+          branch: validated.branch || "",
+          section: validated.section || "",
+          docId: validated.docId || "",
+        };
       } catch (error) {
         if (error instanceof HttpsError) throw error;
         console.error("signInWithRole failed:", error);

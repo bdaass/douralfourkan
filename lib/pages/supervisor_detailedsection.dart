@@ -57,6 +57,7 @@ class _SupDetailedSectionPageState extends State<SupDetailedSectionPage> {
         teachers: _supervisor.teachersList,
         sectionName: widget.sectionName,
         supervisorInfo: _supervisor.supervisorInfo,
+        branch: widget.branch,
       );
       if (!mounted) return;
       _supervisor = Supervisor(

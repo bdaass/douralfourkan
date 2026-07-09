@@ -1,13 +1,11 @@
 
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:cloud_firestore/cloud_firestore.dart' as firestore;
 import 'dart:async';
 import '../app_session_service.dart';
 import '../app_theme.dart';
 import '../common_functions.dart';
 import '../firebase_auth_session.dart';
-import '../firebase_lookup.dart';
 import '../responsive_layout.dart';
 import '../static_classes.dart';
 import '../web.dart';
@@ -280,7 +278,7 @@ class _LoginLayoutState extends State<LoginLayout> {
    });
   }
 
-  Future<bool> _establishAuthSession({
+  Future<FirebaseAuthSessionResult> _establishAuthSession({
     required String role,
     required String username,
     required String password,
@@ -301,356 +299,228 @@ class _LoginLayoutState extends State<LoginLayout> {
         errorText = result.errorMessage ?? 'تعذر تأمين جلسة الدخول';
       });
     }
-    return result.success;
+    return result;
+  }
+
+  Future<void> _finishLogin({
+    required String role,
+    required String username,
+    required String password,
+    required String branch,
+    required FirebaseAuthSessionResult auth,
+    required Widget home,
+    String? section,
+  }) async {
+    final resolvedBranch = auth.branch?.isNotEmpty == true ? auth.branch! : branch;
+    final resolvedSection = auth.section?.isNotEmpty == true
+        ? auth.section
+        : section;
+
+    await saveAccountCredentials(
+      username,
+      password,
+      role,
+      resolvedBranch,
+      section: resolvedSection,
+      docId: auth.docId,
+    );
+
+    globalcurrentusertype = role;
+    globalcurrentusername = username;
+    globalcurrentuserbranch = resolvedBranch;
+
+    if (!mounted) return;
+    setState(() {
+      errorText = '';
+      _isLoading = false;
+    });
+    showToast('تم تسجيل الدخول بنجاح');
+
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(builder: (context) => home),
+    );
+  }
+
+  Future<void> _loginWithRole({
+    required String role,
+    required String username,
+    required String password,
+    required String branch,
+    required Widget Function(String section) homeBuilder,
+  }) async {
+    final auth = await _establishAuthSession(
+      role: role,
+      username: username,
+      password: password,
+      branch: branch,
+    );
+    if (!auth.success) return;
+
+    final section = auth.section?.isNotEmpty == true ? auth.section! : '';
+    await _finishLogin(
+      role: role,
+      username: username,
+      password: password,
+      branch: branch,
+      auth: auth,
+      section: section.isNotEmpty ? section : null,
+      home: homeBuilder(section),
+    );
   }
   
   // check admin credentials
 
   Future<void> checkAdminCredentials(String username, String password) async {
-  try {
-    // Fetch admin data from Firestore
-    final querySnapshot = await firestore.FirebaseFirestore.instance
-        .collection('admin')
-        .where('name', isEqualTo: username)
-        .limit(1)
-        .get();
+    try {
+      final auth = await _establishAuthSession(
+        role: 'admin',
+        username: username,
+        password: password,
+        branch: 'NaN',
+      );
+      if (!auth.success) return;
 
-    if (querySnapshot.docs.isNotEmpty) {
-      // Get the first document if exists
-      final adminDoc = querySnapshot.docs.first;
-      String storedPassword = adminDoc['password'];  // Access 'password' field
-
-      if (storedPassword == password) {
-        final authed = await _establishAuthSession(
-          role: 'admin',
-          username: username,
-          password: password,
-          branch: 'NaN',
-        );
-        if (!authed) return;
-
-        saveAccountCredentials(username, password, "admin", "NaN");
-        globalcurrentusertype = 'admin';
-        globalcurrentusername = username;
-        showToast('تم تسجيل الدخول بنجاح');
-        setState(() {
-          errorText = '';
-          _isLoading = false;
-        });
-        if (!mounted) return;
-        Navigator.of(context).pushAndRemoveUntil(
-          MaterialPageRoute(builder: (context) => const DashboardPage()),
-          (route) => false,
-        );
-      } else {
-        // If password is incorrect
-        setState(() {
-          errorText = 'كلمة المرور غير صحيحة';
-          _isLoading = false; // Show loading spinner
-
-        });
-      }
-    } else {
-      // If no admin found with the given username
+      if (!mounted) return;
+      await saveAccountCredentials(username, password, 'admin', 'NaN');
+      globalcurrentusertype = 'admin';
+      globalcurrentusername = username;
+      showToast('تم تسجيل الدخول بنجاح');
       setState(() {
-        errorText = 'اسم المستخدم غير موجود';
-        _isLoading = false; // Show loading spinner
-
+        errorText = '';
+        _isLoading = false;
+      });
+      Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute(builder: (context) => const DashboardPage()),
+        (route) => false,
+      );
+    } catch (e) {
+      showToast('Error fetching admin data: $e');
+      setState(() {
+        errorText = 'حدث خطأ في الاتصال بالخادم';
+        _isLoading = false;
       });
     }
-  } catch (e) {
-    showToast('Error fetching admin data: $e');
-    setState(() {
-      errorText = 'حدث خطأ في الاتصال بالخادم';
-      _isLoading = false; // Show loading spinner
-
-    });
   }
-}
+
   Future<void> checkDirectorCredentials(String username, String password) async {
-  try {
-    // Fetch admin data from Firestore
-    final querySnapshot = await firestore.FirebaseFirestore.instance
-        .collection('directors')
-        .where('name', isEqualTo: username)
-        .limit(1)
-        .get();
+    try {
+      final auth = await _establishAuthSession(
+        role: 'director',
+        username: username,
+        password: password,
+        branch: 'NaN',
+      );
+      if (!auth.success) return;
 
-    if (querySnapshot.docs.isNotEmpty) {
-      // Get the first document if exists
-      final adminDoc = querySnapshot.docs.first;
-      String storedPassword = adminDoc['password'];  // Access 'password' field
-
-      if (storedPassword == password) {
-        final authed = await _establishAuthSession(
-          role: 'director',
-          username: username,
-          password: password,
-          branch: 'NaN',
-        );
-        if (!authed) return;
-
-        saveAccountCredentials(username, password, "director", "NaN");
-        globalcurrentusertype = 'director';
-        globalcurrentusername = username;
-        showToast('تم تسجيل الدخول بنجاح');
-        setState(() {
-          errorText = ''; // Clear error message if login is successful
-          // Navigate to the Director Page
-                    _isLoading = false;
-
-          Navigator.pushReplacement(
-            context,
-            MaterialPageRoute(
-              builder: (context) => DirectorPage(directorName: username),
-            ),
-          );
-        });
-      } else {
-        // If password is incorrect
-        setState(() {
-          errorText = 'كلمة المرور غير صحيحة';
-                    _isLoading = false; // Show loading spinner
-
-        });
-      }
-    } else {
-      // If no admin found with the given username
+      await _finishLogin(
+        role: 'director',
+        username: username,
+        password: password,
+        branch: 'NaN',
+        auth: auth,
+        home: DirectorPage(directorName: username),
+      );
+    } catch (e) {
+      showToast('Error fetching director data: $e');
       setState(() {
-        errorText = 'اسم المستخدم غير موجود';
-                  _isLoading = false; // Show loading spinner
-
+        errorText = 'حدث خطأ في الاتصال بالخادم';
+        _isLoading = false;
       });
     }
-  } catch (e) {
-    showToast('Error fetching director data: $e');
-    setState(() {
-      errorText = 'حدث خطأ في الاتصال بالخادم';
-                _isLoading = false; // Show loading spinner
-
-    });
   }
-}
 
   void checkStudentsCredentials(
-  String username,
-  String password,
-  String branch,
-  BuildContext context,
-) async {
-  try {
-    final result = await verifyStudentLogin(
-      branch: branch,
-      username: username,
-      password: password,
-    );
-
-    if (!context.mounted) return;
-
-    if (!result.success) {
-      setState(() {
-        errorText = result.errorMessage ?? 'حدث خطأ';
-        _isLoading = false;
-      });
-      return;
-    }
-
-    await saveAccountCredentials(
-      username,
-      password,
-      'student',
-      branch,
-      section: result.section,
-      docId: result.docId,
-    );
-
-    final authed = await _establishAuthSession(
-      role: 'student',
-      username: username,
-      password: password,
-      branch: branch,
-      section: result.section,
-    );
-    if (!authed) return;
-
-    setState(() {
-      errorText = '';
-      _isLoading = false;
-    });
-
-    if (context.mounted) {
-      Navigator.pushReplacement(
-        context,
-        MaterialPageRoute(
-          builder: (context) => StudentPage(
-            studentName: username,
-            branch: branch,
-            initialSection: result.section,
-          ),
+    String username,
+    String password,
+    String branch,
+    BuildContext context,
+  ) async {
+    try {
+      await _loginWithRole(
+        role: 'student',
+        username: username,
+        password: password,
+        branch: branch,
+        homeBuilder: (section) => StudentPage(
+          studentName: username,
+          branch: branch,
+          initialSection: section.isNotEmpty ? section : null,
         ),
       );
-    }
-  } catch (error) {
-    if (context.mounted) {
-      setState(() {
-        errorText = 'حدث خطأ في الاتصال بالخادم';
-        _isLoading = false;
-      });
+    } catch (error) {
+      if (context.mounted) {
+        setState(() {
+          errorText = 'حدث خطأ في الاتصال بالخادم';
+          _isLoading = false;
+        });
+      }
     }
   }
-}
 
   void checkTeachersCredentials(
-  String username,
-  String password,
-  String branch,
-  BuildContext context,
-) async {
-  try {
-    final result = await verifyTeacherLogin(
-      branch: branch,
-      username: username,
-      password: password,
-    );
-
-    if (!context.mounted) return;
-
-    if (!result.success) {
-      setState(() {
-        errorText = result.errorMessage ?? 'حدث خطأ';
-        _isLoading = false;
-      });
-      return;
-    }
-
-    await saveAccountCredentials(
-      username,
-      password,
-      'teacher',
-      branch,
-      section: result.section,
-    );
-
-    final authed = await _establishAuthSession(
-      role: 'teacher',
-      username: username,
-      password: password,
-      branch: branch,
-      section: result.section,
-    );
-    if (!authed) return;
-
-    setState(() {
-      errorText = '';
-      _isLoading = false;
-    });
-
-    if (context.mounted) {
-      Navigator.pushReplacement(
-        context,
-        MaterialPageRoute(
-          builder: (context) => TeacherPage(
-            teacherName: username,
-            branch: branch,
-            initialSection: result.section,
-          ),
+    String username,
+    String password,
+    String branch,
+    BuildContext context,
+  ) async {
+    try {
+      await _loginWithRole(
+        role: 'teacher',
+        username: username,
+        password: password,
+        branch: branch,
+        homeBuilder: (section) => TeacherPage(
+          teacherName: username,
+          branch: branch,
+          initialSection: section.isNotEmpty ? section : null,
         ),
       );
-    }
-  } catch (error) {
-    if (context.mounted) {
-      setState(() {
-        errorText = 'حدث خطأ في الاتصال بالخادم';
-        _isLoading = false;
-      });
-    }
-  }
-}
-  void checkSupervisorsCredentials(
-  String username,
-  String password,
-  String branch,
-  BuildContext context,
-) async {
-  try {
-      final querySnapshot = await firestore.FirebaseFirestore.instance
-          .collection('branches')
-          .doc(branch)
-          .collection('supervisors')
-          .where('name', isEqualTo: username)
-          .limit(1)
-          .get();
-
-      if (querySnapshot.docs.isNotEmpty) {
-        // Fetch the first matching student document
-        final teacherDoc = querySnapshot.docs.first;
-        final teacherData = teacherDoc.data();
-
-        // Retrieve the student's name and password
-        final String? fireName = teacherData['name'];
-        final String? firePassword = teacherData['password'];
-
-        if (fireName == username) {
-          if (firePassword == password) {
-            final authed = await _establishAuthSession(
-              role: 'supervisor',
-              username: username,
-              password: password,
-              branch: branch,
-            );
-            if (!authed) return;
-
-            saveAccountCredentials(username, password, "supervisor", branch);
-
-            setState(() {
-              errorText = '';//Clear any previous error messages
-                        _isLoading = false; // Show loading spinner
-
-            });
-
-
-
-            // Navigate to TeacherPage
-
-            if (context.mounted) {              
-              Navigator.pushReplacement(
-                context,
-                MaterialPageRoute(
-                  builder: (context) => SupervisorPage(
-                    supervisorName: username,
-                    branch: branch,
-                  ),
-                ),
-              );
-              
-            }
-            return; // Exit the function after successful login
-          } else {
-            setState(() {
-              errorText = 'كلمة المرور غير صحيحة';
-                        _isLoading = false; // Show loading spinner
-
-            });
-            return;
-          }
-        }
+    } catch (error) {
+      if (context.mounted) {
+        setState(() {
+          errorText = 'حدث خطأ في الاتصال بالخادم';
+          _isLoading = false;
+        });
       }
-
-      setState(() {
-        errorText = 'اسم المشرف غير موجود';
-        _isLoading = false;
-      });
-  } catch (error) {
-    // Handle errors
-    if (context.mounted) {
-      setState(() {
-        errorText = 'حدث خطأ في الاتصال بالخادم';
-                  _isLoading = false; // Show loading spinner
-
-      });
     }
   }
-}
+
+  void checkSupervisorsCredentials(
+    String username,
+    String password,
+    String branch,
+    BuildContext context,
+  ) async {
+    try {
+      final auth = await _establishAuthSession(
+        role: 'supervisor',
+        username: username,
+        password: password,
+        branch: branch,
+      );
+      if (!auth.success) return;
+
+      await _finishLogin(
+        role: 'supervisor',
+        username: username,
+        password: password,
+        branch: branch,
+        auth: auth,
+        home: SupervisorPage(
+          supervisorName: username,
+          branch: branch,
+        ),
+      );
+    } catch (error) {
+      if (context.mounted) {
+        setState(() {
+          errorText = 'حدث خطأ في الاتصال بالخادم';
+          _isLoading = false;
+        });
+      }
+    }
+  }
 
   Future<void> _autoLogin() async {
     final restored = await AppSessionService.restoreSession();

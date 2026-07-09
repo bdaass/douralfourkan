@@ -52,3 +52,4 @@ Future<List<T>> mapConcurrent<T, R>(
 
 const int supervisorFetchConcurrency = 6;
 const int recapFetchConcurrency = 20;
+const int directorFetchConcurrency = 8;

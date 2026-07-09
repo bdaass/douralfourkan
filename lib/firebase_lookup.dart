@@ -1,6 +1,8 @@
 import 'package:cloud_firestore/cloud_firestore.dart' as firestore;
 import 'package:flutter/foundation.dart';
 
+import 'supervisor_session_cache.dart';
+
 /// A user document located under `branches/{branch}/sections/{section}/...`.
 class BranchUserRecord {
   final String section;
@@ -107,33 +109,37 @@ Future<BranchUserRecord?> _findViaParallelSections({
 
   if (sectionsSnapshot.docs.isEmpty) return null;
 
-  final matches = await Future.wait(
-    sectionsSnapshot.docs.map((sectionDoc) async {
-      final sectionName = sectionDoc.id.trim();
-      if (sectionName.isEmpty) return null;
+  final sectionDocs = sectionsSnapshot.docs;
+  for (var i = 0; i < sectionDocs.length; i += supervisorFetchConcurrency) {
+    final chunk = sectionDocs.skip(i).take(supervisorFetchConcurrency);
+    final matches = await Future.wait(
+      chunk.map((sectionDoc) async {
+        final sectionName = sectionDoc.id.trim();
+        if (sectionName.isEmpty) return null;
 
-      final query = await firestore.FirebaseFirestore.instance
-          .collection('branches')
-          .doc(normalizedBranch)
-          .collection('sections')
-          .doc(sectionName)
-          .collection(collection)
-          .where('name', isEqualTo: username)
-          .limit(1)
-          .get();
+        final query = await firestore.FirebaseFirestore.instance
+            .collection('branches')
+            .doc(normalizedBranch)
+            .collection('sections')
+            .doc(sectionName)
+            .collection(collection)
+            .where('name', isEqualTo: username)
+            .limit(1)
+            .get();
 
-      if (query.docs.isEmpty) return null;
-      final doc = query.docs.first;
-      return BranchUserRecord(
-        section: sectionName,
-        docId: doc.id,
-        data: doc.data(),
-      );
-    }),
-  );
+        if (query.docs.isEmpty) return null;
+        final doc = query.docs.first;
+        return BranchUserRecord(
+          section: sectionName,
+          docId: doc.id,
+          data: doc.data(),
+        );
+      }),
+    );
 
-  for (final match in matches) {
-    if (match != null) return match;
+    for (final match in matches) {
+      if (match != null) return match;
+    }
   }
   return null;
 }

@@ -7,14 +7,29 @@ import 'package:flutter/foundation.dart';
 class FirebaseAuthSessionResult {
   final bool success;
   final String? errorMessage;
+  final String? branch;
+  final String? section;
+  final String? docId;
 
   const FirebaseAuthSessionResult._({
     required this.success,
     this.errorMessage,
+    this.branch,
+    this.section,
+    this.docId,
   });
 
-  factory FirebaseAuthSessionResult.ok() =>
-      const FirebaseAuthSessionResult._(success: true);
+  factory FirebaseAuthSessionResult.ok({
+    String? branch,
+    String? section,
+    String? docId,
+  }) =>
+      FirebaseAuthSessionResult._(
+        success: true,
+        branch: branch,
+        section: section,
+        docId: docId,
+      );
 
   factory FirebaseAuthSessionResult.fail(String message) =>
       FirebaseAuthSessionResult._(success: false, errorMessage: message);
@@ -57,7 +72,11 @@ class FirebaseAuthSession {
       }
 
       await FirebaseAuth.instance.signInWithCustomToken(token);
-      return FirebaseAuthSessionResult.ok();
+      return FirebaseAuthSessionResult.ok(
+        branch: data['branch']?.toString(),
+        section: data['section']?.toString(),
+        docId: data['docId']?.toString(),
+      );
     } on FirebaseAuthException catch (e) {
       debugPrint(
         'FirebaseAuthSession.signInWithCustomToken failed: ${e.code} ${e.message}',

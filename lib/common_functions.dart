@@ -2998,18 +2998,35 @@ Future<Map<String, Map<String, dynamic>>> fetchRecapsBulkFromFirestore({
     });
   }
 
-  for (var i = 0; i < refs.length; i += _firestoreGetAllBatchSize) {
-    final end = math.min(i + _firestoreGetAllBatchSize, refs.length);
-    final batchRefs = refs.sublist(i, end);
-    final snapshots = await Future.wait(batchRefs.map((ref) => ref.get()));
-    for (var j = 0; j < snapshots.length; j++) {
-      final doc = snapshots[j];
-      if (!doc.exists) continue;
-      processYearDoc(
-        studentIds[i + j],
-        yearsForRef[i + j],
-        doc.data() ?? {},
-      );
+  // Run a few batches in parallel to cut wall-clock time without flooding Firestore.
+  const parallelBatches = 3;
+  for (var i = 0; i < refs.length; i += _firestoreGetAllBatchSize * parallelBatches) {
+    final batchStarts = <int>[];
+    for (var b = 0; b < parallelBatches; b++) {
+      final start = i + (b * _firestoreGetAllBatchSize);
+      if (start >= refs.length) break;
+      batchStarts.add(start);
+    }
+
+    final batchSnapshots = await Future.wait(batchStarts.map((start) async {
+      final end = math.min(start + _firestoreGetAllBatchSize, refs.length);
+      final batchRefs = refs.sublist(start, end);
+      final snapshots = await Future.wait(batchRefs.map((ref) => ref.get()));
+      return MapEntry(start, snapshots);
+    }));
+
+    for (final entry in batchSnapshots) {
+      final start = entry.key;
+      final snapshots = entry.value;
+      for (var j = 0; j < snapshots.length; j++) {
+        final doc = snapshots[j];
+        if (!doc.exists) continue;
+        processYearDoc(
+          studentIds[start + j],
+          yearsForRef[start + j],
+          doc.data() ?? {},
+        );
+      }
     }
   }
 
@@ -3093,7 +3110,7 @@ Future<Map<String, dynamic>> _downloadSupervisorRecapOnly({
     missingNetworkJobs.add({
       'studentId': studentId,
       'sectionName': sectionName,
-      'branch': globalcurrentuserbranch,
+      'branch': _resolveRecapBranch(supervisorInfo),
     });
   }
 
@@ -3156,13 +3173,28 @@ Map<String, dynamic> _resolveSupervisorInfo(
   };
 }
 
+String _resolveRecapBranch(Map<String, dynamic> supervisorInfo) {
+  final fromInfo = supervisorInfo['branchName']?.toString().trim() ?? '';
+  if (fromInfo.isNotEmpty) return fromInfo;
+  return globalcurrentuserbranch.trim();
+}
+
 /// Loads recap for one section only (SQLite first, then batched Firestore).
 Future<List<Teacher>> syncSupervisorSectionRecap({
   required List<Teacher> teachers,
   required String sectionName,
   required Map<String, dynamic> supervisorInfo,
+  String? branch,
   bool forceRecapRefresh = false,
 }) async {
+  final resolvedBranch = (branch ??
+          supervisorInfo['branchName']?.toString() ??
+          globalcurrentuserbranch)
+      .trim();
+  if (resolvedBranch.isNotEmpty) {
+    globalcurrentuserbranch = resolvedBranch;
+  }
+
   final hydrated = await hydrateTeachersRecapFromSqlite(teachers);
   if (!forceRecapRefresh && !_teachersNeedRecap(hydrated, sectionName)) {
     return hydrated;
@@ -3201,15 +3233,19 @@ Future<Director> _downloadDirectorRecapOnly({
   final sqliteIdByKey = <String, String>{};
 
   for (final supervisor in existingSupervisors) {
-    final branch = supervisor.supervisorInfo['branchName']?.toString() ?? '';
+    final branch = supervisor.supervisorInfo['branchName']?.toString().trim() ?? '';
+    if (branch.isEmpty) continue;
+
     for (final teacher in supervisor.teachersList) {
-      final sectionName = teacher.teacherInfo['sectionName']?.toString() ?? '';
+      final sectionName = teacher.teacherInfo['sectionName']?.toString().trim() ?? '';
+      if (sectionName.isEmpty) continue;
+
       for (final student in teacher.studentsList) {
         final studentId = student.studentInfo['studentID']?.toString() ?? '';
+        if (studentId.isEmpty) continue;
+
         final key = '$branch::$studentId';
-        if (studentId.isNotEmpty) {
-          sqliteIdByKey[key] = studentId;
-        }
+        sqliteIdByKey[key] = studentId;
         jobs.add({
           'branch': branch,
           'sectionName': sectionName,
@@ -3224,43 +3260,48 @@ Future<Director> _downloadDirectorRecapOnly({
     sqliteIdByKey.values.toSet().toList(),
   );
 
-  final recapByKey = await mapConcurrent(
-    jobs,
-    (job) async {
-      final student = Map<String, dynamic>.from(job['student'] as Map);
-      final studentId = student['studentID']?.toString() ?? '';
-      final branch = job['branch']?.toString() ?? '';
-      final sectionName = job['sectionName']?.toString() ?? '';
+  final recapLookup = <String, Map<String, dynamic>>{};
+  final missingNetworkJobs = <Map<String, String>>[];
+
+  for (final job in jobs) {
+    final student = Map<String, dynamic>.from(job['student'] as Map);
+    final studentId = student['studentID']?.toString() ?? '';
+    final branch = job['branch']?.toString().trim() ?? '';
+    final sectionName = job['sectionName']?.toString().trim() ?? '';
+    if (studentId.isEmpty || branch.isEmpty || sectionName.isEmpty) continue;
+
+    final key = '$branch::$studentId';
+    final mergedRecap = mergeStudentRecap(
+      job['existingRecap'] as Map<String, dynamic>?,
+      sqliteRecaps[studentId],
+    );
+
+    if (!forceRecapRefresh && !studentRecapIsEmpty(mergedRecap)) {
+      recapLookup[key] = mergedRecap;
+    } else {
+      missingNetworkJobs.add({
+        'studentId': studentId,
+        'sectionName': sectionName,
+        'branch': branch,
+      });
+    }
+  }
+
+  if (missingNetworkJobs.isNotEmpty) {
+    final bulkRecaps = await fetchRecapsBulkFromFirestore(
+      jobs: missingNetworkJobs,
+      sqlBatchOut: recapSqlBatch,
+    );
+    for (final job in missingNetworkJobs) {
+      final studentId = job['studentId'] ?? '';
+      final branch = job['branch'] ?? '';
       final key = '$branch::$studentId';
-      final mergedRecap = mergeStudentRecap(
-        job['existingRecap'] as Map<String, dynamic>?,
-        sqliteRecaps[studentId],
-      );
-
-      if (!forceRecapRefresh && !studentRecapIsEmpty(mergedRecap)) {
-        return MapEntry(key, mergedRecap);
-      }
-
-      final recap = await fetchAndSaveRecap(
-        studentname: student['studentName']?.toString() ?? '',
-        studentid: studentId,
-        sectionName: sectionName,
-        branch: branch,
-        sqlBatchOut: recapSqlBatch,
-        writeSql: false,
-        preferCache: true,
-      );
-      return MapEntry(key, recap);
-    },
-    concurrency: recapFetchConcurrency,
-  );
-
-  final recapLookup = Map<String, dynamic>.fromEntries(
-    recapByKey.where((e) => e.key.isNotEmpty),
-  );
+      recapLookup[key] = bulkRecaps[studentId] ?? recapLookup[key] ?? {};
+    }
+  }
 
   final supervisorsList = existingSupervisors.map((supervisor) {
-    final branch = supervisor.supervisorInfo['branchName']?.toString() ?? '';
+    final branch = supervisor.supervisorInfo['branchName']?.toString().trim() ?? '';
     final teachersList = supervisor.teachersList.map((teacher) {
       final studentsList = teacher.studentsList.map((student) {
         final studentId = student.studentInfo['studentID']?.toString() ?? '';
@@ -3303,13 +3344,14 @@ Future<Director> _downloadDirectorRecapOnly({
 Future<Map<String, dynamic>> fetchAndSaveAttendances({
   required String studentID,
   required String sectionName,
+  String? branch,
   bool recentYearsOnly = true,
   bool syncRecapToFirestore = false,
 }) async {
-  final branch = globalcurrentuserbranch.trim();
+  final resolvedBranch = (branch ?? globalcurrentuserbranch).trim();
   final section = sectionName.trim();
   final studentId = studentID.trim();
-  if (branch.isEmpty || section.isEmpty || studentId.isEmpty) {
+  if (resolvedBranch.isEmpty || section.isEmpty || studentId.isEmpty) {
     return {};
   }
 
@@ -3318,7 +3360,7 @@ Future<Map<String, dynamic>> fetchAndSaveAttendances({
   final firestore1 = firestore.FirebaseFirestore.instance;
   final studentAttendanceRef = firestore1
       .collection('branches')
-      .doc(branch)
+      .doc(resolvedBranch)
       .collection('sections')
       .doc(section)
       .collection('students')
@@ -3494,6 +3536,7 @@ Future<Map<String, dynamic>> downloadTeacherDatabase({
         final attendances = await fetchAndSaveAttendances(
           studentID: studentDoc.id,
           sectionName: normalizedSection,
+          branch: branch,
         );
         return Student(
           studentInfo: studentInfo,
@@ -3513,6 +3556,7 @@ Future<Map<String, dynamic>> downloadTeacherDatabase({
       final attendanceFuture = fetchAndSaveAttendances(
         studentID: studentDoc.id,
         sectionName: normalizedSection,
+        branch: branch,
       );
       final homeworkFuture = includeHomeworks
           ? fetchAndSaveHomeworks(
@@ -3651,8 +3695,6 @@ Future<Map<String, dynamic>> downloadSupervisorDatabase({
       await sqlDatabaseHelper.insertSupervisor(supervisorInfo);
     }
 
-    final lightSync = mode == SupervisorSyncMode.light;
-
     final sectionsSnapshot = await firestore.FirebaseFirestore.instance
         .collection('branches')
         .doc(branchName)
@@ -3725,7 +3767,6 @@ Future<Map<String, dynamic>> downloadSupervisorDatabase({
 
     final sectionInfoBatch = <Map<String, dynamic>>[];
     final studentInfoBatch = <Map<String, dynamic>>[];
-    final recapSqlBatch = <Map<String, dynamic>>[];
 
     final studentJobs = <Map<String, dynamic>>[];
     for (final section in sectionData) {
@@ -3776,19 +3817,6 @@ Future<Map<String, dynamic>> downloadSupervisorDatabase({
           student['studentID']?.toString() ?? '',
         );
 
-        Map<String, dynamic> recapData;
-        recapData = Map<String, dynamic>.from(existing?.studentRecap ?? {});
-        if (lightSync && (refreshRecap || forceRecapRefresh)) {
-          recapData = await fetchAndSaveRecap(
-            studentname: student['studentName']?.toString() ?? '',
-            studentid: student['studentID']?.toString() ?? '',
-            sectionName: sectionName,
-            branch: branchName,
-            sqlBatchOut: recapSqlBatch,
-            writeSql: false,
-          );
-        }
-
         return {
           'sectionName': sectionName,
           'teacher': teacher,
@@ -3797,7 +3825,7 @@ Future<Map<String, dynamic>> downloadSupervisorDatabase({
             studentParts: {},
             studentAttendances: {},
             studentHomeworks: {},
-            studentRecap: recapData,
+            studentRecap: Map<String, dynamic>.from(existing?.studentRecap ?? {}),
           ),
         };
       },
@@ -3850,8 +3878,6 @@ Future<Map<String, dynamic>> downloadSupervisorDatabase({
       await Future.wait([
         sqlDatabaseHelper.batchInsertSections(sectionInfoBatch),
         sqlDatabaseHelper.batchInsertStudents(studentInfoBatch),
-        if (recapSqlBatch.isNotEmpty)
-          sqlDatabaseHelper.batchInsertRecap(recapSqlBatch),
       ]);
     }
 
@@ -3937,17 +3963,17 @@ Future<Director> downloadDirectorDatabase({
           .where('name', isEqualTo: directorName)
           .limit(1)
           .get(),
-      firestore.FirebaseFirestore.instance.collection('branches').get(),
+      fetchBranchesData(),
     ]);
 
     final directorsSnapshot = queries[0] as firestore.QuerySnapshot;
-    final branchesSnapshot = queries[1] as firestore.QuerySnapshot;
+    final branchNames = List<String>.from(queries[1] as List<String>);
 
     if (directorsSnapshot.docs.isEmpty) {
       throw Exception("Director not found in Firestore.");
     }
 
-    if (branchesSnapshot.docs.isEmpty) {
+    if (branchNames.isEmpty) {
       throw Exception("No branches found in Firestore.");
     }
 
@@ -3961,25 +3987,25 @@ Future<Director> downloadDirectorDatabase({
       await sqlDatabaseHelper.insertDirector(directorInfo);
     }
 
-    final lightSync = mode == DirectorSyncMode.light;
     final supervisorInfoBatch = <Map<String, dynamic>>[];
     final sectionInfoBatch = <Map<String, dynamic>>[];
     final studentInfoBatch = <Map<String, dynamic>>[];
 
     final branchSupervisors = await mapConcurrent(
-      branchesSnapshot.docs,
-      (branchDoc) async {
-        final branchName = branchDoc.id;
+      branchNames,
+      (branchName) async {
+        final normalizedBranch = branchName.trim();
+        if (normalizedBranch.isEmpty) return <Supervisor>[];
 
         final branchQueries = await Future.wait([
           firestore.FirebaseFirestore.instance
               .collection('branches')
-              .doc(branchName)
+              .doc(normalizedBranch)
               .collection('supervisors')
               .get(),
           firestore.FirebaseFirestore.instance
               .collection('branches')
-              .doc(branchName)
+              .doc(normalizedBranch)
               .collection('sections')
               .get(),
         ]);
@@ -3987,26 +4013,27 @@ Future<Director> downloadDirectorDatabase({
         final supervisorSnapshot = branchQueries[0] as firestore.QuerySnapshot;
         final sectionSnapshot = branchQueries[1] as firestore.QuerySnapshot;
 
-        if (supervisorSnapshot.docs.isEmpty || sectionSnapshot.docs.isEmpty) {
+        if (supervisorSnapshot.docs.isEmpty) {
           return <Supervisor>[];
         }
 
         final sectionData = await mapConcurrent(
           sectionSnapshot.docs,
           (sectionDoc) async {
-            final sectionName = sectionDoc.id;
+            final sectionName = sectionDoc.id.trim();
+            if (sectionName.isEmpty) return null;
 
             final rosterQueries = await Future.wait([
               firestore.FirebaseFirestore.instance
                   .collection('branches')
-                  .doc(branchName)
+                  .doc(normalizedBranch)
                   .collection('sections')
                   .doc(sectionName)
                   .collection('teachers')
                   .get(),
               firestore.FirebaseFirestore.instance
                   .collection('branches')
-                  .doc(branchName)
+                  .doc(normalizedBranch)
                   .collection('sections')
                   .doc(sectionName)
                   .collection('students')
@@ -4016,7 +4043,7 @@ Future<Director> downloadDirectorDatabase({
             final teachersSnapshot = rosterQueries[0] as firestore.QuerySnapshot;
             final studentsSnapshot = rosterQueries[1] as firestore.QuerySnapshot;
 
-            if (teachersSnapshot.docs.isEmpty || studentsSnapshot.docs.isEmpty) {
+            if (teachersSnapshot.docs.isEmpty) {
               return null;
             }
 
@@ -4046,6 +4073,7 @@ Future<Director> downloadDirectorDatabase({
               'students': students,
             };
           },
+          concurrency: supervisorFetchConcurrency,
         );
 
         final branchTeachers = <Teacher>[];
@@ -4054,7 +4082,9 @@ Future<Director> downloadDirectorDatabase({
         for (final section in sectionData) {
           if (section == null) continue;
 
-          final sectionName = section['sectionName'] as String;
+          final sectionName = section['sectionName']?.toString().trim() ?? '';
+          if (sectionName.isEmpty) continue;
+
           final teacherInfo =
               Map<String, dynamic>.from(section['teacherInfo'] as Map);
           final students = section['students'] as List<dynamic>;
@@ -4069,58 +4099,50 @@ Future<Director> downloadDirectorDatabase({
           final studentNames = <String>[];
           final studentsList = <Student>[];
 
-          final builtStudents = await mapConcurrent(
-            students,
-            (rawStudent) async {
-              final student = Map<String, dynamic>.from(rawStudent as Map);
-              if (student.isEmpty) return null;
+          for (final rawStudent in students) {
+            final student = Map<String, dynamic>.from(rawStudent as Map);
+            if (student.isEmpty) continue;
 
-              studentInfoBatch.add(student);
+            studentInfoBatch.add({
+              'studentID': student['studentID'],
+              'studentName': student['studentName'],
+              'birthday': student['birthday'],
+              'studentGender': student['studentGender'],
+              'sectionName': sectionName,
+              'teacherName': teacherInfo['teacherName'],
+              'studentPhone': student['studentPhone'],
+            });
 
-              final existing = _findExistingDirectorStudent(
-                existingSupervisors,
-                branchName,
-                sectionName,
-                student['studentID']?.toString() ?? '',
-              );
+            final existing = _findExistingDirectorStudent(
+              existingSupervisors,
+              normalizedBranch,
+              sectionName,
+              student['studentID']?.toString() ?? '',
+            );
 
-              Map<String, dynamic> recapData;
-              recapData =
-                  Map<String, dynamic>.from(existing?.studentRecap ?? {});
-              if (lightSync && (refreshRecap || forceRecapRefresh)) {
-                recapData = await fetchAndSaveRecap(
-                  studentid: student['studentID'],
-                  studentname: student['studentName'],
-                  sectionName: sectionName,
-                  branch: branchName,
-                );
-              }
-
-              return Student(
+            studentsList.add(
+              Student(
                 studentInfo: student,
                 studentParts: {},
-                studentAttendances: {},
+                studentAttendances: Map<String, dynamic>.from(
+                  existing?.studentAttendances ?? {},
+                ),
                 studentHomeworks: {},
-                studentRecap: recapData,
-              );
-            },
-          );
-
-          for (final student in builtStudents) {
-            if (student == null) continue;
-            studentsList.add(student);
-            studentNames.add(student.studentInfo['studentName']?.toString() ?? '');
-          }
-
-          if (studentsList.isNotEmpty) {
-            branchTeachers.add(
-              Teacher(
-                teacherInfo: teacherInfo,
-                studentsNames: List<String>.from(studentNames),
-                studentsList: studentsList,
+                studentRecap: Map<String, dynamic>.from(
+                  existing?.studentRecap ?? {},
+                ),
               ),
             );
+            studentNames.add(student['studentName']?.toString() ?? '');
           }
+
+          branchTeachers.add(
+            Teacher(
+              teacherInfo: teacherInfo,
+              studentsNames: List<String>.from(studentNames),
+              studentsList: studentsList,
+            ),
+          );
         }
 
         final supervisorsForBranch = <Supervisor>[];
@@ -4132,7 +4154,7 @@ Future<Director> downloadDirectorDatabase({
           supervisorInfoBatch.add({
             'supervisorID': supervisorID,
             'supervisorName': supervisorName,
-            'branchName': branchName,
+            'branchName': normalizedBranch,
             'directorID': directorDoc.id,
           });
 
@@ -4144,7 +4166,7 @@ Future<Director> downloadDirectorDatabase({
               supervisorInfo: {
                 'supervisorID': supervisorID,
                 'supervisorName': supervisorName,
-                'branchName': branchName,
+                'branchName': normalizedBranch,
                 'directorID': directorDoc.id,
               },
             ),
@@ -4154,6 +4176,7 @@ Future<Director> downloadDirectorDatabase({
 
         return supervisorsForBranch;
       },
+      concurrency: directorFetchConcurrency,
     );
 
     final supervisorsList =

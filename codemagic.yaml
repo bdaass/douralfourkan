@@ -1,0 +1,96 @@
+# Codemagic CI/CD — Flutterdour v3.0
+# Docs: https://docs.codemagic.io/yaml/yaml-getting-started/
+#
+# Before first iOS build:
+# 1. Apple Developer: register App ID com.douralfourkan.firstapp with Push Notifications
+# 2. App Store Connect: create the app + upload API key (App Store Connect API)
+# 3. Firebase Console: add/update iOS app with bundle ID com.douralfourkan.firstapp
+#    then download GoogleService-Info.plist into ios/Runner/ (or re-run flutterfire configure)
+# 4. Codemagic UI: add Apple credentials + Android keystore as Application / Team settings
+# 5. Optional env groups: android_credentials, ios_credentials
+
+workflows:
+  android-play-store:
+    name: Android Play Store (AAB)
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    environment:
+      flutter: stable
+      java: 17
+      groups:
+        - android_credentials
+      vars:
+        PACKAGE_NAME: "com.douralfourkan.firstapp"
+    scripts:
+      - name: Get Flutter packages
+        script: |
+          flutter pub get
+      - name: Build App Bundle
+        script: |
+          # Prefer Codemagic keystore env vars when present; otherwise use local signingConfigs.
+          flutter build appbundle --release
+    artifacts:
+      - build/app/outputs/bundle/release/*.aab
+      - build/app/outputs/mapping/**/mapping.txt
+    publishing:
+      email:
+        recipients:
+          - $CM_BUILD_EMAIL
+        notify:
+          success: true
+          failure: true
+      # Uncomment after connecting Google Play in Codemagic:
+      # google_play:
+      #   credentials: $GCLOUD_SERVICE_ACCOUNT_CREDENTIALS
+      #   track: internal
+      #   submit_as_draft: true
+
+  ios-app-store:
+    name: iOS App Store (first release)
+    max_build_duration: 90
+    instance_type: mac_mini_m2
+    integrations:
+      app_store_connect: codemagic
+    environment:
+      flutter: stable
+      xcode: latest
+      cocoapods: default
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: com.douralfourkan.firstapp
+      groups:
+        - ios_credentials
+      vars:
+        BUNDLE_ID: "com.douralfourkan.firstapp"
+        APP_STORE_APPLE_ID: "" # set in Codemagic UI after creating the app
+    scripts:
+      - name: Set up code signing
+        script: |
+          xcode-project use-profiles
+      - name: Get Flutter packages
+        script: |
+          flutter pub get
+      - name: Install CocoaPods
+        script: |
+          find . -name "Podfile" -execdir pod install \;
+      - name: Flutter build IPA
+        script: |
+          flutter build ipa --release \
+            --build-name=3.0.0 \
+            --build-number=$BUILD_NUMBER \
+            --export-options-plist=/Users/builder/export_options.plist
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+      - flutter_drive.log
+    publishing:
+      email:
+        recipients:
+          - $CM_BUILD_EMAIL
+        notify:
+          success: true
+          failure: true
+      app_store_connect:
+        auth: integration
+        # submit_to_testflight: true
+        # submit_to_app_store: false

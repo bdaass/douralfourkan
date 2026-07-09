@@ -571,6 +571,261 @@ class StudentRequestService {
     return null;
   }
 
+  /// Moves a student to another section with all Firestore subcollections
+  /// (parts/pages, recap, attendance) and Realtime Database homeworks.
+  /// Preserves the same student document ID.
+  static Future<String?> moveStudentDirect({
+    required String branch,
+    required String fromSection,
+    required String toSection,
+    required String studentDocId,
+    required String studentName,
+  }) async {
+    final normalizedBranch = branch.trim();
+    final sourceSection = fromSection.trim();
+    final destSection = toSection.trim();
+    final docId = studentDocId.trim();
+    final name = studentName.trim();
+
+    if (!_isValidPathSegment(normalizedBranch)) return 'اسم الفرع مطلوب';
+    if (!_isValidPathSegment(sourceSection)) return 'الحلقة الحالية مطلوبة';
+    if (!_isValidPathSegment(destSection)) return 'الحلقة الجديدة مطلوبة';
+    if (!_isValidPathSegment(docId)) return 'معرّف الطالب مطلوب';
+    if (sourceSection == destSection) {
+      return 'الطالب موجود أصلاً في هذه الحلقة';
+    }
+
+    final firestoreDb = firestore.FirebaseFirestore.instance;
+    final sourceRef = firestoreDb
+        .collection('branches')
+        .doc(normalizedBranch)
+        .collection('sections')
+        .doc(sourceSection)
+        .collection('students')
+        .doc(docId);
+    final destRef = firestoreDb
+        .collection('branches')
+        .doc(normalizedBranch)
+        .collection('sections')
+        .doc(destSection)
+        .collection('students')
+        .doc(docId);
+
+    final sourceDoc = await sourceRef.get();
+    if (!sourceDoc.exists) {
+      return 'لم يتم العثور على الطالب "$name".';
+    }
+
+    final destSectionDoc = await firestoreDb
+        .collection('branches')
+        .doc(normalizedBranch)
+        .collection('sections')
+        .doc(destSection)
+        .get();
+    if (!destSectionDoc.exists) {
+      return 'الحلقة "$destSection" غير موجودة';
+    }
+
+    final destExists = await destRef.get();
+    if (destExists.exists) {
+      return 'يوجد طالب بنفس المعرّف في الحلقة الجديدة';
+    }
+
+    final resolvedName =
+        (sourceDoc.data()?['name']?.toString().trim().isNotEmpty == true)
+            ? sourceDoc.data()!['name'].toString().trim()
+            : name;
+    if (resolvedName.isEmpty) return 'اسم الطالب مطلوب';
+
+    final nameCollision = await studentExistsInSection(
+      branch: normalizedBranch,
+      section: destSection,
+      studentName: resolvedName,
+    );
+    if (nameCollision) {
+      return 'الطالب باسم $resolvedName موجود بالفعل في الحلقة الجديدة';
+    }
+
+    try {
+      await destRef.set(Map<String, dynamic>.from(sourceDoc.data() ?? {}));
+
+      await _copyStudentSubcollection(
+        sourceParent: sourceRef,
+        destParent: destRef,
+        subcollection: 'parts',
+        nestedSubcollection: 'pages',
+      );
+      await _copyStudentSubcollection(
+        sourceParent: sourceRef,
+        destParent: destRef,
+        subcollection: 'recap',
+      );
+      await _copyStudentSubcollection(
+        sourceParent: sourceRef,
+        destParent: destRef,
+        subcollection: 'attendance',
+      );
+
+      await _moveStudentHomeworks(
+        branch: normalizedBranch,
+        fromSection: sourceSection,
+        toSection: destSection,
+        studentDocId: docId,
+        studentName: resolvedName,
+      );
+
+      await _deleteStudentSubcollection(
+        parent: sourceRef,
+        subcollection: 'parts',
+        nestedSubcollection: 'pages',
+      );
+      await _deleteStudentSubcollection(
+        parent: sourceRef,
+        subcollection: 'recap',
+      );
+      await _deleteStudentSubcollection(
+        parent: sourceRef,
+        subcollection: 'attendance',
+      );
+      await sourceRef.delete();
+      return null;
+    } catch (e) {
+      // Best-effort rollback of destination if copy failed mid-way.
+      try {
+        await _deleteStudentSubcollection(
+          parent: destRef,
+          subcollection: 'parts',
+          nestedSubcollection: 'pages',
+        );
+        await _deleteStudentSubcollection(
+          parent: destRef,
+          subcollection: 'recap',
+        );
+        await _deleteStudentSubcollection(
+          parent: destRef,
+          subcollection: 'attendance',
+        );
+        final destCheck = await destRef.get();
+        if (destCheck.exists) await destRef.delete();
+      } catch (_) {}
+      return 'تعذّر نقل الطالب: $e';
+    }
+  }
+
+  static Future<void> _copyStudentSubcollection({
+    required firestore.DocumentReference sourceParent,
+    required firestore.DocumentReference destParent,
+    required String subcollection,
+    String? nestedSubcollection,
+  }) async {
+    final snapshot = await sourceParent.collection(subcollection).get();
+    if (snapshot.docs.isEmpty) return;
+
+    var batch = firestore.FirebaseFirestore.instance.batch();
+    var ops = 0;
+
+    Future<void> commitIfNeeded({bool force = false}) async {
+      if (ops == 0) return;
+      if (!force && ops < 400) return;
+      await batch.commit();
+      batch = firestore.FirebaseFirestore.instance.batch();
+      ops = 0;
+    }
+
+    for (final doc in snapshot.docs) {
+      final destDoc = destParent.collection(subcollection).doc(doc.id);
+      batch.set(destDoc, doc.data());
+      ops++;
+      await commitIfNeeded();
+
+      if (nestedSubcollection == null) continue;
+
+      final nestedSnap =
+          await doc.reference.collection(nestedSubcollection).get();
+      for (final nested in nestedSnap.docs) {
+        batch.set(
+          destDoc.collection(nestedSubcollection).doc(nested.id),
+          nested.data(),
+        );
+        ops++;
+        await commitIfNeeded();
+      }
+    }
+
+    await commitIfNeeded(force: true);
+  }
+
+  static Future<void> _deleteStudentSubcollection({
+    required firestore.DocumentReference parent,
+    required String subcollection,
+    String? nestedSubcollection,
+  }) async {
+    final snapshot = await parent.collection(subcollection).get();
+    if (snapshot.docs.isEmpty) return;
+
+    var batch = firestore.FirebaseFirestore.instance.batch();
+    var ops = 0;
+
+    Future<void> commitIfNeeded({bool force = false}) async {
+      if (ops == 0) return;
+      if (!force && ops < 400) return;
+      await batch.commit();
+      batch = firestore.FirebaseFirestore.instance.batch();
+      ops = 0;
+    }
+
+    for (final doc in snapshot.docs) {
+      if (nestedSubcollection != null) {
+        final nestedSnap =
+            await doc.reference.collection(nestedSubcollection).get();
+        for (final nested in nestedSnap.docs) {
+          batch.delete(nested.reference);
+          ops++;
+          await commitIfNeeded();
+        }
+      }
+      batch.delete(doc.reference);
+      ops++;
+      await commitIfNeeded();
+    }
+
+    await commitIfNeeded(force: true);
+  }
+
+  static Future<void> _moveStudentHomeworks({
+    required String branch,
+    required String fromSection,
+    required String toSection,
+    required String studentDocId,
+    required String studentName,
+  }) async {
+    final dbRef = realtimedatabase.FirebaseDatabase.instance.ref();
+    final sourceRef = dbRef
+        .child('homeworks')
+        .child('branches')
+        .child(branch)
+        .child('sections')
+        .child(fromSection)
+        .child('students')
+        .child(studentDocId)
+        .child(studentName);
+    final destRef = dbRef
+        .child('homeworks')
+        .child('branches')
+        .child(branch)
+        .child('sections')
+        .child(toSection)
+        .child('students')
+        .child(studentDocId)
+        .child(studentName);
+
+    final snapshot = await sourceRef.get();
+    if (!snapshot.exists) return;
+
+    await destRef.set(snapshot.value);
+    await sourceRef.remove();
+  }
+
   static Future<String?> editStudentDirect({
     required String branch,
     required String section,

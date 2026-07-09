@@ -1,7 +1,11 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import '../SQLITE.dart';
 import '../common_functions.dart';
 import '../static_classes.dart';
+import '../student_request_service.dart';
+import '../teacher_session_cache.dart';
 import '../widget/supervisor_topmenu.dart';
 import 'modify_password.dart';
 
@@ -43,13 +47,45 @@ class _SupDetailedSectionPageState extends State<SupDetailedSectionPage> {
   String searchQuery = '';
   String selectedMonth = getArabicMonths()[DateTime.now().month - 1]; // Current month in Arabic
   String selectedYear = DateTime.now().year.toString(); // Current year
+  bool _movingStudent = false;
+
+  bool get _canMoveStudents => widget.usertype == 'supervisor';
+
+  String get _branchName {
+    final fromWidget = widget.branch?.trim() ?? '';
+    if (fromWidget.isNotEmpty) return fromWidget;
+    return _supervisor.supervisorInfo['branchName']?.toString().trim() ??
+        globalcurrentuserbranch.trim();
+  }
+
+  List<String> get _destinationSections {
+    final sections = <String>{};
+    for (final teacher in _supervisor.teachersList) {
+      final section = teacher.teacherInfo['sectionName']?.toString().trim() ?? '';
+      if (section.isNotEmpty && section != widget.sectionName) {
+        sections.add(section);
+      }
+    }
+    final sorted = sections.toList()..sort();
+    return sorted;
+  }
+
+  String _teacherNameForSection(String sectionName) {
+    for (final teacher in _supervisor.teachersList) {
+      final section = teacher.teacherInfo['sectionName']?.toString().trim() ?? '';
+      if (section == sectionName) {
+        return teacher.teacherInfo['teacherName']?.toString().trim() ?? '';
+      }
+    }
+    return '';
+  }
 
   @override
   void initState() {
     super.initState();
     _supervisor = widget.supervisor;
     unawaited(_loadSectionRecap());
-   }
+  }
 
   Future<void> _loadSectionRecap() async {
     try {
@@ -78,6 +114,244 @@ class _SupDetailedSectionPageState extends State<SupDetailedSectionPage> {
     } finally {
       if (mounted) setState(() => _recapLoading = false);
     }
+  }
+
+  Future<void> _showMoveStudentDialog(Student student) async {
+    if (!_canMoveStudents || _movingStudent) return;
+
+    final destinations = _destinationSections;
+    if (destinations.isEmpty) {
+      showToast('لا توجد حلقات أخرى لنقل الطالب إليها');
+      return;
+    }
+
+    final studentId = student.studentInfo['studentID']?.toString().trim() ?? '';
+    final studentName =
+        student.studentInfo['studentName']?.toString().trim() ?? '';
+    if (studentId.isEmpty || studentName.isEmpty) {
+      showToast('بيانات الطالب غير مكتملة');
+      return;
+    }
+
+    String? selectedSection = destinations.first;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        return Directionality(
+          textDirection: TextDirection.rtl,
+          child: StatefulBuilder(
+            builder: (context, setDialogState) {
+              return AlertDialog(
+                title: const Text('نقل طالب'),
+                content: SizedBox(
+                  width: double.maxFinite,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        'نقل "$studentName" من "${widget.sectionName}" إلى:',
+                        softWrap: true,
+                      ),
+                      const SizedBox(height: 16),
+                      DropdownButtonFormField<String>(
+                        value: selectedSection,
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          labelText: 'الحلقة الجديدة',
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                        selectedItemBuilder: (context) {
+                          return destinations
+                              .map(
+                                (section) => Align(
+                                  alignment: AlignmentDirectional.centerStart,
+                                  child: Text(
+                                    section,
+                                    overflow: TextOverflow.ellipsis,
+                                    maxLines: 1,
+                                  ),
+                                ),
+                              )
+                              .toList();
+                        },
+                        items: destinations
+                            .map(
+                              (section) => DropdownMenuItem(
+                                value: section,
+                                child: Text(
+                                  section,
+                                  overflow: TextOverflow.ellipsis,
+                                  maxLines: 1,
+                                ),
+                              ),
+                            )
+                            .toList(),
+                        onChanged: (value) {
+                          if (value == null) return;
+                          setDialogState(() => selectedSection = value);
+                        },
+                      ),
+                      const SizedBox(height: 12),
+                      const Text(
+                        'سيتم نقل جميع بيانات الطالب (الحفظ، الغياب، الواجبات، الملخص).',
+                        style: TextStyle(fontSize: 13, color: Colors.black54),
+                        softWrap: true,
+                      ),
+                    ],
+                  ),
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(dialogContext, false),
+                    child: const Text('إلغاء'),
+                  ),
+                  ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF00796B),
+                      foregroundColor: Colors.white,
+                    ),
+                    onPressed: selectedSection == null
+                        ? null
+                        : () => Navigator.pop(dialogContext, true),
+                    child: const Text('نقل'),
+                  ),
+                ],
+              );
+            },
+          ),
+        );
+      },
+    );
+
+    if (confirmed != true || selectedSection == null || !mounted) return;
+    await _moveStudent(
+      student: student,
+      toSection: selectedSection!,
+    );
+  }
+
+  Future<void> _moveStudent({
+    required Student student,
+    required String toSection,
+  }) async {
+    final branch = _branchName;
+    final studentId = student.studentInfo['studentID']?.toString().trim() ?? '';
+    final studentName =
+        student.studentInfo['studentName']?.toString().trim() ?? '';
+    final destTeacherName = _teacherNameForSection(toSection);
+
+    if (branch.isEmpty) {
+      showToast('اسم الفرع غير محدد');
+      return;
+    }
+
+    setState(() => _movingStudent = true);
+    try {
+      final error = await StudentRequestService.moveStudentDirect(
+        branch: branch,
+        fromSection: widget.sectionName,
+        toSection: toSection,
+        studentDocId: studentId,
+        studentName: studentName,
+      );
+      if (error != null) {
+        showToast(error);
+        return;
+      }
+
+      if (!kIsWeb) {
+        await sqlDatabaseHelper.updateStudentSection(
+          studentID: studentId,
+          sectionName: toSection,
+          teacherName: destTeacherName,
+        );
+        await sqlDatabaseHelper.updatePendingGradeOpsSection(
+          studentID: studentId,
+          sectionName: toSection,
+        );
+      }
+
+      final updatedTeachers = _supervisor.teachersList.map((teacher) {
+        final section =
+            teacher.teacherInfo['sectionName']?.toString().trim() ?? '';
+        if (section == widget.sectionName) {
+          final remaining = teacher.studentsList
+              .where(
+                (s) => s.studentInfo['studentID']?.toString() != studentId,
+              )
+              .toList();
+          return Teacher(
+            teacherInfo: teacher.teacherInfo,
+            studentsNames: remaining
+                .map((s) => s.studentInfo['studentName']?.toString() ?? '')
+                .toList(),
+            studentsList: remaining,
+          );
+        }
+        if (section == toSection) {
+          final moved = Student(
+            studentInfo: {
+              ...student.studentInfo,
+              'sectionName': toSection,
+              'teacherName': destTeacherName.isNotEmpty
+                  ? destTeacherName
+                  : student.studentInfo['teacherName'],
+            },
+            studentParts: student.studentParts,
+            studentAttendances: student.studentAttendances,
+            studentHomeworks: student.studentHomeworks,
+            studentRecap: student.studentRecap,
+          );
+          final studentsList = [...teacher.studentsList, moved];
+          return Teacher(
+            teacherInfo: teacher.teacherInfo,
+            studentsNames: studentsList
+                .map((s) => s.studentInfo['studentName']?.toString() ?? '')
+                .toList(),
+            studentsList: studentsList,
+          );
+        }
+        return teacher;
+      }).toList();
+
+      _supervisor = Supervisor(
+        teachersList: updatedTeachers,
+        supervisorInfo: _supervisor.supervisorInfo,
+      );
+
+      SupervisorSessionCache.write(
+        branch,
+        widget.supervisorName,
+        {
+          'teachersList': updatedTeachers,
+          'supervisorInfo': _supervisor.supervisorInfo,
+        },
+      );
+      TeacherSessionCache.clearAll();
+
+      if (!mounted) return;
+      setState(() {});
+      showToast('تم نقل الطالب إلى "$toSection" بنجاح');
+    } catch (e) {
+      showToast('تعذّر نقل الطالب: $e');
+    } finally {
+      if (mounted) setState(() => _movingStudent = false);
+    }
+  }
+
+  Widget _buildMoveActionCell(Student student) {
+    return TableCell(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+        child: IconButton(
+          tooltip: 'نقل إلى حلقة أخرى',
+          icon: const Icon(Icons.swap_horiz, color: Color(0xFF00796B)),
+          onPressed: _movingStudent ? null : () => _showMoveStudentDialog(student),
+        ),
+      ),
+    );
   }
 
 @override
@@ -337,6 +611,7 @@ Widget build(BuildContext context) {
                   2: FixedColumnWidth(100), // Fixed width for the third column (الغياب)
                   3: FixedColumnWidth(70),  // Fixed width for the sixth column (العمر)
                   4: FixedColumnWidth(100),  // Fixed width for the sixth column (phone)
+                  if (_canMoveStudents) 5: const FixedColumnWidth(56),
                 },
                 children: [
                   // Table header row
@@ -350,6 +625,7 @@ Widget build(BuildContext context) {
                       buildTableHeader("الغياب"),
                       buildTableHeader("العمر"),
                       buildTableHeader("الهاتف"),
+                      if (_canMoveStudents) buildTableHeader("نقل"),
                     ],
                   ),
                   // Table data rows with search filter, sorting, and selected month/year applied
@@ -421,7 +697,7 @@ Widget build(BuildContext context) {
         ),
       ),
     ),
-
+                          if (_canMoveStudents) _buildMoveActionCell(student),
                         ],
                       );
                     }).toList();
@@ -461,7 +737,7 @@ Widget build(BuildContext context) {
                         3: FixedColumnWidth(100), // Fixed width for the third column (المراجعة)
                         4: FixedColumnWidth(80),  // Fixed width for the sixth column (العمر)
                         5: FixedColumnWidth(100),  // Fixed width for the sixth column (phone)
-
+                        if (_canMoveStudents) 6: const FixedColumnWidth(56),
                       },
                       children: [
                         // Table header row
@@ -476,7 +752,7 @@ Widget build(BuildContext context) {
                             buildTableHeader("المراجعة"),
                             buildTableHeader("العمر"),
                             buildTableHeader("الهاتف"),
-
+                            if (_canMoveStudents) buildTableHeader("نقل"),
                           ],
                         ),
                         // Table data rows with search filter, sorting, and selected month/year applied
@@ -568,7 +844,7 @@ Widget build(BuildContext context) {
         ),
       ),
     ),
-
+                                if (_canMoveStudents) _buildMoveActionCell(student),
                               ],
                             );
                           }).toList();
@@ -587,7 +863,7 @@ Widget build(BuildContext context) {
   ),
 ),
 
-          if (_recapLoading)
+          if (_recapLoading || _movingStudent)
             const Positioned.fill(
               child: ColoredBox(
                 color: Color(0x33000000),

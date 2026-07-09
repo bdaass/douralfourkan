@@ -1100,6 +1100,45 @@ Future<List<Map<String, dynamic>>> getSupervisorsByDirectorID(String directorID)
     );
   }
 
+  Future<void> updateStudentSection({
+    required String studentID,
+    required String sectionName,
+    required String teacherName,
+  }) async {
+    final db = await sqldatabase;
+    final id = studentID.trim();
+    final section = sectionName.trim();
+    final teacher = teacherName.trim();
+    if (id.isEmpty || section.isEmpty) return;
+
+    await db.update(
+      tableStudent,
+      {
+        'sectionName': section,
+        if (teacher.isNotEmpty) 'teacherName': teacher,
+      },
+      where: 'studentID = ?',
+      whereArgs: [id],
+    );
+  }
+
+  Future<void> updatePendingGradeOpsSection({
+    required String studentID,
+    required String sectionName,
+  }) async {
+    final db = await sqldatabase;
+    final id = studentID.trim();
+    final section = sectionName.trim();
+    if (id.isEmpty || section.isEmpty) return;
+
+    await db.update(
+      tablePendingGradeOps,
+      {'section': section},
+      where: 'studentID = ?',
+      whereArgs: [id],
+    );
+  }
+
   Future<void> deletePendingGradeOp({
     required String studentID,
     required String partID,

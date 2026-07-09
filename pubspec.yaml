@@ -4,7 +4,7 @@ publish_to: 'none'
 version: 3.0.2+1048
 
 environment:
-  sdk: ^3.5.4
+  sdk: ^3.7.0
 
 flutter_launcher_icons:
   android: true
@@ -42,8 +42,8 @@ dependencies:
   path: ^1.8.0
   path_provider: ^2.1.5
 
-  # UI & fonts
-  google_fonts: ^4.0.4
+  # UI & fonts (6.3.2+ required for current Flutter FontWeight changes)
+  google_fonts: ^6.3.2
 
   # Utilities
   connectivity_plus: ^4.0.0

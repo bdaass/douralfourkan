@@ -57,3 +57,6 @@ android/.gradle/
 ios/Pods/
 ios/.symlinks/
 macos/Pods/
+
+# Local Play Store bundles (do not commit)
+/release/

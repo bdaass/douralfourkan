@@ -19,7 +19,7 @@ class DashboardHuffazSection extends StatelessWidget {
     required this.huffaz,
     required this.branches,
     required this.isAdmin,
-    this.initiallyExpanded = true,
+    this.initiallyExpanded = false,
     required this.onAdd,
     required this.onEdit,
     required this.onDelete,

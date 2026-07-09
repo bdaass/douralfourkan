@@ -154,15 +154,17 @@ class _InstituteBody extends StatelessWidget {
             const SizedBox(height: 12),
             Text(about.instituteBody, style: textStyle, textAlign: TextAlign.justify),
             SizedBox(height: r.sp(24, desktop: 32)),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
+            Wrap(
+              alignment: WrapAlignment.center,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: r.sp(20, desktop: 32),
+              runSpacing: 16,
               children: [
                 Image.asset(
                   AppAssets.logo,
                   height: r.sp(110, desktop: 140),
                   fit: BoxFit.contain,
                 ),
-                SizedBox(width: r.sp(20, desktop: 32)),
                 Image.asset(
                   AppAssets.instituteLogo,
                   height: r.sp(110, desktop: 140),

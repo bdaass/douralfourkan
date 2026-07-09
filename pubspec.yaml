@@ -1,7 +1,7 @@
 name: flutterdour
 description: "دور الفرقان — إدارة الحفظ والتلاوة"
 publish_to: 'none'
-version: 3.0.1+4
+version: 3.0.2+1048
 
 environment:
   sdk: ^3.5.4

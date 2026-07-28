@@ -613,6 +613,7 @@ bool attendanceHasRecordsForDate(List<Student> students, DateTime date) {
 }
 
 /// Keep in-memory recap aligned with daily attendance after a teacher save.
+/// Preserves existing N/R grade totals for the month (do not wipe them).
 void patchStudentRecapFromAttendance(
   Student student,
   int year,
@@ -632,11 +633,14 @@ void patchStudentRecapFromAttendance(
     yearStr,
     () => <String, dynamic>{},
   ) as Map<String, dynamic>;
-  final value = _attendanceRecapMonthValue(present, absent);
+  final existing = recap[monthStr]?.toString() ?? recap[month.toString()]?.toString();
+  final value = mergeAttendanceIntoRecapMonth(existing, present, absent);
   if (value.isEmpty) {
     recap.remove(monthStr);
+    recap.remove(month.toString());
   } else {
     recap[monthStr] = value;
+    recap.remove(month.toString());
   }
 }
 
@@ -1957,11 +1961,72 @@ Map<String, Map<String, Map<String, double>>> getGroupedCounts(Map<String, dynam
 //ٍ end grade timeline
 
 // Attendance recap — derived from per-day attendance (one entry per day).
+// Month strings look like: "N-12.5,R-3,P-10,A-2". Attendance must only
+// replace P/A — never wipe N/R (supervisor/director stats depend on them).
+
 String _attendanceRecapMonthValue(int present, int absent) {
   final segments = <String>[];
   if (present > 0) segments.add('P-$present');
   if (absent > 0) segments.add('A-$absent');
   return segments.join(',');
+}
+
+/// Keep non-attendance segments (N/R/…) and replace P/A with fresh counts.
+String mergeAttendanceIntoRecapMonth(
+  String? existingMonthValue,
+  int present,
+  int absent,
+) {
+  final kept = <String>[];
+  if (existingMonthValue != null && existingMonthValue.isNotEmpty) {
+    for (final part in existingMonthValue.split(',')) {
+      if (part.isEmpty) continue;
+      final prefix = part.split('-').first;
+      if (prefix == 'P' || prefix == 'A') continue;
+      kept.add(part);
+    }
+  }
+  final attendancePart = _attendanceRecapMonthValue(present, absent);
+  if (attendancePart.isEmpty) return kept.join(',');
+  if (kept.isEmpty) return attendancePart;
+  return '${kept.join(',')},$attendancePart';
+}
+
+/// Replace N/R with page-derived totals; keep existing P/A (and other) segments.
+String mergeLevelsIntoRecapMonth(
+  String? existingMonthValue,
+  double nCount,
+  double rCount,
+) {
+  final kept = <String>[];
+  if (existingMonthValue != null && existingMonthValue.isNotEmpty) {
+    for (final part in existingMonthValue.split(',')) {
+      if (part.isEmpty) continue;
+      final prefix = part.split('-').first;
+      if (prefix == 'N' || prefix == 'R') continue;
+      kept.add(part);
+    }
+  }
+  if (nCount > 0) {
+    kept.insert(0, nCount == nCount.roundToDouble() ? 'N-${nCount.toInt()}' : 'N-$nCount');
+  }
+  if (rCount > 0) {
+    final rSeg =
+        rCount == rCount.roundToDouble() ? 'R-${rCount.toInt()}' : 'R-$rCount';
+    final nIndex = kept.indexWhere((s) => s.startsWith('N-'));
+    if (nIndex >= 0) {
+      kept.insert(nIndex + 1, rSeg);
+    } else {
+      kept.insert(0, rSeg);
+    }
+  }
+  return kept.join(',');
+}
+
+bool recapMonthMissingLevels(String? monthValue) {
+  if (monthValue == null || monthValue.isEmpty) return true;
+  return !RegExp(r'(^|,)N-').hasMatch(monthValue) &&
+      !RegExp(r'(^|,)R-').hasMatch(monthValue);
 }
 
 void _countAttendanceForMonth(
@@ -2013,6 +2078,7 @@ Future<void> syncAttendanceRecapForMonthFromMap({
   required int month,
 }) async {
   final monthString = month.toString().padLeft(2, '0');
+  final unpadded = month.toString();
   var present = 0;
   var absent = 0;
   _countAttendanceForMonth(attendanceYearMap, month, onCounted: (p, a) {
@@ -2020,15 +2086,37 @@ Future<void> syncAttendanceRecapForMonthFromMap({
     absent = a;
   });
 
-  final monthValue = _attendanceRecapMonthValue(present, absent);
+  String? existingMonthValue;
+  try {
+    final existingSnap = await recapDocRef.get();
+    if (existingSnap.exists) {
+      final data = existingSnap.data();
+      if (data is Map) {
+        existingMonthValue =
+            data[monthString]?.toString() ?? data[unpadded]?.toString();
+      }
+    }
+  } catch (e) {
+    debugPrint('Could not read existing recap before attendance merge: $e');
+  }
+
+  final monthValue =
+      mergeAttendanceIntoRecapMonth(existingMonthValue, present, absent);
   if (monthValue.isEmpty) {
     await recapDocRef.set(
-      {monthString: firestore.FieldValue.delete()},
+      {
+        monthString: firestore.FieldValue.delete(),
+        unpadded: firestore.FieldValue.delete(),
+      },
       firestore.SetOptions(merge: true),
     );
   } else {
     await recapDocRef.set(
-      {monthString: monthValue},
+      {
+        monthString: monthValue,
+        // Normalize away legacy unpadded keys ("7") once padded ("07") is set.
+        if (unpadded != monthString) unpadded: firestore.FieldValue.delete(),
+      },
       firestore.SetOptions(merge: true),
     );
   }
@@ -2038,6 +2126,19 @@ Future<void> syncAttendanceRecapForYear({
   required firestore.DocumentReference recapDocRef,
   required Map<String, dynamic> attendanceYearMap,
 }) async {
+  Map<String, dynamic> existingMonths = {};
+  try {
+    final existingSnap = await recapDocRef.get();
+    if (existingSnap.exists) {
+      final data = existingSnap.data();
+      if (data is Map) {
+        existingMonths = Map<String, dynamic>.from(data);
+      }
+    }
+  } catch (e) {
+    debugPrint('Could not read existing yearly recap before attendance merge: $e');
+  }
+
   final update = <String, dynamic>{};
 
   for (var month = 1; month <= 12; month++) {
@@ -2049,14 +2150,106 @@ Future<void> syncAttendanceRecapForYear({
     });
 
     final monthString = month.toString().padLeft(2, '0');
-    final monthValue = _attendanceRecapMonthValue(present, absent);
-    if (monthValue.isNotEmpty) {
+    final unpadded = month.toString();
+    final existing = existingMonths[monthString]?.toString() ??
+        existingMonths[unpadded]?.toString();
+    final monthValue = mergeAttendanceIntoRecapMonth(existing, present, absent);
+    if (monthValue.isEmpty) {
+      if (existingMonths.containsKey(monthString) ||
+          existingMonths.containsKey(unpadded)) {
+        update[monthString] = firestore.FieldValue.delete();
+        if (unpadded != monthString) {
+          update[unpadded] = firestore.FieldValue.delete();
+        }
+      }
+    } else {
       update[monthString] = monthValue;
+      if (unpadded != monthString && existingMonths.containsKey(unpadded)) {
+        update[unpadded] = firestore.FieldValue.delete();
+      }
     }
   }
 
   if (update.isEmpty) return;
   await recapDocRef.set(update, firestore.SetOptions(merge: true));
+}
+
+/// Repair wiped N/R on recap months from page studyHistory, keeping P/A.
+/// Only writes months that currently lack N/R but pages have grade counts.
+Future<Map<String, dynamic>> healRecapNrFromParts({
+  required String branch,
+  required String section,
+  required String studentID,
+  required Map<String, dynamic> partsData,
+  Map<String, dynamic>? inMemoryRecap,
+}) async {
+  final grouped = getGroupedCounts(partsData);
+  if (grouped.isEmpty) return inMemoryRecap ?? {};
+
+  final studentRef = firestore.FirebaseFirestore.instance
+      .collection('branches')
+      .doc(branch)
+      .collection('sections')
+      .doc(section)
+      .collection('students')
+      .doc(studentID);
+
+  final healed = inMemoryRecap == null
+      ? <String, dynamic>{}
+      : Map<String, dynamic>.from(inMemoryRecap);
+
+  for (final yearEntry in grouped.entries) {
+    final year = yearEntry.key;
+    final recapRef = studentRef.collection('recap').doc(year);
+    Map<String, dynamic> existingMonths = {};
+    try {
+      final snap = await recapRef.get();
+      if (snap.exists && snap.data() is Map) {
+        existingMonths = Map<String, dynamic>.from(snap.data() as Map);
+      }
+    } catch (e) {
+      debugPrint('healRecapNrFromParts read failed $studentID/$year: $e');
+      continue;
+    }
+
+    final update = <String, dynamic>{};
+    yearEntry.value.forEach((monthRaw, counts) {
+      final month = monthRaw.toString().padLeft(2, '0');
+      final unpadded = int.tryParse(month)?.toString() ?? monthRaw.toString();
+      final n = (counts['N'] ?? 0).toDouble();
+      final r = (counts['R'] ?? 0).toDouble();
+      if (n <= 0 && r <= 0) return;
+
+      final existing = existingMonths[month]?.toString() ??
+          existingMonths[unpadded]?.toString();
+      if (!recapMonthMissingLevels(existing)) return;
+
+      final merged = mergeLevelsIntoRecapMonth(existing, n, r);
+      if (merged.isEmpty) return;
+      update[month] = merged;
+      if (unpadded != month) {
+        update[unpadded] = firestore.FieldValue.delete();
+      }
+    });
+
+    if (update.isEmpty) continue;
+    try {
+      await recapRef.set(update, firestore.SetOptions(merge: true));
+      final yearMap = healed.putIfAbsent(year, () => <String, dynamic>{})
+          as Map<String, dynamic>;
+      update.forEach((key, value) {
+        if (value is firestore.FieldValue) {
+          yearMap.remove(key);
+        } else {
+          yearMap[key] = value;
+        }
+      });
+    } catch (e) {
+      debugPrint('healRecapNrFromParts write failed $studentID/$year: $e');
+    }
+  }
+
+  return healed;
 }
 
 Future<void> updateAttendanceRecap(

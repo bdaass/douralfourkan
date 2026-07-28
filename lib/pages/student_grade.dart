@@ -739,6 +739,26 @@ class _GradesPageState extends State<GradesPage> {
             studentID: studentId,
             sqlDatabaseHelper: sqlDatabaseHelper,
           );
+          // Repair months where attendance sync wiped N/R from recap.
+          try {
+            final existingRecap =
+                studentInformation['studentRecap'] is Map
+                    ? Map<String, dynamic>.from(
+                        studentInformation['studentRecap'] as Map,
+                      )
+                    : <String, dynamic>{};
+            studentInformation['studentRecap'] = await healRecapNrFromParts(
+              branch: widget.branch,
+              section: section,
+              studentID: studentId,
+              partsData: Map<String, dynamic>.from(
+                studentInformation['studentParts'] ?? {},
+              ),
+              inMemoryRecap: existingRecap,
+            );
+          } catch (e) {
+            debugPrint('healRecapNrFromParts skipped: $e');
+          }
         }
         if (!mounted || loadId != _studentDataLoadId) return;
       }

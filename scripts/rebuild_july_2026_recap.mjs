@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 /**
- * Rebuild July 2026 monthly recap (N/R) from pages for ALL branches/sections.
+ * Rebuild July 2026 monthly recap for ALL branches/sections.
  *
  * - READ ONLY on parts/pages/attendance
- * - WRITE ONLY recap/{2026} field "07" (merge), preserving existing P/A
- * - Does not touch pages data
+ * - WRITE ONLY recap/{2026} field "07" (merge)
+ * - N/R from pages studyHistory (same rules as app getGroupedCounts)
+ * - P/A from teacher daily attendance/{2026} day keys (e.g. "4-7")
+ * - Does not touch pages or attendance data
  *
  * Usage:
  *   node scripts/rebuild_july_2026_recap.mjs --dry-run
@@ -252,14 +254,35 @@ function formatLevel(prefix, value) {
   return `${prefix}-${rounded}`;
 }
 
-function buildJulyRecap(existingMonthValue, n, r) {
+/** Build month string from pages (N/R) + daily attendance (P/A). */
+function buildJulyRecapFromSources(n, r, present, absent) {
   const segments = [];
   const nSeg = formatLevel('N', n);
   const rSeg = formatLevel('R', r);
   if (nSeg) segments.push(nSeg);
   if (rSeg) segments.push(rSeg);
-  segments.push(...keepAttendanceSegments(existingMonthValue));
+  if (present > 0) segments.push(`P-${present}`);
+  if (absent > 0) segments.push(`A-${absent}`);
   return segments.join(',');
+}
+
+/** Count P/A for MONTH from attendance/{YEAR} day-month keys like "4-7". */
+function countAttendanceForJuly(attendanceYearMap) {
+  let present = 0;
+  let absent = 0;
+  if (!attendanceYearMap || typeof attendanceYearMap !== 'object') {
+    return { present, absent };
+  }
+  for (const [dayMonthKey, value] of Object.entries(attendanceYearMap)) {
+    const parts = String(dayMonthKey).split('-');
+    if (parts.length !== 2) continue;
+    const recordMonth = Number(parts[1]);
+    if (recordMonth !== Number(MONTH)) continue;
+    const isPresent = value === true || String(value).toLowerCase() === 'true';
+    if (isPresent) present++;
+    else absent++;
+  }
+  return { present, absent };
 }
 
 async function signInDirector() {
@@ -312,7 +335,8 @@ async function loadStudentPartsPages(branch, section, studentId) {
 
 async function main() {
   console.log(`Mode: ${dryRun ? 'DRY-RUN (no writes)' : 'APPLY (write recap only)'}`);
-  console.log(`Target: recap/${YEAR} field ${MONTH} from pages counting`);
+  console.log(`Target: recap/${YEAR} field ${MONTH}`);
+  console.log('Sources: pages → N/R, attendance/{year} → P/A (teacher daily records)');
 
   const idToken = dryRun ? null : await signInDirector();
   if (!dryRun) console.log('Authenticated as director for writes');
@@ -323,6 +347,7 @@ async function main() {
   const stats = {
     students: 0,
     withJulyPages: 0,
+    withJulyAttendance: 0,
     changed: 0,
     unchanged: 0,
     cleared: 0,
@@ -352,6 +377,15 @@ async function main() {
           const { n, r } = countJulyFromParts(partsPages);
           if (n > 0 || r > 0) stats.withJulyPages++;
 
+          const attendancePath =
+            `branches/${branch}/sections/${section}/students/${studentId}/attendance/${YEAR}`;
+          const attendanceDoc = await getDoc(attendancePath);
+          const attendanceMap = attendanceDoc ? docFields(attendanceDoc) : {};
+          const { present, absent } = countAttendanceForJuly(attendanceMap);
+          if (present > 0 || absent > 0) {
+            stats.withJulyAttendance = (stats.withJulyAttendance || 0) + 1;
+          }
+
           const recapPath = `branches/${branch}/sections/${section}/students/${studentId}/recap/${YEAR}`;
           const recapDoc = await getDoc(recapPath);
           const existing = recapDoc ? docFields(recapDoc) : {};
@@ -362,7 +396,8 @@ async function main() {
                 ? String(existing['7'])
                 : '';
 
-          const nextJuly = buildJulyRecap(existingJuly, n, r);
+          // Source of truth: pages → N/R, teacher daily attendance → P/A
+          const nextJuly = buildJulyRecapFromSources(n, r, present, absent);
           const changed = nextJuly !== existingJuly;
 
           if (!changed) {
@@ -382,6 +417,8 @@ async function main() {
               after: nextJuly || '(delete)',
               n,
               r,
+              present,
+              absent,
             });
           }
 
@@ -441,7 +478,7 @@ async function main() {
   console.log('\nSample changes:');
   for (const s of samples) {
     console.log(
-      `- [${s.branch} / ${s.section}] ${s.student}: N=${s.n} R=${s.r}\n    before: ${s.before}\n    after:  ${s.after}`,
+      `- [${s.branch} / ${s.section}] ${s.student}: N=${s.n} R=${s.r} P=${s.present} A=${s.absent}\n    before: ${s.before}\n    after:  ${s.after}`,
     );
   }
   if (dryRun) {

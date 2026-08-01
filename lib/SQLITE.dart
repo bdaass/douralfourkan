@@ -261,7 +261,6 @@ Future<int> deleteSection(String sectionName) async {
   final name = sectionName.trim();
   if (name.isEmpty) return 0;
   try {
-    // Students (and related rows) cascade via FK when enabled.
     await db.delete(
       tableStudent,
       where: 'sectionName = ?',

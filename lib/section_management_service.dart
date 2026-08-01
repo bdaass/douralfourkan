@@ -3,6 +3,7 @@ import 'package:firebase_database/firebase_database.dart' as realtimedatabase;
 import 'package:flutter/foundation.dart';
 
 import 'SQLITE.dart';
+import 'student_archive_service.dart';
 
 class SectionCreateResult {
   final String? error;
@@ -116,11 +117,13 @@ class SectionManagementService {
     );
   }
 
-  /// Deletes a section only when it has no students.
-  /// Removes teachers under the section, then the section document.
+  /// Deletes a section after archiving all of its students (memorization history
+  /// kept under `branches/{branch}/archived_students`).
   static Future<String?> deleteSection({
     required String branch,
     required String sectionName,
+    String? teacherName,
+    String? removedByName,
   }) async {
     final normalizedBranch = branch.trim();
     final section = sectionName.trim();
@@ -137,9 +140,21 @@ class SectionManagementService {
     final sectionSnap = await sectionRef.get();
     if (!sectionSnap.exists) return 'الحلقة غير موجودة';
 
-    final studentsSnap = await sectionRef.collection('students').limit(1).get();
-    if (studentsSnap.docs.isNotEmpty) {
-      return 'لا يمكن حذف الحلقة لأنها تحتوي على طلاب. انقل الطلاب أولاً.';
+    final resolvedTeacher = teacherName?.trim().isNotEmpty == true
+        ? teacherName!.trim()
+        : sectionSnap.data()?['teacherName']?.toString().trim() ?? '';
+
+    try {
+      await StudentArchiveService.archiveAllStudentsInSection(
+        branch: normalizedBranch,
+        section: section,
+        teacherName: resolvedTeacher,
+        removedByRole: 'supervisor',
+        removedByName: removedByName,
+        reason: 'section_delete',
+      );
+    } catch (e) {
+      return 'تعذّر أرشفة طلاب الحلقة: $e';
     }
 
     final teachersSnap = await sectionRef.collection('teachers').get();
@@ -167,6 +182,17 @@ class SectionManagementService {
     try {
       await realtimedatabase.FirebaseDatabase.instance
           .ref()
+          .child('branches')
+          .child(normalizedBranch)
+          .child('sections')
+          .child(section)
+          .remove();
+    } catch (_) {}
+
+    try {
+      await realtimedatabase.FirebaseDatabase.instance
+          .ref()
+          .child('homeworks')
           .child('branches')
           .child(normalizedBranch)
           .child('sections')

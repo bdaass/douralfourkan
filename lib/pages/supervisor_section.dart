@@ -168,34 +168,19 @@ class _SupSectionsPageState extends State<SupSectionsPage> {
         teacher.teacherInfo['teacherName']?.toString().trim() ?? '';
     if (sectionName.isEmpty) return;
 
-    final studentCount = teacher.studentsList.length;
-    if (studentCount > 0) {
-      await showDialog<void>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: const Text('تعذّر الحذف'),
-          content: Text(
-            'الحلقة "$sectionName" تحتوي على $studentCount طالباً.\n'
-            'انقل الطلاب إلى حلقة أخرى ثم أعد المحاولة.',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('حسناً'),
-            ),
-          ],
-        ),
-      );
-      return;
-    }
+    final studentCount = teacherStudentCountForGender(teacher, 'all');
 
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('حذف الحلقة'),
         content: Text(
-          'هل تريد حذف الحلقة "$sectionName" والمعلم "$teacherName"؟\n'
-          'لا يمكن التراجع عن هذا الإجراء.',
+          studentCount > 0
+              ? 'هل تريد حذف الحلقة "$sectionName" والمعلم "$teacherName"؟\n\n'
+                  'سيتم أرشفة $studentCount طالباً مع سجل الحفظ، ثم حذف الحلقة.\n'
+                  'يمكن التعرف على الطلاب لاحقاً من الأرشيف.'
+              : 'هل تريد حذف الحلقة "$sectionName" والمعلم "$teacherName"؟\n'
+                  'لا يمكن التراجع عن هذا الإجراء.',
         ),
         actions: [
           TextButton(
@@ -205,7 +190,7 @@ class _SupSectionsPageState extends State<SupSectionsPage> {
           TextButton(
             onPressed: () => Navigator.pop(context, true),
             style: TextButton.styleFrom(foregroundColor: Colors.red),
-            child: const Text('حذف'),
+            child: const Text('حذف وأرشفة'),
           ),
         ],
       ),
@@ -224,6 +209,8 @@ class _SupSectionsPageState extends State<SupSectionsPage> {
       final error = await SectionManagementService.deleteSection(
         branch: widget.branch,
         sectionName: sectionName,
+        teacherName: teacherName,
+        removedByName: widget.supervisorName,
       );
       if (error != null) {
         showToast(error);
@@ -239,7 +226,11 @@ class _SupSectionsPageState extends State<SupSectionsPage> {
       });
       _persistTeachers();
       _applyFilter();
-      showToast('تم حذف الحلقة بنجاح');
+      showToast(
+        studentCount > 0
+            ? 'تم أرشفة الطلاب وحذف الحلقة بنجاح'
+            : 'تم حذف الحلقة بنجاح',
+      );
     } catch (e) {
       showToast('حدث خطأ: $e');
     } finally {

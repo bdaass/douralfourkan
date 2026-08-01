@@ -4,6 +4,8 @@ import 'package:cloud_firestore/cloud_firestore.dart' as firestore;
 import 'package:firebase_database/firebase_database.dart' as realtimedatabase;
 import 'package:flutter/material.dart' show Color, IconData, Icons;
 
+import 'student_archive_service.dart';
+
 class StudentRequestService {
   static bool _isValidPathSegment(String value) => value.trim().isNotEmpty;
 
@@ -505,68 +507,65 @@ class StudentRequestService {
     required String section,
     required String studentName,
     String? studentDocId,
+    String? teacherName,
+    String removedByRole = 'staff',
+    String? removedByName,
+    String reason = 'student_remove',
+    String? requestId,
   }) async {
-    final dbRef = realtimedatabase.FirebaseDatabase.instance.ref();
+    final normalizedBranch = branch.trim();
+    final normalizedSection = section.trim();
+    final name = studentName.trim();
 
-    if (studentDocId != null && studentDocId.isNotEmpty) {
-      final doc = await firestore.FirebaseFirestore.instance
-          .collection('branches')
-          .doc(branch)
-          .collection('sections')
-          .doc(section)
-          .collection('students')
-          .doc(studentDocId)
-          .get();
-      if (!doc.exists) return 'لم يتم العثور على الطالب "$studentName".';
-      final studentData = doc.data() as Map<String, dynamic>;
-      await dbRef
-          .child('branches')
-          .child(branch)
-          .child('sections')
-          .child(section)
-          .child('students')
-          .child(doc.id)
-          .set({
-        'name': studentData['name'],
-        'phone': studentData['phone'],
-        'gender': studentData['gender'],
-        'password': studentData['password'],
-        'birthday': studentData['birthday'],
-      });
-      await doc.reference.delete();
-      return null;
+    if (!_isValidPathSegment(normalizedBranch)) return 'اسم الفرع مطلوب';
+    if (!_isValidPathSegment(normalizedSection)) return 'اسم الحلقة مطلوب';
+    if (name.isEmpty) return 'اسم الطالب مطلوب';
+
+    final studentsRef = firestore.FirebaseFirestore.instance
+        .collection('branches')
+        .doc(normalizedBranch)
+        .collection('sections')
+        .doc(normalizedSection)
+        .collection('students');
+
+    Future<String?> archiveOne(
+      firestore.DocumentSnapshot<Map<String, dynamic>> doc,
+    ) async {
+      try {
+        await StudentArchiveService.archiveAndDeleteStudent(
+          branch: normalizedBranch,
+          section: normalizedSection,
+          studentRef: doc.reference,
+          studentData: doc.data() ?? {},
+          teacherName: teacherName,
+          removedByRole: removedByRole,
+          removedByName: removedByName,
+          reason: reason,
+          requestId: requestId,
+        );
+        return null;
+      } catch (e) {
+        return 'تعذّر أرشفة/حذف الطالب: $e';
+      }
     }
 
-    final snapshot = await firestore.FirebaseFirestore.instance
-        .collection('branches')
-        .doc(branch)
-        .collection('sections')
-        .doc(section)
-        .collection('students')
-        .where('name', isEqualTo: studentName)
-        .get();
+    final id = studentDocId?.trim() ?? '';
+    if (id.isNotEmpty) {
+      final doc = await studentsRef.doc(id).get();
+      if (!doc.exists) return 'لم يتم العثور على الطالب "$name".';
+      return archiveOne(doc);
+    }
+
+    final snapshot =
+        await studentsRef.where('name', isEqualTo: name).get();
 
     if (snapshot.docs.isEmpty) {
-      return 'لم يتم العثور على الطالب "$studentName".';
+      return 'لم يتم العثور على الطالب "$name".';
     }
 
     for (final studentDoc in snapshot.docs) {
-      final studentData = studentDoc.data();
-      await dbRef
-          .child('branches')
-          .child(branch)
-          .child('sections')
-          .child(section)
-          .child('students')
-          .child(studentDoc.id)
-          .set({
-        'name': studentData['name'],
-        'phone': studentData['phone'],
-        'gender': studentData['gender'],
-        'password': studentData['password'],
-        'birthday': studentData['birthday'],
-      });
-      await studentDoc.reference.delete();
+      final error = await archiveOne(studentDoc);
+      if (error != null) return error;
     }
     return null;
   }
@@ -915,6 +914,11 @@ class StudentRequestService {
         section: section,
         studentName: studentName,
         studentDocId: data['studentDocId']?.toString(),
+        teacherName: data['teacherName']?.toString(),
+        removedByRole: 'supervisor',
+        removedByName: supervisorName,
+        reason: 'remove_request',
+        requestId: requestId,
       );
       if (error != null) throw Exception(error);
     } else if (requestType == 'edit') {

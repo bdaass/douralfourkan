@@ -163,7 +163,9 @@ class _BranchDetailPageState extends State<BranchDetailPage> {
   }
 
   Future<void> _selectBirthday() async {
-    DateTime initial = DateTime.now();
+    final firstDate = DateTime(1900);
+    final lastDate = DateTime.now();
+    DateTime initial = lastDate;
     final current = _birthdayCtrl.text.trim();
     if (current.isNotEmpty) {
       final parts = current.split('-');
@@ -176,12 +178,14 @@ class _BranchDetailPageState extends State<BranchDetailPage> {
         }
       }
     }
+    if (initial.isBefore(firstDate)) initial = firstDate;
+    if (initial.isAfter(lastDate)) initial = lastDate;
 
     final picked = await showDatePicker(
       context: context,
       initialDate: initial,
-      firstDate: DateTime(1990),
-      lastDate: DateTime.now(),
+      firstDate: firstDate,
+      lastDate: lastDate,
       locale: const Locale('ar'),
     );
     if (picked == null || !mounted) return;

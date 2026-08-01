@@ -1,8 +1,10 @@
 
 import 'package:flutter/material.dart';
+import 'package:connectivity_plus/connectivity_plus.dart';
 // import 'dart:developer';
 import '../static_classes.dart';
 import '../common_functions.dart';
+import '../password_reset_service.dart';
 import 'supervisor_detailedsection.dart';
 import 'modify_password.dart';
 import '../widget/supervisor_topmenu.dart';
@@ -31,6 +33,7 @@ class _SupSectionsPageState extends State<SupSectionsPage> {
   String selectedGender = 'all';
   List<Teacher> filteredTeachers = [];
   ScrollController _scrollController = ScrollController();
+  bool _busy = false;
 
   @override
   void initState() {
@@ -38,6 +41,61 @@ class _SupSectionsPageState extends State<SupSectionsPage> {
         filteredTeachers = widget.supervisor.teachersList; 
         //log("${ widget.supervisor.teachersList[0].teacherInfo}");
    }
+
+  Future<void> _initTeacherPassword(Teacher teacher) async {
+    final sectionName =
+        teacher.teacherInfo['sectionName']?.toString().trim() ?? '';
+    final teacherName =
+        teacher.teacherInfo['teacherName']?.toString().trim() ?? '';
+    if (sectionName.isEmpty || teacherName.isEmpty) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('تهيئة كلمة المرور'),
+        content: Text(
+          'هل تريد تهيئة كلمة مرور المعلم "$teacherName" لتكون نفس اسم المستخدم؟',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('إلغاء'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('تهيئة'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true) return;
+
+    final connectivity = await Connectivity().checkConnectivity();
+    if (connectivity == ConnectivityResult.none) {
+      showToast('يتطلب الاتصال بالإنترنت لتهيئة كلمة المرور');
+      return;
+    }
+
+    setState(() => _busy = true);
+    try {
+      final error = await PasswordResetService.resetTeacherPasswordToUsername(
+        branch: widget.branch,
+        section: sectionName,
+        teacherName: teacherName,
+        teacherDocId: teacher.teacherInfo['teacherID']?.toString(),
+      );
+      if (error != null) {
+        showToast(error);
+        return;
+      }
+      showToast('تمت تهيئة كلمة مرور المعلم إلى اسمه');
+    } catch (e) {
+      showToast('حدث خطأ: $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
 
   @override
   void dispose() {
@@ -282,6 +340,16 @@ Positioned(
                                           ],
                                         ),
                                       ],
+                                    ),
+                                  ),
+                                  IconButton(
+                                    tooltip: 'تهيئة كلمة مرور المعلم',
+                                    onPressed: _busy
+                                        ? null
+                                        : () => _initTeacherPassword(teacher),
+                                    icon: const Icon(
+                                      Icons.lock_reset,
+                                      color: Color(0xFF00796B),
                                     ),
                                   ),
                                 ],

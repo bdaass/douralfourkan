@@ -111,6 +111,11 @@ service cloud.firestore {
       allow write: if isDashboardManager();
     }
 
+    match /dashboard_stats/{docId} {
+      allow read: if true;
+      allow write: if isDashboardManager();
+    }
+
     match /dashboard_registrations/{docId} {
       allow read: if true;
       allow create: if true;

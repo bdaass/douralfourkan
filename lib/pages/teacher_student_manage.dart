@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 
 import '../common_functions.dart';
+import '../password_reset_service.dart';
 import '../static_classes.dart';
 import '../student_request_service.dart';
 import '../web.dart';
@@ -70,6 +71,54 @@ class _TeacherStudentManagePageState extends State<TeacherStudentManagePage> {
       }
     }
     return null;
+  }
+
+  Future<void> _initStudentPassword(Student student) async {
+    final info = student.studentInfo;
+    final studentName = info['studentName']?.toString().trim() ?? '';
+    if (studentName.isEmpty) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('تهيئة كلمة المرور'),
+        content: Text(
+          'هل تريد تهيئة كلمة مرور الطالب "$studentName" لتكون نفس اسم المستخدم؟',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('إلغاء'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('تهيئة'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true) return;
+
+    final connectivity = await Connectivity().checkConnectivity();
+    if (connectivity == ConnectivityResult.none) {
+      showToast('يتطلب الاتصال بالإنترنت لتهيئة كلمة المرور');
+      return;
+    }
+
+    final error = await PasswordResetService.resetStudentPasswordToUsername(
+      branch: widget.branch,
+      section: widget.section,
+      studentName: studentName,
+      studentDocId: info['studentID']?.toString(),
+    );
+
+    if (error != null) {
+      showToast(error);
+      return;
+    }
+
+    showToast('تمت تهيئة كلمة مرور الطالب إلى اسمه');
   }
 
   Future<void> _requestRemove(String studentName) async {
@@ -184,6 +233,13 @@ class _TeacherStudentManagePageState extends State<TeacherStudentManagePage> {
                           trailing: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
+                              IconButton(
+                                icon: const Icon(Icons.lock_reset, color: Color(0xFF00796B)),
+                                tooltip: 'تهيئة كلمة المرور',
+                                onPressed: student == null
+                                    ? null
+                                    : () => _initStudentPassword(student),
+                              ),
                               IconButton(
                                 icon: const Icon(Icons.edit, color: Color(0xFF2196F3)),
                                 tooltip: 'طلب تعديل',

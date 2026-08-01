@@ -794,7 +794,7 @@ class _TeacherPageState extends State<TeacherPage> {
   }
 
   Widget _buildUnifiedContent() {
-    final names = studentsNames.toSet().toList();
+    final names = studentsNames.toSet().toList()..sort();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,

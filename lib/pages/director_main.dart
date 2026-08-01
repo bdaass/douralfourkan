@@ -21,6 +21,7 @@ import '../widget/role_home_widgets.dart';
 import 'messages_page.dart';
 import 'director_branch_requests.dart';
 import '../notification_service.dart';
+import '../recap_rebuild_service.dart';
 
 class DirectorPage extends StatefulWidget {
   final String directorName;
@@ -47,6 +48,7 @@ class _DirectorPageState extends State<DirectorPage> {
 
   bool _isLoading = false;
   bool _isRecapSyncing = false;
+  bool _isRecapRebuilding = false;
   Future<void>? _activeRecapSync;
   Future<void>? _activeServerSync;
 
@@ -330,7 +332,7 @@ class _DirectorPageState extends State<DirectorPage> {
     }
   }
 
-  bool get _recapStatsBusy => _isRecapSyncing;
+  bool get _recapStatsBusy => _isRecapSyncing || _isRecapRebuilding;
 
   Future<void> _openRecapDependentPage(
     Widget Function(Director director) pageBuilder, {
@@ -370,6 +372,201 @@ class _DirectorPageState extends State<DirectorPage> {
     _reloadFromCache();
     if (refreshRosterOnReturn) {
       unawaited(_backgroundLightSync());
+    }
+  }
+
+  Future<void> _showRecapRebuildDialog() async {
+    if (_isRecapRebuilding) return;
+
+    final years = getYears();
+    final months = getArabicMonths();
+    var selectedYear = DateTime.now().year.toString();
+    if (!years.contains(selectedYear)) {
+      selectedYear = years.first;
+    }
+    var selectedMonth = months[DateTime.now().month - 1];
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            return AlertDialog(
+              title: const Text('تحديث الملخص من الصفحات'),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text(
+                    'يعيد حساب ملخص الحفظ/المراجعة لهذا الشهر من بيانات الصفحات، '
+                    'ويحدّث الحضور/الغياب من سجلات الأساتذة.\n'
+                    'لن يتم تعديل الصفحات نفسها.',
+                  ),
+                  const SizedBox(height: 16),
+                  DropdownButtonFormField<String>(
+                    value: selectedYear,
+                    decoration: const InputDecoration(labelText: 'السنة'),
+                    items: years
+                        .map(
+                          (y) => DropdownMenuItem(value: y, child: Text(y)),
+                        )
+                        .toList(),
+                    onChanged: (v) {
+                      if (v == null) return;
+                      setDialogState(() => selectedYear = v);
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    value: selectedMonth,
+                    decoration: const InputDecoration(labelText: 'الشهر'),
+                    items: months
+                        .map(
+                          (m) => DropdownMenuItem(value: m, child: Text(m)),
+                        )
+                        .toList(),
+                    onChanged: (v) {
+                      if (v == null) return;
+                      setDialogState(() => selectedMonth = v);
+                    },
+                  ),
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogContext, false),
+                  child: const Text('إلغاء'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(dialogContext, true),
+                  child: const Text('بدء التحديث'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+
+    if (confirmed != true || !mounted) return;
+
+    final year = int.tryParse(selectedYear);
+    final month = months.indexOf(selectedMonth) + 1;
+    if (year == null || month < 1) {
+      showToast('شهر/سنة غير صالحين');
+      return;
+    }
+
+    await _runRecapRebuild(year: year, month: month, monthLabel: selectedMonth);
+  }
+
+  Future<void> _runRecapRebuild({
+    required int year,
+    required int month,
+    required String monthLabel,
+  }) async {
+    var cancelled = false;
+    final progressNotifier = ValueNotifier<RecapRebuildProgress>(
+      RecapRebuildProgress(currentLabel: 'جاري التحضير...'),
+    );
+
+    setState(() => _isRecapRebuilding = true);
+
+    final dialogFuture = showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) {
+        return PopScope(
+          canPop: false,
+          child: AlertDialog(
+            title: Text('تحديث ملخص $monthLabel $year'),
+            content: ValueListenableBuilder<RecapRebuildProgress>(
+              valueListenable: progressNotifier,
+              builder: (context, progress, _) {
+                return Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (!progress.done)
+                      const Padding(
+                        padding: EdgeInsets.only(bottom: 12),
+                        child: LinearProgressIndicator(),
+                      ),
+                    Text(
+                      'الطلاب: ${progress.students}\n'
+                      'تم التحديث: ${progress.updated}\n'
+                      'بدون تغيير: ${progress.unchanged}\n'
+                      'أخطاء: ${progress.errors}',
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      progress.currentLabel,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
+                );
+              },
+            ),
+            actions: [
+              ValueListenableBuilder<RecapRebuildProgress>(
+                valueListenable: progressNotifier,
+                builder: (context, progress, _) {
+                  if (progress.done) {
+                    return FilledButton(
+                      onPressed: () => Navigator.pop(dialogContext),
+                      child: const Text('إغلاق'),
+                    );
+                  }
+                  return TextButton(
+                    onPressed: () {
+                      cancelled = true;
+                    },
+                    child: const Text('إيقاف'),
+                  );
+                },
+              ),
+            ],
+          ),
+        );
+      },
+    );
+
+    try {
+      final result = await rebuildAllRecapsForMonth(
+        year: year,
+        month: month,
+        isCancelled: () => cancelled,
+        onProgress: (p) {
+          progressNotifier.value = p;
+        },
+      );
+
+      if (!mounted) return;
+
+      // Refresh in-memory/SQLite recap so director screens match Firestore.
+      _recapReadyInSession = false;
+      unawaited(_ensureRecapSynced(force: true));
+
+      showToast(
+        cancelled
+            ? 'تم إيقاف التحديث بعد ${result.updated} طالب'
+            : 'تم تحديث الملخص: ${result.updated} طالب'
+                '${result.errors > 0 ? ' (أخطاء: ${result.errors})' : ''}',
+      );
+    } catch (e) {
+      debugPrint('Recap rebuild failed: $e');
+      if (mounted) showToast('فشل تحديث الملخص');
+      if (mounted && Navigator.canPop(context)) {
+        Navigator.pop(context);
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isRecapRebuilding = false);
+      }
+      await dialogFuture;
+      progressNotifier.dispose();
     }
   }
 
@@ -637,6 +834,14 @@ class _DirectorPageState extends State<DirectorPage> {
                                         userName: directorName,
                                         branch: 'all',
                                       ),
+                                    ),
+                                    RoleActionTile(
+                                      icon: Icons.auto_fix_high_rounded,
+                                      label: 'تحديث الملخص',
+                                      color: const Color(0xFF00897B),
+                                      enabled: !_isRecapRebuilding,
+                                      showBusy: _isRecapRebuilding,
+                                      onTap: _showRecapRebuildDialog,
                                     ),
                                   ],
                                 );

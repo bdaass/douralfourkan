@@ -388,6 +388,9 @@ class _SupervisorPendingRequestsPageState
               _detailRow('الحلقة', request.section!),
             if (request.teacherName != null)
               _detailRow('معلم الحلقة', request.teacherName!),
+            if (request.teacherPhone != null &&
+                request.teacherPhone!.trim().isNotEmpty)
+              _detailRow('هاتف المعلم', request.teacherPhone!),
             if (request.details != null && request.details!.isNotEmpty)
               _detailRow('ملاحظات', request.details!),
             const SizedBox(height: 16),

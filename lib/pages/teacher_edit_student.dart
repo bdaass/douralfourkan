@@ -66,7 +66,9 @@ class _TeacherEditStudentPageState extends State<TeacherEditStudentPage> {
   }
 
   Future<void> _selectBirthday() async {
-    DateTime initialDate = DateTime.now();
+    final firstDate = DateTime(1900);
+    final lastDate = DateTime.now();
+    DateTime initialDate = lastDate;
     final parts = _birthdayController.text.split('-');
     if (parts.length == 3) {
       final year = int.tryParse(parts[0]);
@@ -76,12 +78,14 @@ class _TeacherEditStudentPageState extends State<TeacherEditStudentPage> {
         initialDate = DateTime(year, month, day);
       }
     }
+    if (initialDate.isBefore(firstDate)) initialDate = firstDate;
+    if (initialDate.isAfter(lastDate)) initialDate = lastDate;
 
     final picked = await showDatePicker(
       context: context,
       initialDate: initialDate,
-      firstDate: DateTime(1990),
-      lastDate: DateTime.now(),
+      firstDate: firstDate,
+      lastDate: lastDate,
       locale: const Locale('ar'),
     );
     if (picked != null) {

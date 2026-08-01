@@ -28,7 +28,8 @@ class DirTOPPage extends StatefulWidget {
 
 class _DirTOPPageState extends State<DirTOPPage> {
   final List<String> branchNames = [];
-  String? selectedBranch = 'All';
+  /// Branches included in the toplist. Empty means no branch selected.
+  late Set<String> selectedBranches;
 
   final TextEditingController _searchController = TextEditingController();
   String searchQuery = '';
@@ -45,6 +46,9 @@ class _DirTOPPageState extends State<DirTOPPage> {
         branchNames.add(branchName);
       }
     }
+    branchNames.sort();
+    // Default: all branches selected.
+    selectedBranches = branchNames.toSet();
   }
 
   @override
@@ -60,6 +64,189 @@ class _DirTOPPageState extends State<DirTOPPage> {
     if (selectedMonth == 'كل الأشهر') return selectedYear;
     if (selectedYear == 'كل السنوات') return selectedMonth;
     return '$selectedMonth $selectedYear';
+  }
+
+  bool get _allBranchesSelected =>
+      branchNames.isNotEmpty && selectedBranches.length == branchNames.length;
+
+  String get _branchHeroSubtitle {
+    if (branchNames.isEmpty || _allBranchesSelected) {
+      return 'أفضل الطلاب على مستوى جميع الفروع';
+    }
+    if (selectedBranches.isEmpty) {
+      return 'لم يتم تحديد أي فرع';
+    }
+    if (selectedBranches.length == 1) {
+      return 'أفضل الطلاب في فرع ${selectedBranches.first}';
+    }
+    return 'أفضل الطلاب في ${selectedBranches.length} فروع محددة';
+  }
+
+  String get _branchSelectionLabel {
+    if (branchNames.isEmpty) return 'لا توجد فروع';
+    if (_allBranchesSelected) return 'كل الفروع';
+    if (selectedBranches.isEmpty) return 'لم يتم التحديد';
+    if (selectedBranches.length == 1) return selectedBranches.first;
+    return '${selectedBranches.length} فروع محددة';
+  }
+
+  Future<void> _openBranchPicker() async {
+    if (branchNames.isEmpty) return;
+
+    final draft = Set<String>.from(selectedBranches);
+
+    final result = await showModalBottomSheet<Set<String>>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            final allSelected =
+                draft.length == branchNames.length && branchNames.isNotEmpty;
+            return SafeArea(
+              child: Padding(
+                padding: EdgeInsets.only(
+                  left: 20,
+                  right: 20,
+                  top: 16,
+                  bottom: MediaQuery.of(ctx).viewInsets.bottom + 16,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 40,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFCBD5E1),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    const Text(
+                      'اختر الفروع',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.primaryDark,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      'عرض الأوائل من الفروع المحددة فقط',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: AppColors.textMuted,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        TextButton(
+                          onPressed: () {
+                            setModalState(() {
+                              draft
+                                ..clear()
+                                ..addAll(branchNames);
+                            });
+                          },
+                          child: Text(
+                            allSelected ? 'الكل محدد' : 'تحديد الكل',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              color: allSelected
+                                  ? AppColors.textMuted
+                                  : AppColors.primary,
+                            ),
+                          ),
+                        ),
+                        const Spacer(),
+                        TextButton(
+                          onPressed: draft.isEmpty
+                              ? null
+                              : () {
+                                  setModalState(() => draft.clear());
+                                },
+                          child: const Text(
+                            'إلغاء الكل',
+                            style: TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                      ],
+                    ),
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxHeight: MediaQuery.of(ctx).size.height * 0.45,
+                      ),
+                      child: ListView.builder(
+                        shrinkWrap: true,
+                        itemCount: branchNames.length,
+                        itemBuilder: (context, index) {
+                          final branch = branchNames[index];
+                          final selected = draft.contains(branch);
+                          return CheckboxListTile(
+                            value: selected,
+                            controlAffinity: ListTileControlAffinity.leading,
+                            activeColor: AppColors.primary,
+                            title: Text(
+                              branch,
+                              style: TextStyle(
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.primaryDark,
+                              ),
+                            ),
+                            onChanged: (value) {
+                              setModalState(() {
+                                if (value == true) {
+                                  draft.add(branch);
+                                } else {
+                                  draft.remove(branch);
+                                }
+                              });
+                            },
+                          );
+                        },
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    FilledButton(
+                      onPressed: () => Navigator.of(ctx).pop(Set<String>.from(draft)),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: AppColors.primary,
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      child: const Text(
+                        'تطبيق',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 15,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+
+    if (result != null && mounted) {
+      setState(() => selectedBranches = result);
+    }
   }
 
   @override
@@ -90,28 +277,61 @@ class _DirTOPPageState extends State<DirTOPPage> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 RoleToplistHero(
-                  subtitle: 'أفضل الطلاب على مستوى جميع الفروع',
+                  subtitle: _branchHeroSubtitle,
                   periodLabel: _periodLabel,
                 ),
                 const SizedBox(height: 16),
                 RoleStatisticsFilterField(
-                  label: 'الفرع',
-                  child: DropdownButtonHideUnderline(
-                    child: DropdownButton<String>(
-                      isExpanded: true,
-                      value: selectedBranch,
-                      items: [
-                        const DropdownMenuItem(value: 'All', child: Text('كل الفروع')),
-                        ...branchNames.map(
-                          (b) => DropdownMenuItem(value: b, child: Text(b)),
-                        ),
-                      ],
-                      onChanged: (value) {
-                        if (value != null) setState(() => selectedBranch = value);
-                      },
+                  label: 'الفروع',
+                  child: InkWell(
+                    onTap: _openBranchPicker,
+                    borderRadius: BorderRadius.circular(14),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              _branchSelectionLabel,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.primaryDark,
+                              ),
+                            ),
+                          ),
+                          Icon(
+                            Icons.arrow_drop_down,
+                            color: AppColors.textMuted,
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
+                if (!_allBranchesSelected && selectedBranches.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: (selectedBranches.toList()..sort()).map((branch) {
+                      return InputChip(
+                        label: Text(branch),
+                        onDeleted: () {
+                          setState(() => selectedBranches.remove(branch));
+                        },
+                        deleteIconColor: AppColors.primary,
+                        backgroundColor: AppColors.primary.withValues(alpha: 0.08),
+                        side: BorderSide(
+                          color: AppColors.primary.withValues(alpha: 0.25),
+                        ),
+                        labelStyle: const TextStyle(
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.primaryDark,
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ],
                 const SizedBox(height: 12),
                 Row(
                   children: [
@@ -160,7 +380,9 @@ class _DirTOPPageState extends State<DirTOPPage> {
                 ),
                 const SizedBox(height: 12),
                 Text(
-                  'أفضل ${rows.length} طالباً',
+                  selectedBranches.isEmpty
+                      ? 'اختر فرعاً واحداً على الأقل'
+                      : 'أفضل ${rows.length} طالباً',
                   style: const TextStyle(
                     color: AppColors.textMuted,
                     fontWeight: FontWeight.w600,
@@ -182,6 +404,8 @@ class _DirTOPPageState extends State<DirTOPPage> {
   }
 
   List<RoleStatisticsStudentRow> _compileToplistRows() {
+    if (selectedBranches.isEmpty) return [];
+
     final studentData = widget.director.supervisorsList
         .expand((supervisor) => supervisor.teachersList
             .expand((teacher) => teacher.studentsList.map((student) => {
@@ -197,8 +421,7 @@ class _DirTOPPageState extends State<DirTOPPage> {
           final matchesSearch = studentName.contains(searchQuery) ||
               teacherName.contains(searchQuery) ||
               sectionName.contains(searchQuery);
-          final matchesBranch =
-              selectedBranch == 'All' || branchName == selectedBranch;
+          final matchesBranch = selectedBranches.contains(branchName);
           return matchesSearch && matchesBranch;
         })
         .toList();

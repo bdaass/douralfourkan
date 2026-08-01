@@ -40,6 +40,16 @@ class DashboardContentEditor {
     ).then((value) => value ?? false);
   }
 
+  static Future<bool> showStudentCountDialog(
+    BuildContext context, {
+    required int currentCount,
+  }) {
+    return showDialog<bool>(
+      context: context,
+      builder: (ctx) => _StudentCountEditorDialog(currentCount: currentCount),
+    ).then((value) => value ?? false);
+  }
+
   static Future<bool> showWhoWeAreDialog(
     BuildContext context, {
     required AboutInfo existing,
@@ -341,6 +351,113 @@ class _ContactEditorDialogState extends State<_ContactEditorDialog> {
                 ),
               ],
             ),
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _saving ? null : () => Navigator.pop(context, false),
+          child: const Text('إلغاء'),
+        ),
+        FilledButton(
+          onPressed: _saving ? null : _save,
+          style: FilledButton.styleFrom(backgroundColor: AppColors.primary),
+          child: _saving
+              ? const SizedBox(
+                  width: 20,
+                  height: 20,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: Colors.white,
+                  ),
+                )
+              : const Text('حفظ'),
+        ),
+      ],
+    );
+  }
+}
+
+class _StudentCountEditorDialog extends StatefulWidget {
+  final int currentCount;
+
+  const _StudentCountEditorDialog({required this.currentCount});
+
+  @override
+  State<_StudentCountEditorDialog> createState() =>
+      _StudentCountEditorDialogState();
+}
+
+class _StudentCountEditorDialogState extends State<_StudentCountEditorDialog> {
+  late final TextEditingController _countController;
+  final _formKey = GlobalKey<FormState>();
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _countController =
+        TextEditingController(text: widget.currentCount.toString());
+  }
+
+  @override
+  void dispose() {
+    _countController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    if (!_formKey.currentState!.validate() || _saving) return;
+    final value = int.tryParse(_countController.text.trim());
+    if (value == null) return;
+
+    setState(() => _saving = true);
+    try {
+      await DashboardContentService.updateManualStudentCount(value);
+      if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('خطأ: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('تعديل عدد الطلاب'),
+      content: SizedBox(
+        width: 320,
+        child: Form(
+          key: _formKey,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                'يُعرض هذا العدد مباشرة في لوحة المعلومات دون إعادة حساب كل الفروع.',
+                style: TextStyle(fontSize: 13, color: AppColors.textMuted),
+              ),
+              const SizedBox(height: 16),
+              TextFormField(
+                controller: _countController,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: 'إجمالي الطلاب',
+                  border: OutlineInputBorder(),
+                ),
+                validator: (v) {
+                  final parsed = int.tryParse(v?.trim() ?? '');
+                  if (parsed == null) return 'أدخل رقماً صالحاً';
+                  if (parsed < 0) return 'العدد لا يمكن أن يكون سالباً';
+                  return null;
+                },
+              ),
+            ],
           ),
         ),
       ),

@@ -8,16 +8,29 @@ import 'web_layout.dart';
 /// Compact live-stats row shown under the news slider.
 class DashboardStatsStrip extends StatelessWidget {
   final DashboardStats stats;
+  final bool isAdmin;
+  final VoidCallback? onEditStudentCount;
 
-  const DashboardStatsStrip({super.key, required this.stats});
+  const DashboardStatsStrip({
+    super.key,
+    required this.stats,
+    this.isAdmin = false,
+    this.onEditStudentCount,
+  });
 
   @override
   Widget build(BuildContext context) {
     final r = context.responsive;
     final items = [
-      (Icons.location_city_rounded, '${stats.branchCount}', 'فرعًا', AppColors.primary),
-      (Icons.school_rounded, '${stats.studentCount}', 'طالب وطالبة', const Color(0xFF29B6F6)),
-      (Icons.auto_stories_rounded, '${stats.huffazCount}', 'حافظ/حافظة', const Color(0xFFFFB300)),
+      (Icons.location_city_rounded, '${stats.branchCount}', 'فرعًا', AppColors.primary, false),
+      (
+        Icons.school_rounded,
+        '${stats.studentCount}',
+        'طالب وطالبة',
+        const Color(0xFF29B6F6),
+        isAdmin && onEditStudentCount != null,
+      ),
+      (Icons.auto_stories_rounded, '${stats.huffazCount}', 'حافظ/حافظة', const Color(0xFFFFB300), false),
     ];
 
     return Padding(
@@ -33,6 +46,8 @@ class DashboardStatsStrip extends StatelessWidget {
                 label: items[i].$3,
                 color: items[i].$4,
                 compact: r.isPhone,
+                editable: items[i].$5,
+                onEdit: items[i].$5 ? onEditStudentCount : null,
               ),
             ),
           ],
@@ -48,6 +63,8 @@ class _StatCard extends StatelessWidget {
   final String label;
   final Color color;
   final bool compact;
+  final bool editable;
+  final VoidCallback? onEdit;
 
   const _StatCard({
     required this.icon,
@@ -55,12 +72,14 @@ class _StatCard extends StatelessWidget {
     required this.label,
     required this.color,
     this.compact = false,
+    this.editable = false,
+    this.onEdit,
   });
 
   @override
   Widget build(BuildContext context) {
     final r = context.responsive;
-    return Container(
+    final card = Container(
       padding: EdgeInsets.symmetric(
         horizontal: r.sp(10, desktop: 14),
         vertical: r.sp(14, desktop: 18),
@@ -68,10 +87,34 @@ class _StatCard extends StatelessWidget {
       decoration: AppDecorations.surfaceCard(accent: color),
       child: Column(
         children: [
-          Container(
-            padding: const EdgeInsets.all(10),
-            decoration: AppDecorations.iconTile(color, radius: 12),
-            child: Icon(icon, color: color, size: compact ? 22 : 24),
+          Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: AppDecorations.iconTile(color, radius: 12),
+                child: Icon(icon, color: color, size: compact ? 22 : 24),
+              ),
+              if (editable)
+                Positioned(
+                  top: -4,
+                  left: -4,
+                  child: Container(
+                    padding: const EdgeInsets.all(2),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      shape: BoxShape.circle,
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.08),
+                          blurRadius: 4,
+                        ),
+                      ],
+                    ),
+                    child: Icon(Icons.edit, size: 12, color: color),
+                  ),
+                ),
+            ],
           ),
           SizedBox(height: compact ? 8 : 10),
           Text(
@@ -96,6 +139,17 @@ class _StatCard extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+
+    if (!editable || onEdit == null) return card;
+
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onEdit,
+        borderRadius: BorderRadius.circular(16),
+        child: card,
       ),
     );
   }

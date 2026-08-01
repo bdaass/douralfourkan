@@ -198,6 +198,14 @@ class _DashboardPageState extends State<DashboardPage> {
     if (saved) _applyCachedContent();
   }
 
+  Future<void> _editStudentCount(int currentCount) async {
+    final saved = await DashboardContentEditor.showStudentCountDialog(
+      context,
+      currentCount: currentCount,
+    );
+    if (saved) _applyCachedContent();
+  }
+
   Future<void> _editContact(AboutInfo about) async {
     final saved = await DashboardContentEditor.showContactDialog(
       context,
@@ -279,6 +287,7 @@ class _DashboardPageState extends State<DashboardPage> {
                                 ),
                                 child: DashboardStatsStrip(
                                   stats: const DashboardStats(),
+                                  isAdmin: _isContentAdmin,
                                 ),
                               ),
                             ],
@@ -417,7 +426,12 @@ class _DashboardPageState extends State<DashboardPage> {
                   flex: 2,
                   child: Column(
                     children: [
-                      DashboardStatsStrip(stats: content.stats),
+                      DashboardStatsStrip(
+                        stats: content.stats,
+                        isAdmin: _isContentAdmin,
+                        onEditStudentCount: () =>
+                            _editStudentCount(content.stats.studentCount),
+                      ),
                       SizedBox(height: gap),
                       DashboardWhoWeAreSection(
                         key: _whoWeAreSectionKey,
@@ -433,7 +447,12 @@ class _DashboardPageState extends State<DashboardPage> {
           else ...[
             _buildNewsSection(context, content.news),
             SizedBox(height: gap),
-            DashboardStatsStrip(stats: content.stats),
+            DashboardStatsStrip(
+              stats: content.stats,
+              isAdmin: _isContentAdmin,
+              onEditStudentCount: () =>
+                  _editStudentCount(content.stats.studentCount),
+            ),
             SizedBox(height: gap),
             DashboardWhoWeAreSection(
               key: _whoWeAreSectionKey,

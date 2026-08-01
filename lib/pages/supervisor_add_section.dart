@@ -23,6 +23,7 @@ class SupervisorAddSectionPage extends StatefulWidget {
 class _SupervisorAddSectionPageState extends State<SupervisorAddSectionPage> {
   final TextEditingController _sectionController = TextEditingController();
   final TextEditingController _teacherController = TextEditingController();
+  final TextEditingController _teacherPhoneController = TextEditingController();
   String _selectedGender = 'ذكر';
   bool _isSubmitting = false;
 
@@ -30,6 +31,7 @@ class _SupervisorAddSectionPageState extends State<SupervisorAddSectionPage> {
   void dispose() {
     _sectionController.dispose();
     _teacherController.dispose();
+    _teacherPhoneController.dispose();
     super.dispose();
   }
 
@@ -42,12 +44,17 @@ class _SupervisorAddSectionPageState extends State<SupervisorAddSectionPage> {
 
     final sectionName = _sectionController.text.trim();
     final teacherName = _teacherController.text.trim();
+    final teacherPhone = _teacherPhoneController.text.trim();
     if (sectionName.isEmpty) {
       showToast('أدخل اسم الحلقة');
       return;
     }
     if (teacherName.isEmpty) {
       showToast('أدخل اسم المعلم');
+      return;
+    }
+    if (teacherPhone.isEmpty) {
+      showToast('أدخل رقم هاتف المعلم');
       return;
     }
 
@@ -57,6 +64,7 @@ class _SupervisorAddSectionPageState extends State<SupervisorAddSectionPage> {
         branch: widget.branch,
         sectionName: sectionName,
         teacherName: teacherName,
+        teacherPhone: teacherPhone,
         teacherGender: _selectedGender,
         supervisorId: widget.supervisorId,
       );
@@ -126,6 +134,16 @@ class _SupervisorAddSectionPageState extends State<SupervisorAddSectionPage> {
                 textAlign: TextAlign.right,
                 decoration: const InputDecoration(
                   labelText: 'اسم المعلم',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                controller: _teacherPhoneController,
+                textAlign: TextAlign.right,
+                keyboardType: TextInputType.phone,
+                decoration: const InputDecoration(
+                  labelText: 'هاتف المعلم',
                   border: OutlineInputBorder(),
                 ),
               ),

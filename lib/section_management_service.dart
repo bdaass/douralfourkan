@@ -53,12 +53,14 @@ class SectionManagementService {
     required String branch,
     required String sectionName,
     required String teacherName,
+    required String teacherPhone,
     String teacherGender = 'ذكر',
     String? supervisorId,
   }) async {
     final normalizedBranch = branch.trim();
     final section = sectionName.trim();
     final teacher = teacherName.trim();
+    final phone = teacherPhone.trim();
     final gender = teacherGender.trim().isEmpty ? 'ذكر' : teacherGender.trim();
 
     if (!_isValidName(normalizedBranch)) {
@@ -69,6 +71,9 @@ class SectionManagementService {
     }
     if (!_isValidName(teacher)) {
       return SectionCreateResult.failure('اسم المعلم مطلوب');
+    }
+    if (phone.isEmpty) {
+      return SectionCreateResult.failure('رقم هاتف المعلم مطلوب');
     }
 
     final sectionRef = _db
@@ -92,6 +97,7 @@ class SectionManagementService {
     batch.set(teacherRef, {
       'name': teacher,
       'password': teacher,
+      'phone': phone,
       'gender': gender,
       'createdAt': firestore.FieldValue.serverTimestamp(),
     });

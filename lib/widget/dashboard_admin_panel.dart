@@ -308,6 +308,8 @@ class DashboardAdminPanel extends StatelessWidget {
               Text('الحلقة: ${req.section}'),
             if (req.teacherName != null && req.teacherName!.isNotEmpty)
               Text('المعلم: ${req.teacherName}'),
+            if (req.teacherPhone != null && req.teacherPhone!.trim().isNotEmpty)
+              Text('الهاتف: ${req.teacherPhone}'),
             if (req.supervisorName != null && req.supervisorName!.isNotEmpty)
               Text('المشرف: ${req.supervisorName}'),
             const SizedBox(height: 8),
@@ -340,6 +342,7 @@ class _StructuralRequestFormState extends State<_StructuralRequestForm> {
   final _supervisorCtrl = TextEditingController();
   final _sectionCtrl = TextEditingController();
   final _teacherCtrl = TextEditingController();
+  final _teacherPhoneCtrl = TextEditingController();
   final _detailsCtrl = TextEditingController();
   String? _selectedBranch;
   bool _saving = false;
@@ -351,6 +354,7 @@ class _StructuralRequestFormState extends State<_StructuralRequestForm> {
     _supervisorCtrl.dispose();
     _sectionCtrl.dispose();
     _teacherCtrl.dispose();
+    _teacherPhoneCtrl.dispose();
     _detailsCtrl.dispose();
     super.dispose();
   }
@@ -412,6 +416,9 @@ class _StructuralRequestFormState extends State<_StructuralRequestForm> {
       section: _sectionCtrl.text.trim().isEmpty ? null : _sectionCtrl.text.trim(),
       teacherName:
           _teacherCtrl.text.trim().isEmpty ? null : _teacherCtrl.text.trim(),
+      teacherPhone: _teacherPhoneCtrl.text.trim().isEmpty
+          ? null
+          : _teacherPhoneCtrl.text.trim(),
       details: _detailsCtrl.text.trim().isEmpty ? null : _detailsCtrl.text.trim(),
     );
     if (!mounted) return;
@@ -426,6 +433,7 @@ class _StructuralRequestFormState extends State<_StructuralRequestForm> {
     _supervisorCtrl.clear();
     _sectionCtrl.clear();
     _teacherCtrl.clear();
+    _teacherPhoneCtrl.clear();
     _detailsCtrl.clear();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -522,6 +530,12 @@ class _StructuralRequestFormState extends State<_StructuralRequestForm> {
               ResponsiveTextField(
                 controller: _teacherCtrl,
                 decoration: const InputDecoration(labelText: 'اسم معلم الحلقة'),
+              ),
+              const SizedBox(height: 12),
+              ResponsiveTextField(
+                controller: _teacherPhoneCtrl,
+                keyboardType: TextInputType.phone,
+                decoration: const InputDecoration(labelText: 'هاتف المعلم'),
               ),
             ],
             const SizedBox(height: 12),

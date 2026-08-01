@@ -255,6 +255,28 @@ showToast('خطأ في إدخال الحلقة في SQL: $e');
     return -1;
   }
 }
+
+Future<int> deleteSection(String sectionName) async {
+  final db = await sqldatabase;
+  final name = sectionName.trim();
+  if (name.isEmpty) return 0;
+  try {
+    // Students (and related rows) cascade via FK when enabled.
+    await db.delete(
+      tableStudent,
+      where: 'sectionName = ?',
+      whereArgs: [name],
+    );
+    return await db.delete(
+      tableSection,
+      where: 'sectionName = ?',
+      whereArgs: [name],
+    );
+  } catch (e) {
+    showToast('خطأ في حذف الحلقة من SQL: $e');
+    return -1;
+  }
+}
 Future<int> batchInsertSections(List<Map<String, dynamic>> sectionsData) async {
   final db = await sqldatabase;
 

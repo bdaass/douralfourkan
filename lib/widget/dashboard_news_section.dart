@@ -30,7 +30,7 @@ class DashboardNewsSection extends StatefulWidget {
 }
 
 class _DashboardNewsSectionState extends State<DashboardNewsSection> {
-  static const double _slideAspectRatio = 16 / 9;
+  static const double _slideAspectRatio = 4 / 3;
 
   late final PageController _pageController;
   int _page = 0;

@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutterdour/common_functions.dart';
+import 'package:flutterdour/recap_rebuild_service.dart';
 
 void main() {
   group('mergeAttendanceIntoRecapMonth', () {
@@ -31,6 +32,28 @@ void main() {
       expect(recapMonthMissingLevels('P-5,A-1'), isTrue);
       expect(recapMonthMissingLevels('N-2,P-5'), isFalse);
       expect(recapMonthMissingLevels(null), isTrue);
+    });
+  });
+
+  group('buildRecapMonthFromPagesAndAttendance', () {
+    test('combines pages N/R with attendance P/A', () {
+      final value = buildRecapMonthFromPagesAndAttendance(
+        nCount: 12,
+        rCount: 3,
+        present: 4,
+        absent: 1,
+      );
+      expect(value, 'N-12,R-3,P-4,A-1');
+    });
+
+    test('omits zero segments', () {
+      final value = buildRecapMonthFromPagesAndAttendance(
+        nCount: 0,
+        rCount: 2.5,
+        present: 0,
+        absent: 3,
+      );
+      expect(value, 'R-2.5,A-3');
     });
   });
 }

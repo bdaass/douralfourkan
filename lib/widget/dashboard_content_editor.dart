@@ -385,8 +385,11 @@ class _HuffazEditorDialogState extends State<_HuffazEditorDialog> {
   late final TextEditingController _nameController;
   late final TextEditingController _yearController;
   late final TextEditingController _branchController;
+  late final TextEditingController _teacherController;
+  late final TextEditingController _ijazaNoteController;
   final _formKey = GlobalKey<FormState>();
   String? _selectedBranch;
+  bool _hasIjaza = false;
   bool _saving = false;
 
   String _resolveBranch(String? candidate) {
@@ -404,6 +407,10 @@ class _HuffazEditorDialogState extends State<_HuffazEditorDialog> {
     _nameController = TextEditingController(text: existing?.name ?? '');
     _yearController = TextEditingController(text: existing?.year ?? '');
     _branchController = TextEditingController(text: existing?.branch ?? '');
+    _teacherController = TextEditingController(text: existing?.teacher ?? '');
+    _ijazaNoteController =
+        TextEditingController(text: existing?.ijazaNote ?? '');
+    _hasIjaza = existing?.hasIjaza ?? false;
     _selectedBranch = widget.branches.isNotEmpty
         ? _resolveBranch(
             existing?.branch.isNotEmpty == true ? existing!.branch : null,
@@ -416,6 +423,8 @@ class _HuffazEditorDialogState extends State<_HuffazEditorDialog> {
     _nameController.dispose();
     _yearController.dispose();
     _branchController.dispose();
+    _teacherController.dispose();
+    _ijazaNoteController.dispose();
     super.dispose();
   }
 
@@ -425,6 +434,8 @@ class _HuffazEditorDialogState extends State<_HuffazEditorDialog> {
     final branch = widget.branches.isNotEmpty
         ? _selectedBranch!
         : _branchController.text.trim();
+    final teacher = _teacherController.text.trim();
+    final ijazaNote = _hasIjaza ? _ijazaNoteController.text.trim() : '';
 
     setState(() => _saving = true);
     try {
@@ -434,12 +445,18 @@ class _HuffazEditorDialogState extends State<_HuffazEditorDialog> {
           name: _nameController.text.trim(),
           year: _yearController.text.trim(),
           branch: branch,
+          teacher: teacher,
+          hasIjaza: _hasIjaza,
+          ijazaNote: ijazaNote,
         );
       } else {
         await DashboardContentService.addHuffaz(
           name: _nameController.text.trim(),
           year: _yearController.text.trim(),
           branch: branch,
+          teacher: teacher,
+          hasIjaza: _hasIjaza,
+          ijazaNote: ijazaNote,
         );
       }
       if (mounted) Navigator.pop(context, true);
@@ -506,6 +523,40 @@ class _HuffazEditorDialogState extends State<_HuffazEditorDialog> {
                         ? 'أدخل الفرع'
                         : null,
                   ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _teacherController,
+                  decoration: const InputDecoration(labelText: 'المقرئ'),
+                  validator: (v) =>
+                      v == null || v.trim().isEmpty ? 'أدخل اسم المقرئ' : null,
+                ),
+                const SizedBox(height: 8),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('حاصل على إجازة'),
+                  value: _hasIjaza,
+                  activeColor: AppColors.primary,
+                  onChanged: _saving
+                      ? null
+                      : (value) => setState(() => _hasIjaza = value),
+                ),
+                if (_hasIjaza) ...[
+                  TextFormField(
+                    controller: _ijazaNoteController,
+                    decoration: const InputDecoration(
+                      labelText: 'ملاحظة مميزة عن الإجازة',
+                      hintText: 'مثال: إجازة برواية حفص عن عاصم',
+                    ),
+                    maxLines: 2,
+                    validator: (v) {
+                      if (!_hasIjaza) return null;
+                      if (v == null || v.trim().isEmpty) {
+                        return 'أدخل ملاحظة الإجازة';
+                      }
+                      return null;
+                    },
+                  ),
+                ],
               ],
             ),
           ),

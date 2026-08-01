@@ -12,20 +12,31 @@ class HuffazEntry {
   final String name;
   final String year;
   final String branch;
+  final String teacher;
+  final bool hasIjaza;
+  final String ijazaNote;
 
   const HuffazEntry({
     this.id,
     required this.name,
     required this.year,
     required this.branch,
+    this.teacher = '',
+    this.hasIjaza = false,
+    this.ijazaNote = '',
   });
 
   factory HuffazEntry.fromMap(Map<String, dynamic> data, {String? id}) {
+    final hasIjaza = data['hasIjaza'] == true ||
+        data['hasIjaza']?.toString().toLowerCase() == 'true';
     return HuffazEntry(
       id: id,
       name: data['name']?.toString() ?? '',
       year: data['year']?.toString() ?? '',
       branch: data['branch']?.toString() ?? '',
+      teacher: data['teacher']?.toString() ?? '',
+      hasIjaza: hasIjaza,
+      ijazaNote: data['ijazaNote']?.toString() ?? '',
     );
   }
 
@@ -34,6 +45,9 @@ class HuffazEntry {
         'name': name,
         'year': year,
         'branch': branch,
+        'teacher': teacher,
+        'hasIjaza': hasIjaza,
+        'ijazaNote': ijazaNote,
       };
 }
 
@@ -996,12 +1010,31 @@ class DashboardContentService {
     required String name,
     required String year,
     required String branch,
+    String teacher = '',
+    bool hasIjaza = false,
+    String ijazaNote = '',
   }) async {
+    final payload = {
+      'name': name,
+      'year': year,
+      'branch': branch,
+      'teacher': teacher,
+      'hasIjaza': hasIjaza,
+      'ijazaNote': hasIjaza ? ijazaNote : '',
+    };
     final doc = await firestore.FirebaseFirestore.instance
         .collection('dashboard_huffaz')
-        .add({'name': name, 'year': year, 'branch': branch});
+        .add(payload);
     _upsertHuffazInCache(
-      HuffazEntry(id: doc.id, name: name, year: year, branch: branch),
+      HuffazEntry(
+        id: doc.id,
+        name: name,
+        year: year,
+        branch: branch,
+        teacher: teacher,
+        hasIjaza: hasIjaza,
+        ijazaNote: hasIjaza ? ijazaNote : '',
+      ),
     );
     return doc.id;
   }
@@ -1011,13 +1044,32 @@ class DashboardContentService {
     required String name,
     required String year,
     required String branch,
+    String teacher = '',
+    bool hasIjaza = false,
+    String ijazaNote = '',
   }) async {
+    final payload = {
+      'name': name,
+      'year': year,
+      'branch': branch,
+      'teacher': teacher,
+      'hasIjaza': hasIjaza,
+      'ijazaNote': hasIjaza ? ijazaNote : '',
+    };
     await firestore.FirebaseFirestore.instance
         .collection('dashboard_huffaz')
         .doc(id)
-        .update({'name': name, 'year': year, 'branch': branch});
+        .update(payload);
     _upsertHuffazInCache(
-      HuffazEntry(id: id, name: name, year: year, branch: branch),
+      HuffazEntry(
+        id: id,
+        name: name,
+        year: year,
+        branch: branch,
+        teacher: teacher,
+        hasIjaza: hasIjaza,
+        ijazaNote: hasIjaza ? ijazaNote : '',
+      ),
     );
   }
 

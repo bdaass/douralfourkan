@@ -111,8 +111,20 @@ class _HuffazListTile extends StatelessWidget {
     return year;
   }
 
+  String get _subtitleText {
+    final parts = <String>[];
+    if (entry.branch.trim().isNotEmpty) {
+      parts.add(entry.branch.trim());
+    }
+    if (entry.teacher.trim().isNotEmpty) {
+      parts.add('المقرئ: ${entry.teacher.trim()}');
+    }
+    return parts.join(' · ');
+  }
+
   @override
   Widget build(BuildContext context) {
+    final subtitle = _subtitleText;
     final content = ListTile(
       dense: true,
       contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
@@ -128,22 +140,68 @@ class _HuffazListTile extends StatelessWidget {
           ),
         ),
       ),
-      title: Text(
-        entry.name,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: const TextStyle(
-          fontWeight: FontWeight.w700,
-          fontSize: 14,
-          color: AppColors.primaryDark,
-        ),
-      ),
-      subtitle: entry.branch.isNotEmpty
-          ? Text(
-              entry.branch,
+      title: Row(
+        children: [
+          Expanded(
+            child: Text(
+              entry.name,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 12, color: AppColors.textMuted),
+              style: const TextStyle(
+                fontWeight: FontWeight.w700,
+                fontSize: 14,
+                color: AppColors.primaryDark,
+              ),
+            ),
+          ),
+          if (entry.hasIjaza) ...[
+            const SizedBox(width: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFF8E1),
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(color: const Color(0xFFFFB300)),
+              ),
+              child: const Text(
+                'إجازة',
+                style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w800,
+                  color: Color(0xFFF57F17),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+      subtitle: (subtitle.isNotEmpty ||
+              (entry.hasIjaza && entry.ijazaNote.trim().isNotEmpty))
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (subtitle.isNotEmpty)
+                  Text(
+                    subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 12, color: AppColors.textMuted),
+                  ),
+                if (entry.hasIjaza && entry.ijazaNote.trim().isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Text(
+                      entry.ijazaNote.trim(),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFFF57F17),
+                      ),
+                    ),
+                  ),
+              ],
             )
           : null,
       trailing: Row(

@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart' as firestore;
 
 import 'common_functions.dart';
 import 'dashboard_content_service.dart';
+import 'section_management_service.dart';
 import 'student_request_service.dart';
 
 class DashboardRegistration {
@@ -418,35 +419,20 @@ class DashboardRegistrationService {
       return 'بيانات الحلقة غير مكتملة';
     }
 
-    final sectionRef = _db
-        .collection('branches')
-        .doc(branch)
-        .collection('sections')
-        .doc(section);
+    final createResult = await SectionManagementService.createSectionWithTeacher(
+      branch: branch,
+      sectionName: section,
+      teacherName: teacherName,
+      teacherGender: 'ذكر',
+    );
+    if (!createResult.ok) return createResult.error;
 
-    final sectionSnap = await sectionRef.get();
-    if (sectionSnap.exists) return 'الحلقة موجودة بالفعل';
-
-    final teacherRef = sectionRef.collection('teachers').doc();
-    final batch = _db.batch();
-    batch.set(sectionRef, {
-      'name': section,
-      'teacherName': teacherName,
-      'createdAt': firestore.FieldValue.serverTimestamp(),
-    });
-    batch.set(teacherRef, {
-      'name': teacherName,
-      'password': teacherName,
-      'gender': 'ذكر',
-      'createdAt': firestore.FieldValue.serverTimestamp(),
-    });
-    batch.update(_adminRequests.doc(request.id), {
+    await _adminRequests.doc(request.id).update({
       'status': 'approved',
       'handledBy': supervisorName,
       'handledAt': firestore.FieldValue.serverTimestamp(),
     });
 
-    await batch.commit();
     return null;
   }
 

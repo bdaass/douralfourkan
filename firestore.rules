@@ -188,6 +188,19 @@ service cloud.firestore {
         }
       }
 
+      // Archived students + count history: staff only (not public).
+      match /archived_students/{archiveId} {
+        allow read, write: if isStaff();
+
+        match /{document=**} {
+          allow read, write: if isStaff();
+        }
+      }
+
+      match /student_count_history/{docId} {
+        allow read, write: if isStaff();
+      }
+
       match /{document=**} {
         allow read: if true;
         allow write: if isStaff();

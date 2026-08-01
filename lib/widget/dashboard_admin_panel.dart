@@ -534,7 +534,6 @@ class _StructuralRequestFormState extends State<_StructuralRequestForm> {
               const SizedBox(height: 12),
               ResponsiveTextField(
                 controller: _teacherPhoneCtrl,
-                keyboardType: TextInputType.phone,
                 decoration: const InputDecoration(labelText: 'هاتف المعلم'),
               ),
             ],

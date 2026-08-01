@@ -734,6 +734,7 @@ class DashboardContentService {
     Map<String, BranchProfile> profiles,
   ) async {
     try {
+      final manualStudentCount = await _fetchManualStudentCount();
       final cachedStudentTotal = _sumCachedStudentCounts(branches, profiles);
       final huffazCount = await firestore.FirebaseFirestore.instance
           .collection('dashboard_huffaz')
@@ -742,7 +743,7 @@ class DashboardContentService {
 
       return DashboardStats(
         branchCount: branches.length,
-        studentCount: cachedStudentTotal ?? 0,
+        studentCount: manualStudentCount ?? cachedStudentTotal ?? 0,
         huffazCount: huffazCount.count ?? 0,
       );
     } catch (_) {
@@ -755,6 +756,7 @@ class DashboardContentService {
     Map<String, BranchProfile> profiles,
   ) async {
     try {
+      final manualStudentCount = await _fetchManualStudentCount();
       final cachedStudentTotal = _sumCachedStudentCounts(branches, profiles);
       final huffazCount = await firestore.FirebaseFirestore.instance
           .collection('dashboard_huffaz')
@@ -763,12 +765,55 @@ class DashboardContentService {
 
       return DashboardStats(
         branchCount: branches.length,
-        studentCount: cachedStudentTotal ??
+        studentCount: manualStudentCount ??
+            cachedStudentTotal ??
             await _countStudentsAcrossBranches(branches),
         huffazCount: huffazCount.count ?? 0,
       );
     } catch (_) {
       return DashboardStats(branchCount: branches.length);
+    }
+  }
+
+  static Future<int?> _fetchManualStudentCount() async {
+    try {
+      final doc = await firestore.FirebaseFirestore.instance
+          .collection('dashboard_stats')
+          .doc('overview')
+          .get(const firestore.GetOptions(
+            source: firestore.Source.serverAndCache,
+          ));
+      if (!doc.exists) return null;
+      return BranchProfile._asInt(doc.data()?['studentCount']);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Admin-managed total student count shown on the public dashboard.
+  /// Stored for fast load without counting every branch live.
+  static Future<void> updateManualStudentCount(int studentCount) async {
+    final safeCount = studentCount < 0 ? 0 : studentCount;
+    await firestore.FirebaseFirestore.instance
+        .collection('dashboard_stats')
+        .doc('overview')
+        .set({
+      'studentCount': safeCount,
+      'updatedAt': firestore.FieldValue.serverTimestamp(),
+    }, firestore.SetOptions(merge: true));
+
+    if (_memoryCache != null) {
+      final current = _memoryCache!.stats;
+      _memoryCache = _memoryCache!.copyWith(
+        stats: DashboardStats(
+          branchCount: current.branchCount,
+          studentCount: safeCount,
+          huffazCount: current.huffazCount,
+        ),
+      );
+      _memoryCacheAt = DateTime.now();
+      _statsCachedAt = DateTime.now();
+      _publishCache();
     }
   }
 

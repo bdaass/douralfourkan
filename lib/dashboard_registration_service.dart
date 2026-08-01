@@ -52,6 +52,7 @@ class DashboardAdminRequest {
   final String branch;
   final String? section;
   final String? teacherName;
+  final String? teacherPhone;
   final String? supervisorName;
   final String? details;
   final String status;
@@ -63,6 +64,7 @@ class DashboardAdminRequest {
     required this.branch,
     this.section,
     this.teacherName,
+    this.teacherPhone,
     this.supervisorName,
     this.details,
     required this.status,
@@ -80,6 +82,7 @@ class DashboardAdminRequest {
       branch: data['branch']?.toString() ?? '',
       section: data['section']?.toString(),
       teacherName: data['teacherName']?.toString(),
+      teacherPhone: data['teacherPhone']?.toString(),
       supervisorName: data['supervisorName']?.toString(),
       details: data['details']?.toString(),
       status: data['status']?.toString() ?? 'pending_supervisor',
@@ -265,6 +268,7 @@ class DashboardRegistrationService {
     required String branch,
     String? section,
     String? teacherName,
+    String? teacherPhone,
     String? supervisorName,
     String? details,
   }) async {
@@ -287,6 +291,9 @@ class DashboardRegistrationService {
       if (teacherName == null || teacherName.trim().isEmpty) {
         return 'اسم معلم الحلقة مطلوب';
       }
+      if (teacherPhone == null || teacherPhone.trim().isEmpty) {
+        return 'رقم هاتف المعلم مطلوب';
+      }
     }
 
     final status =
@@ -298,6 +305,7 @@ class DashboardRegistrationService {
         'branch': branch.trim(),
         if (section != null) 'section': section.trim(),
         if (teacherName != null) 'teacherName': teacherName.trim(),
+        if (teacherPhone != null) 'teacherPhone': teacherPhone.trim(),
         if (supervisorName != null) 'supervisorName': supervisorName.trim(),
         if (details != null && details.isNotEmpty) 'details': details.trim(),
         'status': status,
@@ -414,8 +422,12 @@ class DashboardRegistrationService {
     final branch = request.branch.trim();
     final section = request.section?.trim() ?? '';
     final teacherName = request.teacherName?.trim() ?? '';
+    final teacherPhone = request.teacherPhone?.trim() ?? '';
     if (branch.isEmpty || section.isEmpty || teacherName.isEmpty) {
       return 'بيانات الحلقة غير مكتملة';
+    }
+    if (teacherPhone.isEmpty) {
+      return 'رقم هاتف المعلم مطلوب';
     }
 
     final sectionRef = _db
@@ -437,6 +449,7 @@ class DashboardRegistrationService {
     batch.set(teacherRef, {
       'name': teacherName,
       'password': teacherName,
+      'phone': teacherPhone,
       'gender': 'ذكر',
       'createdAt': firestore.FieldValue.serverTimestamp(),
     });

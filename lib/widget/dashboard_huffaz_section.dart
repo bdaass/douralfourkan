@@ -5,7 +5,9 @@ import '../dashboard_content_service.dart';
 import 'dashboard_content_editor.dart';
 import 'dashboard_page_layout.dart';
 
-class DashboardHuffazSection extends StatelessWidget {
+enum _HuffazFilter { all, ijazaOnly }
+
+class DashboardHuffazSection extends StatefulWidget {
   final List<HuffazEntry> huffaz;
   final List<String> branches;
   final bool isAdmin;
@@ -25,6 +27,13 @@ class DashboardHuffazSection extends StatelessWidget {
     required this.onDelete,
   });
 
+  @override
+  State<DashboardHuffazSection> createState() => _DashboardHuffazSectionState();
+}
+
+class _DashboardHuffazSectionState extends State<DashboardHuffazSection> {
+  _HuffazFilter _filter = _HuffazFilter.all;
+
   static List<HuffazEntry> _sortedEntries(List<HuffazEntry> entries) {
     final list = List<HuffazEntry>.from(entries);
     list.sort((a, b) {
@@ -36,22 +45,30 @@ class DashboardHuffazSection extends StatelessWidget {
     return list;
   }
 
+  List<HuffazEntry> get _filteredEntries {
+    final source = _filter == _HuffazFilter.ijazaOnly
+        ? widget.huffaz.where((e) => e.hasIjaza).toList()
+        : widget.huffaz;
+    return _sortedEntries(source);
+  }
+
   @override
   Widget build(BuildContext context) {
-    final sorted = _sortedEntries(huffaz);
+    final sorted = _filteredEntries;
+    final hasAny = widget.huffaz.isNotEmpty;
 
     return DashboardFoldableSection(
       title: 'قائمة الحفاظ',
       icon: Icons.workspace_premium,
-      initiallyExpanded: initiallyExpanded,
-      trailing: isAdmin
+      initiallyExpanded: widget.initiallyExpanded,
+      trailing: widget.isAdmin
           ? IconButton(
               tooltip: 'إضافة حافظ',
-              onPressed: onAdd,
+              onPressed: widget.onAdd,
               icon: const Icon(Icons.add_circle_outline, color: AppColors.primary),
             )
           : null,
-      child: huffaz.isEmpty
+      child: !hasAny
           ? Container(
               padding: const EdgeInsets.all(24),
               decoration: AppDecorations.surfaceCard(),
@@ -62,26 +79,88 @@ class DashboardHuffazSection extends StatelessWidget {
                 ),
               ),
             )
-          : Container(
-              decoration: AppDecorations.surfaceCard(),
-              clipBehavior: Clip.antiAlias,
-              child: ListView.separated(
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                itemCount: sorted.length,
-                separatorBuilder: (_, __) => Divider(
-                  height: 1,
-                  color: Colors.grey.shade200,
-                  indent: 52,
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      _filterChip(
+                        label: 'الكل',
+                        selected: _filter == _HuffazFilter.all,
+                        onSelected: () =>
+                            setState(() => _filter = _HuffazFilter.all),
+                      ),
+                      _filterChip(
+                        label: 'أصحاب الإجازة',
+                        selected: _filter == _HuffazFilter.ijazaOnly,
+                        onSelected: () =>
+                            setState(() => _filter = _HuffazFilter.ijazaOnly),
+                      ),
+                    ],
+                  ),
                 ),
-                itemBuilder: (context, index) => _HuffazListTile(
-                  entry: sorted[index],
-                  isAdmin: isAdmin,
-                  onEdit: () => onEdit(sorted[index]),
-                  onDelete: () => onDelete(sorted[index]),
+                Container(
+                  decoration: AppDecorations.surfaceCard(),
+                  clipBehavior: Clip.antiAlias,
+                  child: sorted.isEmpty
+                      ? Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Center(
+                            child: Text(
+                              _filter == _HuffazFilter.ijazaOnly
+                                  ? 'لا يوجد حفاظ حاصلون على إجازة'
+                                  : 'لا توجد بيانات في قائمة الحفاظ',
+                              style: TextStyle(color: AppColors.textMuted),
+                            ),
+                          ),
+                        )
+                      : ListView.separated(
+                          shrinkWrap: true,
+                          physics: const NeverScrollableScrollPhysics(),
+                          itemCount: sorted.length,
+                          separatorBuilder: (_, __) => Divider(
+                            height: 1,
+                            color: Colors.grey.shade200,
+                            indent: 52,
+                          ),
+                          itemBuilder: (context, index) => _HuffazListTile(
+                            entry: sorted[index],
+                            isAdmin: widget.isAdmin,
+                            onEdit: () => widget.onEdit(sorted[index]),
+                            onDelete: () => widget.onDelete(sorted[index]),
+                          ),
+                        ),
                 ),
-              ),
+              ],
             ),
+    );
+  }
+
+  Widget _filterChip({
+    required String label,
+    required bool selected,
+    required VoidCallback onSelected,
+  }) {
+    return ChoiceChip(
+      label: Text(label),
+      selected: selected,
+      onSelected: (_) => onSelected(),
+      selectedColor: AppColors.primary,
+      labelStyle: TextStyle(
+        color: selected ? Colors.white : AppColors.primaryDark,
+        fontWeight: FontWeight.w700,
+        fontSize: 13,
+      ),
+      side: BorderSide(
+        color: selected
+            ? AppColors.primary
+            : AppColors.primary.withValues(alpha: 0.25),
+      ),
+      backgroundColor: Colors.white,
     );
   }
 }

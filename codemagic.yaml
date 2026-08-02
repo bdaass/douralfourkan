@@ -57,7 +57,7 @@ workflows:
       - name: Flutter build IPA
         script: |
           flutter build ipa --release \
-            --build-name=3.0.4 \
+            --build-name=3.0.5 \
             --build-number=${PROJECT_BUILD_NUMBER:-$BUILD_NUMBER} \
             --export-options-plist=/Users/builder/export_options.plist
     artifacts:

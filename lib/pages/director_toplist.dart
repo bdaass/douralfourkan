@@ -442,7 +442,7 @@ class _DirTOPPageState extends State<DirTOPPage> {
       return levelB.compareTo(levelA);
     });
 
-    return studentData.take(20).toList().asMap().entries.map((entry) {
+    return studentData.take(100).toList().asMap().entries.map((entry) {
       final index = entry.key;
       final data = entry.value;
       final student = data['student'] as Student;

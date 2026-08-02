@@ -13,16 +13,12 @@ workflows:
     name: Android Play Store (AAB)
     max_build_duration: 60
     instance_type: mac_mini_m2
-    # Upload keystore in Codemagic → Teams → Code signing identities → Android keystores
-    # Use reference name: douralfourkan
-    #   - file: douralfourkankeystore.jks
-    #   - alias: key-dour
-    #   - passwords: same as local android/key.properties
+    # Codemagic Android keystore reference name must match UI exactly: "key dour"
     environment:
       flutter: stable
       java: 17
       android_signing:
-        - douralfourkan
+        - key dour
       vars:
         PACKAGE_NAME: "com.douralfourkan.firstapp"
     scripts:
@@ -32,7 +28,7 @@ workflows:
       - name: Build App Bundle
         script: |
           # CM_KEYSTORE_PATH / PASSWORD / ALIAS are set by android_signing above
-          test -n "$CM_KEYSTORE_PATH" || { echo "Missing CM_KEYSTORE_PATH — upload keystore as 'douralfourkan' in Codemagic"; exit 1; }
+          test -n "$CM_KEYSTORE_PATH" || { echo "Missing CM_KEYSTORE_PATH — check android_signing reference 'key dour'"; exit 1; }
           flutter build appbundle --release
     artifacts:
       - build/app/outputs/bundle/release/*.aab

@@ -37,7 +37,7 @@ android {
         // Production Play versionCode must stay above last Play upload (pubspec +N).
         // image_picker_android requires minSdk 24 (cannot stay at 21).
         minSdkVersion 24
-        targetSdk 35
+        targetSdk 36
 
         versionCode flutter.versionCode
         versionName flutter.versionName

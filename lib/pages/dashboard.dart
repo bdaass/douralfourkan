@@ -489,7 +489,12 @@ class _DashboardPageState extends State<DashboardPage> {
         SizedBox(height: r.sp(12, desktop: 16)),
         _buildNewsSection(context, content.news),
         SizedBox(height: gap),
-        DashboardStatsStrip(stats: content.stats),
+        DashboardStatsStrip(
+          stats: content.stats,
+          isAdmin: _isContentAdmin,
+          onEditStudentCount: () =>
+              _editStudentCount(content.stats.studentCount),
+        ),
         SizedBox(height: gap),
         _buildBranchesSection(context, content.branches, content.branchProfiles),
         SizedBox(height: gap),

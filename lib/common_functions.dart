@@ -2086,6 +2086,7 @@ Future<void> syncAttendanceRecapForMonthFromMap({
     absent = a;
   });
 
+  // Fail closed: never write P/A-only if we could not read existing N/R.
   String? existingMonthValue;
   try {
     final existingSnap = await recapDocRef.get();
@@ -2097,7 +2098,10 @@ Future<void> syncAttendanceRecapForMonthFromMap({
       }
     }
   } catch (e) {
-    debugPrint('Could not read existing recap before attendance merge: $e');
+    debugPrint(
+      'Aborting attendance recap merge; could not read existing recap: $e',
+    );
+    return;
   }
 
   final monthValue =
@@ -2126,6 +2130,7 @@ Future<void> syncAttendanceRecapForYear({
   required firestore.DocumentReference recapDocRef,
   required Map<String, dynamic> attendanceYearMap,
 }) async {
+  // Fail closed: never rebuild a year of P/A if existing N/R could not be read.
   Map<String, dynamic> existingMonths = {};
   try {
     final existingSnap = await recapDocRef.get();
@@ -2136,7 +2141,10 @@ Future<void> syncAttendanceRecapForYear({
       }
     }
   } catch (e) {
-    debugPrint('Could not read existing yearly recap before attendance merge: $e');
+    debugPrint(
+      'Aborting yearly attendance recap merge; could not read existing recap: $e',
+    );
+    return;
   }
 
   final update = <String, dynamic>{};

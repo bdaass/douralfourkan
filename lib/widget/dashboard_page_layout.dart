@@ -97,21 +97,21 @@ class _StatCard extends StatelessWidget {
               ),
               if (editable)
                 Positioned(
-                  top: -4,
-                  left: -4,
+                  top: -6,
+                  left: -6,
                   child: Container(
-                    padding: const EdgeInsets.all(2),
+                    padding: const EdgeInsets.all(4),
                     decoration: BoxDecoration(
-                      color: Colors.white,
+                      color: color,
                       shape: BoxShape.circle,
                       boxShadow: [
                         BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.08),
+                          color: Colors.black.withValues(alpha: 0.12),
                           blurRadius: 4,
                         ),
                       ],
                     ),
-                    child: Icon(Icons.edit, size: 12, color: color),
+                    child: const Icon(Icons.edit, size: 14, color: Colors.white),
                   ),
                 ),
             ],
@@ -138,6 +138,17 @@ class _StatCard extends StatelessWidget {
               height: 1.25,
             ),
           ),
+          if (editable) ...[
+            const SizedBox(height: 6),
+            Text(
+              'اضغط للتعديل',
+              style: TextStyle(
+                fontSize: r.sp(10, desktop: 11),
+                color: color,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ],
         ],
       ),
     );

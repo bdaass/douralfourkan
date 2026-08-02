@@ -71,5 +71,4 @@ workflows:
     publishing:
       app_store_connect:
         auth: integration
-        # After first successful build, uncomment to auto-upload TestFlight:
-        # submit_to_testflight: true
+        submit_to_testflight: true
